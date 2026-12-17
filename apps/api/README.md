@@ -27,6 +27,8 @@ cd apps/api
 
 任务执行记录：`POST`、`GET /api/v1/tasks/{task_id}/executions`，`GET /api/v1/executions/{execution_id}`，`POST /api/v1/executions/{execution_id}/transition`。这里只登记执行过程和状态，不调用模型或 n8n。
 
+素材元数据：`POST`、`GET /api/v1/projects/{project_id}/assets`，`GET /api/v1/tasks/{task_id}/assets`，`GET`、`PATCH /api/v1/assets/{asset_id}`，`POST /api/v1/assets/{asset_id}/archive`，`POST`、`DELETE /api/v1/assets/{asset_id}/task`。这里只登记已有表中的元数据，不上传、不读取、不删除文件。存储根由服务端固定为项目目录下的 `storage/`。
+
 初始化本地工作区，命令可以重复执行：
 
 ```bash
