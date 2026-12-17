@@ -85,7 +85,7 @@ erDiagram
 | --- | --- | --- | --- |
 | id | uuid | 主键 | 工作区标识 |
 | slug | text | 非空，全局唯一 | 稳定短名。本地种子值为 `local` |
-| name | text | 非空 | 显示名。本地种子值为「AI自媒体工作室」 |
+| name | text | 非空 | 显示名。本地种子值为「个人工作室」 |
 | status | text | 非空，`active` 或 `archived` | 工作区是否仍使用 |
 | created_at | timestamptz | 非空 | 创建时间 |
 | updated_at | timestamptz | 非空 | 更新时间 |
@@ -378,7 +378,7 @@ stateDiagram-v2
 
 1. 先写 SQLAlchemy 模型，再生成一条 Alembic 迁移。顺序按外键依赖：工作区、项目、视频任务、执行记录、素材。
 2. 迁移只建表、检查约束、外键和索引。不插入业务项目、任务或素材。
-3. 本地工作区用单独的幂等初始化：若不存在 `slug = local` 的行，则插入名称「AI自媒体工作室」、状态 `active` 的一行。初始化不读取、不写入 API 密钥。
+3. 本地工作区用单独的幂等初始化：若不存在 `slug = local` 的行，则插入名称「个人工作室」、状态 `active` 的一行。已有行的名称和状态保持不变。初始化不读取、不写入 API 密钥。
 4. 降级按相反顺序删除这五张表。降级只适用于还没有需要保留的数据的开发库。实现阶段不得对现有数据卷执行 `docker compose down -v`。
 5. 不在这次设计之后自动执行 `alembic upgrade`。
 

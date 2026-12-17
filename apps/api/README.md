@@ -21,4 +21,10 @@ cd apps/api
 
 健康检查：`GET http://127.0.0.1:8000/api/v1/health`
 
-当前只有这个接口。数据库迁移目录已准备，但还没有业务修订。
+健康检查和项目管理接口都在 `/api/v1` 下。项目接口只使用本机 `local` 工作区。初始迁移 `a2b4954af564` 已在本机数据库执行。
+
+初始化本地工作区，命令可以重复执行：
+
+```bash
+.venv/bin/python -m app.cli.init_workspace
+```

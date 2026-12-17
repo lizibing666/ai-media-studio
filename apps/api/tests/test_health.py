@@ -21,6 +21,6 @@ def test_health() -> None:
     }
 
 
-def test_business_routes_are_absent() -> None:
-    response = client.get("/api/v1/projects")
+def test_video_task_routes_are_absent() -> None:
+    response = client.get("/api/v1/video-tasks")
     assert response.status_code == 404
