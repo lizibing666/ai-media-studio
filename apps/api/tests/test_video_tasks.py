@@ -311,10 +311,15 @@ def test_invalid_task_status(client: TestClient, db_session: Session) -> None:
         assert changed.json()["status"] == "cancelled"
         db_session.refresh(task)
         assert task.status_changed_at != past
+        db_session.refresh(task)
+        unchanged_status_at = task.status_changed_at
+        unchanged_updated_at = task.updated_at
         repeated = client.post(f"/api/v1/tasks/{created['id']}/archive")
         assert repeated.status_code == 200
         db_session.refresh(task)
         assert task.status == "cancelled"
+        assert task.status_changed_at == unchanged_status_at
+        assert task.updated_at == unchanged_updated_at
         assert task.status_changed_at.isoformat() == changed.json()["status_changed_at"].replace("Z", "+00:00")
 
 

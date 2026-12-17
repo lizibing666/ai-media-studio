@@ -63,6 +63,21 @@ def get_project(session: Session, workspace_id: UUID, project_id: UUID) -> Proje
     return project
 
 
+def lock_project(session: Session, workspace_id: UUID, project_id: UUID) -> Project:
+    project = session.scalar(
+        select(Project)
+        .where(
+            Project.id == project_id,
+            Project.workspace_id == workspace_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if project is None:
+        raise ProjectNotFoundError
+    return project
+
+
 def create_project(session: Session, workspace_id: UUID, payload: ProjectCreate) -> Project:
     project = Project(
         workspace_id=workspace_id,
@@ -127,8 +142,9 @@ def update_project(
 
 
 def archive_project(session: Session, workspace_id: UUID, project_id: UUID) -> Project:
-    project = get_project(session, workspace_id, project_id)
-    if project.status != "archived":
-        project.status = "archived"
-        session.flush()
+    project = lock_project(session, workspace_id, project_id)
+    if project.status == "archived":
+        return project
+    project.status = "archived"
+    session.flush()
     return project

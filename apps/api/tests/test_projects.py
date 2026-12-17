@@ -155,6 +155,24 @@ def test_get_update_and_archive_project(client: TestClient, db_session: Session)
     assert remaining == 1
 
 
+def test_repeat_project_archive_keeps_updated_at(client: TestClient, db_session: Session) -> None:
+    created = _create(client, _slug(), "重复归档")
+    first = client.post(f"/api/v1/projects/{created['id']}/archive")
+    assert first.status_code == 200
+    assert first.json()["status"] == "archived"
+    project = db_session.get(Project, created["id"])
+    assert project is not None
+    db_session.refresh(project)
+    updated_at = project.updated_at
+    repeated = client.post(f"/api/v1/projects/{created['id']}/archive")
+    assert repeated.status_code == 200
+    assert repeated.json()["status"] == "archived"
+    assert repeated.json()["title"] == "重复归档"
+    db_session.refresh(project)
+    assert project.status == "archived"
+    assert project.updated_at == updated_at
+
+
 def test_patch_null_slug_returns_422(client: TestClient) -> None:
     created = _create(client, _slug(), "原标题")
     response = client.patch(f"/api/v1/projects/{created['id']}", json={"slug": None})

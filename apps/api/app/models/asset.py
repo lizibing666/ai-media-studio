@@ -80,6 +80,10 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="ck_assets_origin",
         ),
         CheckConstraint("version >= 1", name="ck_assets_version"),
+        CheckConstraint(
+            "status IN ('active', 'archived')",
+            name="ck_assets_status",
+        ),
         CheckConstraint("byte_size >= 0", name="ck_assets_byte_size"),
         CheckConstraint(
             "duration_ms IS NULL OR duration_ms >= 0",
@@ -125,6 +129,12 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
     format: Mapped[str] = mapped_column(Text, nullable=False)
     origin: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        Text,
+        nullable=False,
+        default="active",
+        server_default=text("'active'"),
+    )
     checksum_sha256: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 

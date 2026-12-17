@@ -249,6 +249,9 @@ def test_asset_ownership_foreign_keys_use_match_simple() -> None:
     assert table.c.byte_size.nullable is False
     assert table.c.checksum_sha256.nullable is True
     assert table.c.checksum_sha256.type.length == 64
+    assert table.c.status.nullable is False
+    assert "active" in str(table.c.status.server_default.arg)
+    assert checks["ck_assets_status"] == "status IN ('active', 'archived')"
 
 
 def test_relationships_follow_foreign_keys() -> None:

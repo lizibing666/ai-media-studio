@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.models import VideoTask
 from app.schemas.video_task import VideoTaskCreate, VideoTaskUpdate
-from app.services.projects import get_project
+from app.services.projects import ProjectNotFoundError, get_project, lock_project
 
 _CANCELLABLE = frozenset({"draft", "queued", "running", "failed"})
 
@@ -150,7 +150,21 @@ def update_task(
 
 
 def archive_task(session: Session, workspace_id: UUID, task_id: UUID) -> VideoTask:
+    project_id = session.scalar(
+        select(VideoTask.project_id).where(
+            VideoTask.id == task_id,
+            VideoTask.workspace_id == workspace_id,
+        )
+    )
+    if project_id is None:
+        raise TaskNotFoundError
+    try:
+        project = lock_project(session, workspace_id, project_id)
+    except ProjectNotFoundError:
+        raise TaskNotFoundError from None
     task = lock_task(session, workspace_id, task_id)
+    if task.project_id != project.id or project.workspace_id != workspace_id:
+        raise TaskNotFoundError
     if task.status == "cancelled":
         return task
     if task.status not in _CANCELLABLE:

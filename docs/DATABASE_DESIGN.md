@@ -1,6 +1,6 @@
 # 数据设计
 
-状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建，没有业务数据。
+状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。
 
 本文档是表结构的依据。技术选型仍以 `docs/TECHNICAL_ARCHITECTURE.md` 为准。
 
@@ -243,6 +243,7 @@ CHECK (
 | byte_size | bigint | 非空，大于等于 0 | 写入前先读取文件大小 |
 | format | text | 非空 | 容器或扩展名，如 `mp4`、`wav`、`png` |
 | origin | text | 非空 | `upload`、`ffmpeg`、`manual`、`import` |
+| status | text | 非空，默认 `active` | `active` 或 `archived`。已有行迁移后为 `active` |
 | checksum_sha256 | char(64) | 可空 | 文件指纹 |
 | duration_ms | bigint | 可空，大于等于 0 | 音视频时长，由以后的 ffprobe 流程填写 |
 | created_at | timestamptz | 非空 | 创建时间 |
@@ -262,6 +263,7 @@ CHECK (
 - `video_task_id` 有值时，外键 `(video_task_id, project_id, workspace_id)` 指向 `video_tasks(id, project_id, workspace_id)`
 - `task_execution_id` 有值时，外键 `(task_execution_id, video_task_id, workspace_id)` 指向 `task_executions(id, video_task_id, workspace_id)`
 - 以上两处使用 PostgreSQL 默认的 `MATCH SIMPLE`。任一引用列为空时不检查该外键，项目级素材和未关联执行的任务素材因此可以写入。不能改成 `MATCH FULL`，否则会要求任务和外键列同时为空或同时有值，这两种素材会被拒绝。
+- 检查约束：`status IN ('active', 'archived')`，约束名 `ck_assets_status`
 - 检查约束：`task_execution_id IS NULL OR video_task_id IS NOT NULL`
 - 检查约束：`storage_path` 非空，不以 `/` 开头，不包含 `..` 路径段，不包含反斜杠
 - `unique (workspace_id, storage_path)`
