@@ -45,7 +45,8 @@ n8n --> 调用本机 API 或接收工作流结果
 
 - ORM 使用 SQLAlchemy 2，迁移使用 Alembic，请求和响应使用 Pydantic 2。
 - 数据库只有 PostgreSQL。连接串来自 `DATABASE_URL`。
-- 第一阶段不设置 Redis、消息队列或独立缓存服务。
+- 表结构以 `docs/DATABASE_DESIGN.md` 为准。该设计尚未建表，也尚未生成迁移。
+- 不设置 Redis、消息队列或独立缓存服务。
 
 ## AI 适配层
 
@@ -65,7 +66,7 @@ n8n --> 调用本机 API 或接收工作流结果
 - `postgres:16.16-alpine3.25`，发布到 `127.0.0.1:5432`，内存限额 512MB，数据卷 `postgres_data`
 - `n8nio/n8n:3.6.5`，发布到 `127.0.0.1:5678`，内存限额 1024MB，数据卷 `n8n_data`
 
-版本在 2026-12-17 核对。PostgreSQL 标签来自 Docker Hub `library/postgres`，更新时间 2026-12-16，含 arm64。n8n 3.6.5 是 GitHub `n8n-io/n8n` 的 `stable` 发布（2026-12-16）；3.7.1 仍是预发布，因此没有选用。Docker Hub 上 `n8nio/n8n:3.6.5` 含 arm64。两个服务限额合计 1536MB，低于 Docker Desktop 的 4GB 虚拟机上限。基础工程验收前不启动容器。
+版本在 2026-12-17 核对。PostgreSQL 标签来自 Docker Hub `library/postgres`，更新时间 2026-12-16，含 arm64。n8n 3.6.5 是 GitHub `n8n-io/n8n` 的 `stable` 发布（2026-12-16）；3.7.1 仍是预发布，因此没有选用。Docker Hub 上 `n8nio/n8n:3.6.5` 含 arm64。两个服务限额合计 1536MB，低于 Docker Desktop 的 4GB 虚拟机上限。两个服务已在本机运行。数据模型设计阶段不重启容器，也不清理数据卷。
 
 ## 明确不做
 
