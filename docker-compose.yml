@@ -1,12 +1,13 @@
 # AI Media Studio 本地基础结构。
-# 本文件只声明 PostgreSQL 与 n8n。初始化阶段不要执行 docker compose up。
-# Docker Desktop 虚拟机内存上限为 4GB，两个服务的限额合计低于该预算。
+# 本文件只声明 PostgreSQL 与 n8n。启动时只读取项目根目录的 .env。
+# 不要执行 docker compose down -v，以免删除数据卷。
+# Docker Desktop 虚拟机内存上限为 4GB。两个服务限额合计 1536MB。
 
 name: ai-media-studio
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine3.25
     restart: unless-stopped
     ports:
       - "127.0.0.1:5432:5432"
@@ -24,7 +25,7 @@ services:
       retries: 5
 
   n8n:
-    image: n8nio/n8n:1
+    image: n8nio/n8n:3.6.5
     restart: unless-stopped
     ports:
       - "127.0.0.1:5678:5678"
@@ -39,6 +40,16 @@ services:
     volumes:
       - n8n_data:/home/node/.n8n
     mem_limit: 1024m
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "node -e \"fetch('http://127.0.0.1:5678/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 20s
 
 volumes:
   postgres_data:

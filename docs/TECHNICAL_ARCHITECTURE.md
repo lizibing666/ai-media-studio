@@ -62,10 +62,10 @@ n8n --> 调用本机 API 或接收工作流结果
 
 根目录 `docker-compose.yml` 声明两个服务：
 
-- `postgres:16-alpine`，发布到 `127.0.0.1:5432`，内存限额 512MB
-- `n8nio/n8n:1`，发布到 `127.0.0.1:5678`，内存限额 1024MB
+- `postgres:16.16-alpine3.25`，发布到 `127.0.0.1:5432`，内存限额 512MB，数据卷 `postgres_data`
+- `n8nio/n8n:3.6.5`，发布到 `127.0.0.1:5678`，内存限额 1024MB，数据卷 `n8n_data`
 
-镜像主版本在首次真正启动前再钉死到具体版本。初始化阶段不启动容器，不构建应用镜像。
+版本在 2026-12-17 核对。PostgreSQL 标签来自 Docker Hub `library/postgres`，更新时间 2026-12-16，含 arm64。n8n 3.6.5 是 GitHub `n8n-io/n8n` 的 `stable` 发布（2026-12-16）；3.7.1 仍是预发布，因此没有选用。Docker Hub 上 `n8nio/n8n:3.6.5` 含 arm64。两个服务限额合计 1536MB，低于 Docker Desktop 的 4GB 虚拟机上限。基础工程验收前不启动容器。
 
 ## 明确不做
 

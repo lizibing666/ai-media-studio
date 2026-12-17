@@ -8,22 +8,23 @@
 
 本机已具备 Python 3.12.16、Node.js 22、npm、Git、Docker Desktop、Docker Compose、FFmpeg 和 ffprobe。Docker 虚拟机内存上限为 4GB。
 
-## 阶段 1：项目骨架
+## 项目骨架
 
-状态：进行中，等待本次验收。
+状态：已验收，并作为第一次提交保留。
 
-交付目录、Cursor 总规则、项目文档、`.env.example`、`.gitignore` 和未启动的 Compose 结构。不安装依赖，不创建应用代码。
+交付目录、Cursor 总规则、项目文档、`.env.example`、`.gitignore` 和 Compose 结构。
 
-## 阶段 2：应用外壳
+## 阶段 1：前后端基础工程
+
+状态：等待本次验收。
+
+交付 FastAPI 健康检查、Alembic 空目录、Vue 3 工作室首页和固定版本的 Compose 镜像。首页使用明确标记的模拟数据。此阶段不启动容器，不接入模型 API。
+
+## 阶段 2：数据与容器首次启动
 
 状态：未开始。
 
-计划内容：
-
-- 用 `/opt/homebrew/bin/python3.12` 创建 `apps/api` 虚拟环境
-- 建立 FastAPI 空应用、健康检查和 Alembic 初始化
-- 建立 Vue 3 + TypeScript + Vite 空应用
-- 首次启动 PostgreSQL 与 n8n，并确认只监听本机
+计划在验收后首次启动 PostgreSQL 与 n8n，确认只监听本机。业务表迁移留在阶段 3。
 
 ## 阶段 3：工作室数据
 

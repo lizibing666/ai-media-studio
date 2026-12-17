@@ -4,7 +4,7 @@
 
 这是个人工作室使用的本地内容生产系统。第一阶段在 Apple M3 上运行，数据库和 n8n 由 Docker Compose 提供，模型调用国内云端 API。目录和文档已经预留未来多工作区 SaaS，当前不实现多租户。
 
-当前仓库只有项目骨架：目录、规则、文档和 Compose 结构。没有前端应用、后端应用、数据库迁移或业务功能。
+当前仓库包含项目骨架、FastAPI 健康检查和 Vue 工作室首页。首页数字是模拟数据。没有业务接口、数据库迁移或模型调用。
 
 ## 技术栈
 
@@ -21,7 +21,8 @@
 
 ## 目录
 
-- `apps/web`、`apps/api`：前后端应用，尚未创建代码
+- `apps/web`：Vue 3 工作室首页，数据标记为模拟
+- `apps/api`：FastAPI 健康检查，业务接口尚未建立
 - `packages/shared`：以后放置共享约定
 - `agents/`：研究、策划、写作、审阅四类职责目录，不是 Agent 框架
 - `workflows/n8n`：可提交的工作流定义
@@ -31,7 +32,27 @@
 - `docs`：项目说明、架构、计划和数据设计
 - `scripts`：以后放置开发脚本
 
-`docker-compose.yml` 在仓库根目录，目前只声明本机 PostgreSQL 和 n8n。不要在骨架验收前启动容器。
+`docker-compose.yml` 在仓库根目录，目前只声明本机 PostgreSQL 16.16 和 n8n 3.6.5。基础工程验收前不要启动容器。
+
+## 开发运行
+
+后端：
+
+```bash
+cd apps/api
+.venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+健康检查地址是 `http://127.0.0.1:8000/api/v1/health`。
+
+前端：
+
+```bash
+cd apps/web
+npm run dev
+```
+
+页面地址是 `http://127.0.0.1:5173/`。
 
 ## 本地配置
 
