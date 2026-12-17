@@ -59,6 +59,21 @@ def get_task(session: Session, workspace_id: UUID, task_id: UUID) -> VideoTask:
     return task
 
 
+def lock_task(session: Session, workspace_id: UUID, task_id: UUID) -> VideoTask:
+    task = session.scalar(
+        select(VideoTask)
+        .where(
+            VideoTask.id == task_id,
+            VideoTask.workspace_id == workspace_id,
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task is None:
+        raise TaskNotFoundError
+    return task
+
+
 def create_task(
     session: Session,
     workspace_id: UUID,
@@ -135,7 +150,7 @@ def update_task(
 
 
 def archive_task(session: Session, workspace_id: UUID, task_id: UUID) -> VideoTask:
-    task = get_task(session, workspace_id, task_id)
+    task = lock_task(session, workspace_id, task_id)
     if task.status == "cancelled":
         return task
     if task.status not in _CANCELLABLE:

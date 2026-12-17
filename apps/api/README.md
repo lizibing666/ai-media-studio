@@ -25,6 +25,8 @@ cd apps/api
 
 视频任务创建和列表：`POST`、`GET /api/v1/projects/{project_id}/tasks`。详情和修改：`GET`、`PATCH /api/v1/tasks/{task_id}`。归档：`POST /api/v1/tasks/{task_id}/archive`，状态写入 `cancelled`。
 
+任务执行记录：`POST`、`GET /api/v1/tasks/{task_id}/executions`，`GET /api/v1/executions/{execution_id}`，`POST /api/v1/executions/{execution_id}/transition`。这里只登记执行过程和状态，不调用模型或 n8n。
+
 初始化本地工作区，命令可以重复执行：
 
 ```bash
