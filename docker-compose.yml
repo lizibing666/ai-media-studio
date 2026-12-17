@@ -1,0 +1,45 @@
+# AI Media Studio 本地基础结构。
+# 本文件只声明 PostgreSQL 与 n8n。初始化阶段不要执行 docker compose up。
+# Docker Desktop 虚拟机内存上限为 4GB，两个服务的限额合计低于该预算。
+
+name: ai-media-studio
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  n8n:
+    image: n8nio/n8n:1
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      N8N_HOST: ${N8N_HOST:?set in .env}
+      N8N_PORT: ${N8N_PORT:?set in .env}
+      N8N_PROTOCOL: ${N8N_PROTOCOL:?set in .env}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?set in .env}
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-Asia/Shanghai}
+      WEBHOOK_URL: ${WEBHOOK_URL:?set in .env}
+      N8N_SECURE_COOKIE: "false"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    mem_limit: 1024m
+
+volumes:
+  postgres_data:
+  n8n_data:

@@ -1,0 +1,49 @@
+# AI Media Studio
+
+中文名：AI自媒体工作室。
+
+这是个人工作室使用的本地内容生产系统。第一阶段在 Apple M3 上运行，数据库和 n8n 由 Docker Compose 提供，模型调用国内云端 API。目录和文档已经预留未来多工作区 SaaS，当前不实现多租户。
+
+当前仓库只有项目骨架：目录、规则、文档和 Compose 结构。没有前端应用、后端应用、数据库迁移或业务功能。
+
+## 技术栈
+
+| 层 | 选择 |
+| --- | --- |
+| 前端 | Vue 3、TypeScript、Vite，位于 `apps/web` |
+| 后端 | Python 3.12.16、FastAPI，位于 `apps/api` |
+| 数据 | SQLAlchemy 2、Alembic、Pydantic 2、PostgreSQL |
+| 自动化 | n8n |
+| 视频 | FFmpeg、ffprobe |
+| 运行 | Docker Compose |
+
+后端解释器固定为 `/opt/homebrew/bin/python3.12`。不要使用 macOS 自带的 Python 3.9.6。
+
+## 目录
+
+- `apps/web`、`apps/api`：前后端应用，尚未创建代码
+- `packages/shared`：以后放置共享约定
+- `agents/`：研究、策划、写作、审阅四类职责目录，不是 Agent 框架
+- `workflows/n8n`：可提交的工作流定义
+- `prompts`：提示词模板
+- `storage/`：本地项目、音频、视频、封面和素材，内容不进入 Git
+- `infrastructure/docker`：以后放置 Dockerfile 与 Compose 补充文件
+- `docs`：项目说明、架构、计划和数据设计
+- `scripts`：以后放置开发脚本
+
+`docker-compose.yml` 在仓库根目录，目前只声明本机 PostgreSQL 和 n8n。不要在骨架验收前启动容器。
+
+## 本地配置
+
+复制环境变量模板后再填写，`.env` 不会被提交：
+
+```bash
+cp .env.example .env
+```
+
+## 文档
+
+- [项目概述](docs/PROJECT_OVERVIEW.md)
+- [技术架构](docs/TECHNICAL_ARCHITECTURE.md)
+- [开发计划](docs/DEVELOPMENT_PLAN.md)
+- [数据设计](docs/DATABASE_DESIGN.md)

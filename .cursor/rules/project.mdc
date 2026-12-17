@@ -1,0 +1,39 @@
+---
+description: AI Media Studio 项目总规则：定位、技术栈、开发、安全、测试与交付
+alwaysApply: true
+---
+
+# AI Media Studio 项目总规则
+
+中文名：AI自媒体工作室。第一阶段是个人工作室本地系统，数据模型预留未来多工作区 SaaS，不提前做成多租户产品。
+
+## 技术栈
+
+- 前端：`apps/web`，Vue 3 + TypeScript + Vite
+- 后端：`apps/api`，Python 3.12.16（`/opt/homebrew/bin/python3.12`）+ FastAPI
+- 数据：SQLAlchemy 2、Alembic、Pydantic 2、PostgreSQL
+- 自动化：n8n。视频：FFmpeg / ffprobe。本地编排：Docker Compose
+- AI：只通过统一适配层调用国内云端模型 API
+
+禁止修改或依赖 macOS 自带的 Python 3.9.6。禁止引入 Redis、Ollama、本地大模型运行时，以及未经确认的 Agent 框架。
+
+## 开发
+
+- 本阶段只有目录、文档和 Compose 骨架。没有业务实现时，不要补假接口、假页面或假工作流。
+- 新依赖、新服务和新目录先写入架构文档，再写代码。
+- 后端虚拟环境固定用 `/opt/homebrew/bin/python3.12 -m venv`。
+- 共享约定放 `packages/shared`。研究、策划、写作、审阅只保留目录职责，不自建编排框架。
+- Docker Desktop 虚拟机内存上限为 4GB。Compose 里的服务限额必须留在这个预算内。
+
+## 安全
+
+- 密钥只放本地 `.env`。提交 `.env.example` 的占位符，不提交真实密钥、令牌或账号。
+- 不把真实音视频、封面和素材提交进 Git。媒体文件留在 `storage/`。
+- 第一阶段数据库和 n8n 只绑定 `127.0.0.1`。
+- 不在日志、提示词仓库或数据库中写入 API 密钥。
+
+## 测试与交付
+
+- 后端使用 pytest，前端使用 Vitest。对应应用还不存在时，不声称测试已通过。
+- 架构变更同时改 `docs/TECHNICAL_ARCHITECTURE.md` 与相关文档，避免文档互相冲突。
+- 一个阶段完成即停，等待人工验收，不自动进入下一阶段。
