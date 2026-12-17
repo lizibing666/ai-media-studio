@@ -21,7 +21,9 @@ cd apps/api
 
 健康检查：`GET http://127.0.0.1:8000/api/v1/health`
 
-健康检查和项目管理接口都在 `/api/v1` 下。项目接口只使用本机 `local` 工作区。初始迁移 `a2b4954af564` 已在本机数据库执行。
+健康检查、项目和视频任务接口都在 `/api/v1` 下，并且只使用本机 `local` 工作区。初始迁移 `a2b4954af564` 已在本机数据库执行。
+
+视频任务创建和列表：`POST`、`GET /api/v1/projects/{project_id}/tasks`。详情和修改：`GET`、`PATCH /api/v1/tasks/{task_id}`。归档：`POST /api/v1/tasks/{task_id}/archive`，状态写入 `cancelled`。
 
 初始化本地工作区，命令可以重复执行：
 
