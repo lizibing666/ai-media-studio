@@ -1,16 +1,22 @@
 from fastapi import APIRouter
 
 from app.api.v1.assets import router as assets_router
+from app.api.v1.content_ideas import router as content_ideas_router
 from app.api.v1.executions import router as executions_router
 from app.api.v1.health import HealthResponse, read_health
 from app.api.v1.projects import router as projects_router
 from app.api.v1.tasks import router as tasks_router
+from app.api.v1.workflow_definitions import router as workflow_definitions_router
+from app.api.v1.workflow_instances import router as workflow_instances_router
 
 router = APIRouter()
 router.include_router(projects_router)
 router.include_router(tasks_router)
 router.include_router(executions_router)
 router.include_router(assets_router)
+router.include_router(content_ideas_router)
+router.include_router(workflow_definitions_router)
+router.include_router(workflow_instances_router)
 
 
 @router.get("/health", response_model=HealthResponse)

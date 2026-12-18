@@ -1,0 +1,235 @@
+"""Content idea routes. Workspace comes from the local studio, not the client."""
+
+import json
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_local_workspace
+from app.db.session import get_db
+from app.models import Workspace
+from app.schemas.content_idea import (
+    ContentIdeaCreate,
+    ContentIdeaListResponse,
+    ContentIdeaResponse,
+    ContentIdeaUpdate,
+)
+from app.services.content_ideas import (
+    ContentIdeaLockTimeoutError,
+    ContentIdeaStatusInvalidError,
+    ContentIdeaUpdateEmptyError,
+    archive_content_idea,
+    create_content_idea,
+    get_content_idea,
+    list_content_ideas,
+    update_content_idea,
+)
+from app.services.projects import ProjectNotFoundError
+from app.services.workflow_locks import (
+    WorkflowIdeaArchivedError,
+    WorkflowIdeaNotFoundError,
+    WorkflowProjectArchivedError,
+    WorkflowProjectNotFoundError,
+)
+
+router = APIRouter(tags=["content-ideas"])
+
+
+def _project_not_found() -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={"code": "project_not_found", "message": "Project not found."},
+    )
+
+
+def _idea_not_found() -> HTTPException:
+    return HTTPException(
+        status_code=404,
+        detail={"code": "content_idea_not_found", "message": "Content idea not found."},
+    )
+
+
+def _project_archived() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "code": "project_archived",
+            "message": "Archived projects cannot accept content idea changes.",
+        },
+    )
+
+
+def _idea_archived() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "code": "content_idea_archived",
+            "message": "Archived content ideas cannot be changed.",
+        },
+    )
+
+
+def _status_invalid() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={"code": "content_idea_status_invalid", "message": "Content idea status is not allowed."},
+    )
+
+
+def _update_empty() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "code": "content_idea_update_empty",
+            "message": "At least one of title or brief is required.",
+        },
+    )
+
+
+def _lock_timeout() -> HTTPException:
+    return HTTPException(
+        status_code=409,
+        detail={"code": "lock_timeout", "message": "The row lock timed out."},
+    )
+
+
+def _workspace_id_not_allowed() -> HTTPException:
+    return HTTPException(
+        status_code=422,
+        detail={
+            "code": "workspace_id_not_allowed",
+            "message": "workspace_id is taken from the local workspace.",
+        },
+    )
+
+
+async def reject_body_workspace_id(request: Request) -> None:
+    body = await request.body()
+    if not body:
+        return
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return
+    if isinstance(payload, dict) and "workspace_id" in payload:
+        raise _workspace_id_not_allowed()
+
+
+@router.post(
+    "/projects/{project_id}/content-ideas",
+    response_model=ContentIdeaResponse,
+    status_code=201,
+)
+def create_content_idea_route(
+    project_id: UUID,
+    payload: ContentIdeaCreate,
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+    _: None = Depends(reject_body_workspace_id),
+) -> ContentIdeaResponse:
+    try:
+        idea = create_content_idea(session, workspace.id, project_id, payload)
+    except ContentIdeaStatusInvalidError:
+        raise _status_invalid() from None
+    except (ProjectNotFoundError, WorkflowProjectNotFoundError):
+        raise _project_not_found() from None
+    except WorkflowProjectArchivedError:
+        raise _project_archived() from None
+    except ContentIdeaLockTimeoutError:
+        raise _lock_timeout() from None
+    return ContentIdeaResponse.model_validate(idea)
+
+
+@router.get(
+    "/projects/{project_id}/content-ideas",
+    response_model=ContentIdeaListResponse,
+)
+def list_content_ideas_route(
+    project_id: UUID,
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    status: Literal["draft", "active", "archived"] | None = None,
+) -> ContentIdeaListResponse:
+    try:
+        rows, total = list_content_ideas(
+            session,
+            workspace.id,
+            project_id,
+            page=page,
+            page_size=page_size,
+            status=status,
+        )
+    except ContentIdeaStatusInvalidError:
+        raise _status_invalid() from None
+    except ProjectNotFoundError:
+        raise _project_not_found() from None
+    return ContentIdeaListResponse(
+        items=[ContentIdeaResponse.model_validate(row) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/content-ideas/{idea_id}", response_model=ContentIdeaResponse)
+def get_content_idea_route(
+    idea_id: UUID,
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+) -> ContentIdeaResponse:
+    try:
+        idea = get_content_idea(session, workspace.id, idea_id)
+    except WorkflowIdeaNotFoundError:
+        raise _idea_not_found() from None
+    return ContentIdeaResponse.model_validate(idea)
+
+
+@router.patch("/content-ideas/{idea_id}", response_model=ContentIdeaResponse)
+def update_content_idea_route(
+    idea_id: UUID,
+    payload: ContentIdeaUpdate,
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+    _: None = Depends(reject_body_workspace_id),
+) -> ContentIdeaResponse:
+    try:
+        idea = update_content_idea(session, workspace.id, idea_id, payload)
+    except WorkflowIdeaNotFoundError:
+        raise _idea_not_found() from None
+    except (ProjectNotFoundError, WorkflowProjectNotFoundError):
+        raise _project_not_found() from None
+    except WorkflowProjectArchivedError:
+        raise _project_archived() from None
+    except WorkflowIdeaArchivedError:
+        raise _idea_archived() from None
+    except ContentIdeaUpdateEmptyError:
+        raise _update_empty() from None
+    except ContentIdeaLockTimeoutError:
+        raise _lock_timeout() from None
+    return ContentIdeaResponse.model_validate(idea)
+
+
+@router.post("/content-ideas/{idea_id}/archive", response_model=ContentIdeaResponse)
+def archive_content_idea_route(
+    idea_id: UUID,
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+    _: None = Depends(reject_body_workspace_id),
+) -> ContentIdeaResponse:
+    try:
+        idea = archive_content_idea(session, workspace.id, idea_id)
+    except WorkflowIdeaNotFoundError:
+        raise _idea_not_found() from None
+    except (ProjectNotFoundError, WorkflowProjectNotFoundError):
+        raise _project_not_found() from None
+    except WorkflowProjectArchivedError:
+        raise _project_archived() from None
+    except WorkflowIdeaArchivedError:
+        raise _idea_archived() from None
+    except ContentIdeaLockTimeoutError:
+        raise _lock_timeout() from None
+    return ContentIdeaResponse.model_validate(idea)
