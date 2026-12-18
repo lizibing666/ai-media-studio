@@ -4,23 +4,41 @@ import { RouterLink, useRoute } from "vue-router"
 import { ApiError } from "../api/client"
 import {
   claimStep,
+  createArtifactVersion,
   failStep,
   getExecution,
+  listAllArtifacts,
+  listReviews,
   retryStep,
+  reviewArtifact,
   startStep,
+  submitArtifact,
   succeedStep,
+  type ArtifactVersion,
   type ExecutionView,
+  type ReviewRecord,
   type StepExecution,
 } from "../api/workflows"
 
 const route = useRoute()
 const execution = ref<ExecutionView | null>(null)
+const artifacts = ref<ArtifactVersion[]>([])
+const reviews = ref<Record<string, ReviewRecord[]>>({})
+const reviewComments = ref<Record<string, string>>({})
+const nextBodies = ref<Record<string, string>>({})
 const loading = ref(true)
 const error = ref("")
 const notice = ref("")
 const busy = ref(false)
 const resultText = ref("")
 const failureText = ref("")
+
+const artifactStatus: Record<ArtifactVersion["status"], string> = {
+  draft: "草稿",
+  submitted: "待审核",
+  accepted: "已通过",
+  rejected: "需修改",
+}
 
 const instanceId = computed(() => String(route.params.instanceId || ""))
 
@@ -44,16 +62,77 @@ function latestRun(step: StepExecution) {
   return step.attempts[step.attempts.length - 1] || null
 }
 
+function artifactChain(step: StepExecution): ArtifactVersion[] {
+  const runIds = new Set(step.attempts.map((attempt) => attempt.id))
+  const produced = artifacts.value.filter(
+    (item) => item.producing_step_run_id !== null && runIds.has(item.producing_step_run_id),
+  )
+  if (!produced.length) return []
+  const seed = produced.reduce((latest, item) => (item.version > latest.version ? item : latest))
+  const same = artifacts.value
+    .filter((item) => item.artifact_type === seed.artifact_type && item.artifact_key === seed.artifact_key)
+    .sort((left, right) => left.version - right.version)
+  const owned = [seed]
+  for (const item of same) {
+    if (item.version <= seed.version) continue
+    const continues = item.parent_version_id === owned[owned.length - 1]?.id
+    const foreign = item.producing_step_run_id !== null && !runIds.has(item.producing_step_run_id)
+    if (!continues || foreign) break
+    owned.push(item)
+  }
+  const current = owned[owned.length - 1]
+  return current ? same.filter((item) => item.version <= current.version) : []
+}
+
+function currentArtifact(step: StepExecution): ArtifactVersion | null {
+  return artifactChain(step).at(-1) || null
+}
+
+function canRevise(step: StepExecution): boolean {
+  const current = currentArtifact(step)
+  if (!current) return false
+  const maxVersion = artifacts.value.reduce((max, item) => {
+    if (item.artifact_type !== current.artifact_type || item.artifact_key !== current.artifact_key) return max
+    return item.version > max ? item.version : max
+  }, 0)
+  return current.version === maxVersion
+}
+
+let requestSerial = 0
+
 async function load() {
+  const serial = ++requestSerial
+  const requestedId = instanceId.value
   loading.value = true
   error.value = ""
+  artifacts.value = []
+  reviews.value = {}
   try {
-    execution.value = await getExecution(instanceId.value)
+    const view = await getExecution(requestedId)
+    if (serial !== requestSerial) return
+    execution.value = view
+    const ideaId = view.content_idea_id
+    if (ideaId) {
+      const items = await listAllArtifacts(ideaId)
+      if (serial !== requestSerial) return
+      artifacts.value = items
+      const reviewed = items.filter((item) => item.status !== "draft")
+      const lists = await Promise.all(reviewed.map((item) => listReviews(item.id)))
+      if (serial !== requestSerial) return
+      const next: Record<string, ReviewRecord[]> = {}
+      reviewed.forEach((item, index) => {
+        next[item.id] = lists[index]?.items || []
+      })
+      reviews.value = next
+    }
   } catch (caught) {
+    if (serial !== requestSerial) return
     execution.value = null
+    artifacts.value = []
+    reviews.value = {}
     error.value = caught instanceof ApiError ? caught.message : "执行详情加载失败。"
   } finally {
-    loading.value = false
+    if (serial === requestSerial) loading.value = false
   }
 }
 
@@ -67,13 +146,44 @@ async function runAction(action: () => Promise<unknown>) {
   } catch (caught) {
     if (caught instanceof ApiError && caught.status === 409) {
       notice.value = "节点正在被其他操作领取，已重新读取服务器状态。"
-      await load()
+    } else if (caught instanceof ApiError) {
+      notice.value = `${caught.message} 已重新读取服务器状态。`
     } else {
-      notice.value = caught instanceof ApiError ? caught.message : "操作失败。"
+      notice.value = "网络异常，已重新读取服务器状态。"
     }
+    await load()
   } finally {
     busy.value = false
   }
+}
+
+function submit(artifact: ArtifactVersion) {
+  return runAction(() => submitArtifact(artifact.id))
+}
+
+function saveNext(artifact: ArtifactVersion) {
+  const ideaId = execution.value?.content_idea_id
+  const body = (nextBodies.value[artifact.id] || "").trim()
+  if (!ideaId || !body) {
+    notice.value = "请填写新版本正文。"
+    return Promise.resolve()
+  }
+  return runAction(async () => {
+    await createArtifactVersion(ideaId, artifact, body)
+    nextBodies.value[artifact.id] = ""
+  })
+}
+
+function decide(artifact: ArtifactVersion, decision: "approve" | "request_changes") {
+  const comment = (reviewComments.value[artifact.id] || "").trim()
+  if (decision === "request_changes" && !comment) {
+    notice.value = "要求修改时必须填写意见。"
+    return Promise.resolve()
+  }
+  return runAction(async () => {
+    await reviewArtifact(artifact.id, decision, comment)
+    reviewComments.value[artifact.id] = ""
+  })
 }
 
 function claim(step: StepExecution) {
@@ -194,6 +304,53 @@ onMounted(load)
             <p>前序或当前节点失败后不能继续后面的节点。可以手动重新领取这一节点。</p>
             <button type="button" :disabled="busy" @click="retry(step)">重新领取</button>
           </div>
+
+          <section v-if="currentArtifact(step)" class="artifact-panel">
+            <header>
+              <strong>成果 v{{ currentArtifact(step)?.version }}</strong>
+              <em>{{ artifactStatus[currentArtifact(step)!.status] }}</em>
+            </header>
+            <p>{{ currentArtifact(step)?.body }}</p>
+            <template v-if="canRevise(step)">
+              <div v-if="currentArtifact(step)?.status === 'draft'" class="step-actions">
+                <button type="button" :disabled="busy" @click="submit(currentArtifact(step)!)">提交审核</button>
+              </div>
+              <div v-else-if="currentArtifact(step)?.status === 'submitted'" class="step-actions">
+                <label>
+                  审核意见
+                  <textarea
+                    rows="3"
+                    :disabled="busy"
+                    :value="reviewComments[currentArtifact(step)!.id] || ''"
+                    @input="reviewComments[currentArtifact(step)!.id] = ($event.target as HTMLTextAreaElement).value"
+                  />
+                </label>
+                <button type="button" :disabled="busy" @click="decide(currentArtifact(step)!, 'approve')">通过</button>
+                <button type="button" :disabled="busy" @click="decide(currentArtifact(step)!, 'request_changes')">要求修改</button>
+              </div>
+              <div class="step-actions">
+                <label>
+                  新版本正文
+                  <textarea
+                    rows="3"
+                    :disabled="busy"
+                    :value="nextBodies[currentArtifact(step)!.id] || ''"
+                    @input="nextBodies[currentArtifact(step)!.id] = ($event.target as HTMLTextAreaElement).value"
+                  />
+                </label>
+                <button type="button" :disabled="busy" @click="saveNext(currentArtifact(step)!)">保存为新版本</button>
+              </div>
+            </template>
+            <ul class="attempts">
+              <li v-for="version in artifactChain(step)" :key="version.id">
+                <span>v{{ version.version }} · {{ artifactStatus[version.status] }}</span>
+                <span v-if="version.body">{{ version.body }}</span>
+                <span v-for="review in reviews[version.id] || []" :key="review.id">
+                  {{ review.decision === "approve" ? "通过" : "要求修改" }}<template v-if="review.comment">：{{ review.comment }}</template>
+                </span>
+              </li>
+            </ul>
+          </section>
 
           <ul v-if="step.attempts.length" class="attempts">
             <li v-for="attempt in step.attempts" :key="attempt.id">

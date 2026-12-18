@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.api.v1.artifact_versions import router as artifact_versions_router
 from app.api.v1.assets import router as assets_router
 from app.api.v1.content_ideas import router as content_ideas_router
 from app.api.v1.executions import router as executions_router
@@ -19,6 +20,7 @@ router.include_router(content_ideas_router)
 router.include_router(workflow_definitions_router)
 router.include_router(workflow_instances_router)
 router.include_router(workflow_step_runs_router)
+router.include_router(artifact_versions_router)
 
 
 @router.get("/health", response_model=HealthResponse)

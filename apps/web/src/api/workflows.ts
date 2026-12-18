@@ -45,9 +45,33 @@ export interface StepExecution {
   attempts: AttemptView[]
 }
 
+export interface ArtifactVersion {
+  id: string
+  version: number
+  artifact_type: string
+  artifact_key: string
+  title: string
+  content_format: string | null
+  body: string | null
+  status: "draft" | "submitted" | "accepted" | "rejected"
+  parent_version_id: string | null
+  producing_step_run_id: string | null
+}
+
+export interface ReviewRecord {
+  id: string
+  artifact_version_id: string
+  decision: "approve" | "request_changes"
+  comment: string | null
+  reviewer_kind: string
+  reviewer_ref: string | null
+  created_at: string
+}
+
 export interface ExecutionView {
   instance_id: string
   instance_status: WorkspaceInstanceItem["status"]
+  content_idea_id?: string
   project_title: string
   idea_title: string
   definition_title: string
@@ -101,5 +125,58 @@ export function failStep(runId: string, message: string) {
 export function retryStep(runId: string, idempotencyKey: string) {
   return apiSend(`/api/v1/workflow-step-runs/${runId}/retry`, "POST", {
     idempotency_key: idempotencyKey,
+  })
+}
+
+export function listArtifacts(ideaId: string, page = 1) {
+  return apiGet<{ items: ArtifactVersion[]; total: number; page: number; page_size: number }>(
+    `/api/v1/content-ideas/${ideaId}/artifact-versions?page=${page}&page_size=100`,
+  )
+}
+
+export async function listAllArtifacts(ideaId: string): Promise<ArtifactVersion[]> {
+  const first = await listArtifacts(ideaId, 1)
+  const pageSize = first.page_size || 100
+  const total = first.total ?? first.items.length
+  const pages = Math.ceil(total / pageSize)
+  if (pages <= 1) return first.items
+  const rest = await Promise.all(
+    Array.from({ length: pages - 1 }, (_, index) => listArtifacts(ideaId, index + 2)),
+  )
+  return first.items.concat(...rest.map((page) => page.items))
+}
+
+export function submitArtifact(artifactId: string) {
+  return apiSend<ArtifactVersion>(`/api/v1/artifact-versions/${artifactId}/submit`, "POST", {})
+}
+
+export function createArtifactVersion(
+  ideaId: string,
+  source: ArtifactVersion,
+  body: string,
+) {
+  return apiSend<ArtifactVersion>(`/api/v1/content-ideas/${ideaId}/artifact-versions`, "POST", {
+    artifact_type: source.artifact_type,
+    artifact_key: source.artifact_key,
+    title: source.title,
+    content_format: source.content_format || "plain_text",
+    body,
+  })
+}
+
+export function listReviews(artifactId: string) {
+  return apiGet<{ items: ReviewRecord[] }>(`/api/v1/artifact-versions/${artifactId}/reviews`)
+}
+
+export function reviewArtifact(
+  artifactId: string,
+  decision: "approve" | "request_changes",
+  comment: string,
+) {
+  return apiSend<ReviewRecord>(`/api/v1/artifact-versions/${artifactId}/reviews`, "POST", {
+    decision,
+    comment: comment.trim() || null,
+    apply: true,
+    reviewer_role: "reviewer",
   })
 }

@@ -8,13 +8,18 @@ Callers that already hold the project and idea locks may call this inside
 import hashlib
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from app.models import ArtifactVersion
+from app.models import ArtifactVersion, ContentIdea
 from app.schemas.artifact_version import ArtifactVersionCreate
-from app.services.workflow_locks import lock_content_idea, lock_project, workflow_write
+from app.services.workflow_locks import (
+    WorkflowIdeaNotFoundError,
+    lock_content_idea,
+    lock_project,
+    workflow_write,
+)
 
 _LOGICAL = "uq_artifact_versions_logical"
 _LOCK_TIMEOUT = "55P03"
@@ -29,6 +34,14 @@ class ArtifactVersionConflictError(Exception):
 
 
 class ArtifactLockTimeoutError(Exception):
+    pass
+
+
+class ArtifactNotFoundError(Exception):
+    pass
+
+
+class ArtifactNotDraftError(Exception):
     pass
 
 
@@ -123,6 +136,138 @@ def create_artifact_version(
             if _constraint_name(exc) == _LOGICAL:
                 raise ArtifactVersionConflictError from exc
             raise
+        return artifact
+
+    try:
+        with workflow_write(session):
+            return _action()
+    except OperationalError as exc:
+        if _sqlstate(exc) == _LOCK_TIMEOUT:
+            raise ArtifactLockTimeoutError from exc
+        raise
+
+
+def create_idea_artifact_version(
+    session: Session,
+    workspace_id: UUID,
+    idea_id: UUID,
+    payload: ArtifactVersionCreate,
+) -> ArtifactVersion:
+    """Create the next version for an idea. The instance and step are empty."""
+
+    idea = session.scalar(
+        select(ContentIdea).where(
+            ContentIdea.id == idea_id,
+            ContentIdea.workspace_id == workspace_id,
+        )
+    )
+    if idea is None:
+        raise WorkflowIdeaNotFoundError
+    return create_artifact_version(
+        session,
+        workspace_id,
+        project_id=idea.project_id,
+        content_idea_id=idea.id,
+        workflow_instance_id=None,
+        producing_step_run_id=None,
+        payload=payload,
+    )
+
+
+def get_artifact_version(
+    session: Session,
+    workspace_id: UUID,
+    artifact_id: UUID,
+) -> ArtifactVersion:
+    artifact = session.scalar(
+        select(ArtifactVersion).where(
+            ArtifactVersion.id == artifact_id,
+            ArtifactVersion.workspace_id == workspace_id,
+        )
+    )
+    if artifact is None:
+        raise ArtifactNotFoundError
+    return artifact
+
+
+def list_artifact_versions(
+    session: Session,
+    workspace_id: UUID,
+    idea_id: UUID,
+    *,
+    artifact_type: str | None,
+    artifact_key: str | None,
+    page: int,
+    page_size: int,
+) -> tuple[list[ArtifactVersion], int]:
+    idea = session.scalar(
+        select(ContentIdea).where(
+            ContentIdea.id == idea_id,
+            ContentIdea.workspace_id == workspace_id,
+        )
+    )
+    if idea is None:
+        raise WorkflowIdeaNotFoundError
+    filters = [
+        ArtifactVersion.workspace_id == workspace_id,
+        ArtifactVersion.content_idea_id == idea.id,
+        ArtifactVersion.project_id == idea.project_id,
+    ]
+    if artifact_type is not None:
+        filters.append(ArtifactVersion.artifact_type == artifact_type)
+    if artifact_key is not None:
+        filters.append(ArtifactVersion.artifact_key == artifact_key)
+    total = session.scalar(select(func.count()).select_from(ArtifactVersion).where(*filters)) or 0
+    rows = list(
+        session.scalars(
+            select(ArtifactVersion)
+            .where(*filters)
+            .order_by(
+                ArtifactVersion.artifact_type.asc(),
+                ArtifactVersion.artifact_key.asc(),
+                ArtifactVersion.version.asc(),
+                ArtifactVersion.id.asc(),
+            )
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        ).all()
+    )
+    return rows, int(total)
+
+
+def submit_artifact_version(
+    session: Session,
+    workspace_id: UUID,
+    artifact_id: UUID,
+) -> ArtifactVersion:
+    """Move one draft to submitted. Content columns stay unchanged."""
+
+    def _action() -> ArtifactVersion:
+        found = session.execute(
+            select(ArtifactVersion.project_id, ArtifactVersion.content_idea_id).where(
+                ArtifactVersion.id == artifact_id,
+                ArtifactVersion.workspace_id == workspace_id,
+            )
+        ).first()
+        if found is None:
+            raise ArtifactNotFoundError
+        lock_project(session, workspace_id, found.project_id)
+        lock_content_idea(session, workspace_id, found.project_id, found.content_idea_id)
+        result = session.execute(
+            update(ArtifactVersion)
+            .where(
+                ArtifactVersion.id == artifact_id,
+                ArtifactVersion.workspace_id == workspace_id,
+                ArtifactVersion.status == "draft",
+            )
+            .values(status="submitted", updated_at=func.now())
+        )
+        if result.rowcount != 1:
+            raise ArtifactNotDraftError
+        artifact = session.get(ArtifactVersion, artifact_id)
+        if artifact is None:
+            raise ArtifactNotFoundError
+        session.refresh(artifact)
         return artifact
 
     try:

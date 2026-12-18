@@ -176,6 +176,13 @@ button { justify-self: start; padding: 8px 14px; cursor: pointer; }
 button:disabled { cursor: wait; color: #6f8492; }
 .attempts { list-style: none; margin: 14px 0 0; padding: 0; }
 .attempts li { padding: 8px 0; border-top: 1px solid #1b3946; }
+.artifact-panel {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #1b3946;
+}
+.artifact-panel header { display: flex; justify-content: space-between; gap: 12px; }
+.artifact-panel p { margin: 10px 0 0; white-space: pre-wrap; }
 
 @media (max-width: 800px) {
   .frame { grid-template-columns: 1fr; }

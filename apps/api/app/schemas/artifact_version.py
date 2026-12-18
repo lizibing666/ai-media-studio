@@ -36,6 +36,10 @@ class ArtifactVersionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    project_id: UUID
+    content_idea_id: UUID
+    producing_step_run_id: UUID | None
+    parent_version_id: UUID | None
     version: int
     artifact_type: ArtifactType
     artifact_key: str
@@ -43,3 +47,16 @@ class ArtifactVersionResponse(BaseModel):
     content_format: ContentFormat | None
     body: str | None
     status: Literal["draft", "submitted", "accepted", "rejected"]
+
+
+class ArtifactVersionListResponse(BaseModel):
+    items: list[ArtifactVersionResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class StrictEmpty(BaseModel):
+    """Reject client-supplied server fields on commands that take no payload."""
+
+    model_config = ConfigDict(extra="forbid")

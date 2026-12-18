@@ -261,6 +261,158 @@ describe("workflow console", () => {
     expect(wrapper.text()).toContain("找不到实例")
   })
 
+  it("submits an artifact and reloads after a review conflict", async () => {
+    const draft = {
+      id: "artifact-1",
+      version: 1,
+      artifact_type: "script",
+      artifact_key: "step-result",
+      title: "节点结果",
+      content_format: "plain_text",
+      body: "第一稿",
+      status: "draft",
+      parent_version_id: null,
+      producing_step_run_id: "run-1",
+    }
+    const submitted = { ...draft, status: "submitted" }
+    const executionBody = {
+      ...execution("done", "succeeded", [
+        {
+          id: "run-1",
+          attempt_number: 1,
+          status: "succeeded",
+          trigger: "manual",
+          started_at: "2026-12-18T01:00:00Z",
+          finished_at: "2026-12-18T01:05:00Z",
+          duration_ms: 1,
+          error_code: null,
+          error_message: null,
+          result: { body: "第一稿", title: "节点结果", version: 1 },
+        },
+      ]),
+      content_idea_id: "idea-1",
+    }
+    const pages = [
+      { items: [draft] },
+      { items: [submitted] },
+      { items: [submitted] },
+    ]
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes("/execution")) return json(executionBody)
+      if (url.includes("/artifact-versions?") || url.includes("/artifact-versions?")) return json(pages.shift() || pages[0])
+      if (url.endsWith("/reviews") && (init?.method || "GET") === "GET") return json({ items: [] })
+      if (url.endsWith("/submit")) return json(submitted)
+      return json({ detail: { code: "artifact_not_submitted", message: "只有待审核成果可以应用决定。" } }, 422)
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    expect(wrapper.text()).toContain("草稿")
+    expect(wrapper.text()).toContain("第一稿")
+    await wrapper.get("button").trigger("click")
+    await flushPromises()
+    expect(wrapper.text()).toContain("待审核")
+    await wrapper.findAll("button").find((button) => button.text() === "通过")!.trigger("click")
+    await flushPromises()
+    expect(wrapper.text()).toContain("已重新读取服务器状态。")
+    expect(wrapper.text()).toContain("待审核")
+  })
+
+  it("keeps a later step version off the earlier step", async () => {
+    const base = execution("done", "succeeded", [
+      {
+        id: "run-1",
+        attempt_number: 1,
+        status: "succeeded",
+        trigger: "manual",
+        started_at: "2026-12-18T01:00:00Z",
+        finished_at: "2026-12-18T01:05:00Z",
+        duration_ms: 1,
+        error_code: null,
+        error_message: null,
+        result: null,
+      },
+    ])
+    const first = base.steps[0]
+    if (!first) throw new Error("fixture missing")
+    const view = {
+      ...base,
+      content_idea_id: "idea-1",
+      progress_total: 2,
+      steps: [
+        first,
+        {
+          ...first,
+          id: "step-2",
+          position: 2,
+          step_key: "revise",
+          title: "改稿",
+          attempts: [
+            {
+              id: "run-2",
+              attempt_number: 1,
+              status: "succeeded",
+              trigger: "manual",
+              started_at: "2026-12-18T01:00:00Z",
+              finished_at: "2026-12-18T01:05:00Z",
+              duration_ms: 1,
+              error_code: null,
+              error_message: null,
+              result: null,
+            },
+          ],
+        },
+      ],
+    }
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes("/execution")) return json(view)
+      if (url.includes("/artifact-versions?")) {
+        return json({
+          items: [
+            {
+              id: "artifact-1",
+              version: 1,
+              artifact_type: "script",
+              artifact_key: "step-result",
+              title: "节点结果",
+              content_format: "plain_text",
+              body: "第一稿",
+              status: "accepted",
+              parent_version_id: null,
+              producing_step_run_id: "run-1",
+            },
+            {
+              id: "artifact-2",
+              version: 2,
+              artifact_type: "script",
+              artifact_key: "step-result",
+              title: "节点结果",
+              content_format: "plain_text",
+              body: "第二稿",
+              status: "draft",
+              parent_version_id: "artifact-1",
+              producing_step_run_id: "run-2",
+            },
+          ],
+          total: 2,
+          page: 1,
+          page_size: 100,
+        })
+      }
+      return json({ items: [] })
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    const panels = wrapper.findAll(".artifact-panel")
+    expect(panels).toHaveLength(2)
+    expect(panels[0]?.text()).toContain("已通过")
+    expect(panels[0]?.text()).not.toContain("第二稿")
+    expect(panels[1]?.text()).toContain("草稿")
+    expect(panels[1]?.text()).toContain("第二稿")
+    expect(panels[0]?.text()).not.toContain("提交审核")
+    expect(panels[0]?.text()).not.toContain("保存为新版本")
+    expect(panels[1]?.text()).toContain("提交审核")
+  })
+
   it("ignores a second click while the first claim is in flight", async () => {
     let release: ((value: Response) => void) | undefined
     const pending = new Promise<Response>((resolve) => {
