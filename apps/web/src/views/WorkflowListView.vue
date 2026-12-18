@@ -8,6 +8,7 @@ const items = ref<WorkspaceInstanceItem[]>([])
 const total = ref(0)
 const loading = ref(true)
 const error = ref("")
+const status = ref("")
 
 const statusLabel: Record<WorkspaceInstanceItem["status"], string> = {
   draft: "未开始",
@@ -21,7 +22,7 @@ async function load() {
   loading.value = true
   error.value = ""
   try {
-    const page = await listWorkflowInstances()
+    const page = await listWorkflowInstances(1, 100, status.value || undefined)
     items.value = page.items
     total.value = page.total
   } catch (caught) {
@@ -38,12 +39,19 @@ onMounted(load)
 
 <template>
   <section class="home">
-    <header class="topbar">
-      <div>
-        <p class="eyebrow">工作流</p>
-        <h1>实例中心</h1>
-      </div>
-    </header>
+    <div class="toolbar">
+      <label>
+        状态
+        <select v-model="status" @change="load()">
+          <option value="">全部</option>
+          <option value="draft">未开始</option>
+          <option value="running">执行中</option>
+          <option value="succeeded">已完成</option>
+          <option value="failed">失败</option>
+          <option value="cancelled">已取消</option>
+        </select>
+      </label>
+    </div>
     <p v-if="loading" class="notice" role="status">正在加载工作流实例。</p>
     <p v-else-if="error" class="notice" role="alert">{{ error }}</p>
     <p v-else-if="total === 0" class="notice" role="status">当前工作区还没有工作流实例。</p>

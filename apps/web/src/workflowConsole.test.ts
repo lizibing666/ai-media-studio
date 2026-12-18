@@ -33,6 +33,13 @@ function execution(phase: string, status: string | null, attempts: unknown[] = [
   }
 }
 
+function shellResponse(input: RequestInfo | URL): Response | null {
+  if (String(input).includes("/api/v1/projects")) {
+    return json({ items: [], total: 0, page: 1, page_size: 100 })
+  }
+  return null
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -56,13 +63,12 @@ afterEach(() => {
 describe("workflow console", () => {
   it("loads real instances and shows an empty state", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      expect(String(input)).toBe("http://127.0.0.1:8000/api/v1/workflow-instances?page=1&page_size=100")
-      return json({ items: [], total: 0, page: 1, page_size: 20 })
+      return shellResponse(input) || json({ items: [], total: 0, page: 1, page_size: 20 })
     })
     vi.stubGlobal("fetch", fetchMock)
     const wrapper = await open("/workflows")
     expect(wrapper.text()).toContain("当前工作区还没有工作流实例。")
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/workflow-instances?page=1&page_size=100"))).toBe(true)
   })
 
   it("shows the API error and a loaded instance", async () => {
@@ -154,6 +160,8 @@ describe("workflow console", () => {
     const calls: string[] = []
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      const shell = shellResponse(input)
+      if (shell) return shell
       calls.push(`${init?.method || "GET"} ${url}`)
       if ((init?.method || "GET") === "GET") {
         const next = payloads.shift()
@@ -236,7 +244,9 @@ describe("workflow console", () => {
       },
     ])
     const queue = [running, failed, execution("claim", null)]
-    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const shell = shellResponse(input)
+      if (shell) return shell
       if ((init?.method || "GET") !== "GET") {
         return json({ detail: { code: "workflow_step_run_conflict", message: "busy" } }, 409)
       }
@@ -298,6 +308,8 @@ describe("workflow console", () => {
       { items: [submitted] },
     ]
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const shell = shellResponse(input)
+      if (shell) return shell
       const url = String(input)
       if (url.includes("/execution")) return json(executionBody)
       if (url.includes("/artifact-versions?") || url.includes("/artifact-versions?")) return json(pages.shift() || pages[0])
@@ -364,6 +376,8 @@ describe("workflow console", () => {
       ],
     }
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const shell = shellResponse(input)
+      if (shell) return shell
       const url = String(input)
       if (url.includes("/execution")) return json(view)
       if (url.includes("/artifact-versions?")) {
@@ -419,7 +433,9 @@ describe("workflow console", () => {
       release = resolve
     })
     let posts = 0
-    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const shell = shellResponse(input)
+      if (shell) return shell
       if ((init?.method || "GET") === "GET") {
         return json(execution("claim", null))
       }

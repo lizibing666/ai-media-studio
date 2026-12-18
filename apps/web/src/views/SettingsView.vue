@@ -1,0 +1,45 @@
+<script setup lang="ts">
+import { ref } from "vue"
+import { ApiError, apiBaseUrl } from "../api/client"
+import { readHealth } from "../api/resources"
+
+const checking = ref(false)
+const health = ref("")
+const error = ref("")
+
+async function check() {
+  checking.value = true
+  error.value = ""
+  health.value = ""
+  try {
+    const result = await readHealth()
+    health.value = `${result.service}：${result.status}`
+  } catch (caught) {
+    health.value = ""
+    error.value = caught instanceof ApiError ? caught.message : "网络异常，没有得到健康检查结果。"
+  } finally {
+    checking.value = false
+  }
+}
+</script>
+
+<template>
+  <section class="home">
+    <article class="panel">
+      <h2>本地工作区</h2>
+      <p>当前产品是个人工作室。工作区由服务端决定，这个页面不能切换工作区，也没有用户账号接口。</p>
+      <p class="fine-print">接口地址 {{ apiBaseUrl() }}</p>
+      <button type="button" class="primary" :disabled="checking" @click="check">检查服务</button>
+      <p v-if="health" class="notice info" role="status">{{ health }}</p>
+      <p v-if="error" class="notice alert" role="alert">{{ error }}</p>
+    </article>
+    <article class="panel">
+      <h2>尚未建设</h2>
+      <ul class="plain-list">
+        <li><span>模型供应商、密钥和调用配置还没有对应的管理接口。</span></li>
+        <li><span>自动化编排和自动发布不在这个控制台里配置。</span></li>
+        <li><span>这里不会展示虚构的模型、账号或任务。</span></li>
+      </ul>
+    </article>
+  </section>
+</template>

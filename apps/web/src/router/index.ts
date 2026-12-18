@@ -1,12 +1,27 @@
 import { createRouter, createWebHistory } from "vue-router"
-import HomeView from "../views/HomeView.vue"
+import ArtifactsView from "../views/ArtifactsView.vue"
+import AssetsView from "../views/AssetsView.vue"
+import DashboardView from "../views/DashboardView.vue"
+import IdeasView from "../views/IdeasView.vue"
+import ReviewsView from "../views/ReviewsView.vue"
+import SettingsView from "../views/SettingsView.vue"
 import WorkflowConsoleView from "../views/WorkflowConsoleView.vue"
 import WorkflowListView from "../views/WorkflowListView.vue"
 
 export const routes = [
-  { path: "/", name: "home", component: HomeView },
-  { path: "/workflows", name: "workflows", component: WorkflowListView },
-  { path: "/workflows/:instanceId", name: "workflow-console", component: WorkflowConsoleView },
+  { path: "/", name: "home", component: DashboardView, meta: { title: "工作台", section: "工作台" } },
+  { path: "/ideas", name: "ideas", component: IdeasView, meta: { title: "选题中心", section: "选题中心" } },
+  { path: "/workflows", name: "workflows", component: WorkflowListView, meta: { title: "工作流中心", section: "工作流中心" } },
+  {
+    path: "/workflows/:instanceId",
+    name: "workflow-console",
+    component: WorkflowConsoleView,
+    meta: { title: "执行控制台", section: "工作流中心" },
+  },
+  { path: "/artifacts", name: "artifacts", component: ArtifactsView, meta: { title: "内容成果", section: "内容成果" } },
+  { path: "/reviews", name: "reviews", component: ReviewsView, meta: { title: "审核中心", section: "审核中心" } },
+  { path: "/assets", name: "assets", component: AssetsView, meta: { title: "素材管理", section: "素材管理" } },
+  { path: "/settings", name: "settings", component: SettingsView, meta: { title: "系统设置", section: "系统设置" } },
 ]
 
 export const router = createRouter({

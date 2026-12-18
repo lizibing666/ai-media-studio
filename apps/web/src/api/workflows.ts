@@ -83,8 +83,10 @@ export interface ExecutionView {
   steps: StepExecution[]
 }
 
-export function listWorkflowInstances(): Promise<WorkspaceInstanceList> {
-  return apiGet("/api/v1/workflow-instances?page=1&page_size=100")
+export function listWorkflowInstances(page = 1, pageSize = 100, status?: string): Promise<WorkspaceInstanceList> {
+  const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) })
+  if (status) params.set("status", status)
+  return apiGet(`/api/v1/workflow-instances?${params}`)
 }
 
 export function getExecution(instanceId: string): Promise<ExecutionView> {
