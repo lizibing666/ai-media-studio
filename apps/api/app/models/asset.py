@@ -66,6 +66,12 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "storage_path",
             name="uq_assets_workspace_storage_path",
         ),
+        UniqueConstraint(
+            "id",
+            "project_id",
+            "workspace_id",
+            name="uq_assets_id_project_workspace",
+        ),
         CheckConstraint(
             "task_execution_id IS NULL OR video_task_id IS NOT NULL",
             name="ck_assets_execution_requires_task",

@@ -1,17 +1,31 @@
 """ORM models registered on the shared metadata."""
 
 from app.db.base import Base
+from app.models.artifact_version import ArtifactVersion
 from app.models.asset import Asset
+from app.models.content_idea import ContentIdea
 from app.models.project import Project
+from app.models.review_record import ReviewRecord
 from app.models.task_execution import TaskExecution
 from app.models.video_task import VideoTask
+from app.models.workflow_definition import WorkflowDefinition
+from app.models.workflow_instance import WorkflowInstance
+from app.models.workflow_step import WorkflowStep
+from app.models.workflow_step_run import WorkflowStepRun
 from app.models.workspace import Workspace
 
 __all__ = [
+    "ArtifactVersion",
     "Asset",
     "Base",
+    "ContentIdea",
     "Project",
+    "ReviewRecord",
     "TaskExecution",
     "VideoTask",
+    "WorkflowDefinition",
+    "WorkflowInstance",
+    "WorkflowStep",
+    "WorkflowStepRun",
     "Workspace",
 ]

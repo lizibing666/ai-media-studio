@@ -16,6 +16,13 @@ EXPECTED_TABLES = {
     "video_tasks",
     "task_executions",
     "assets",
+    "content_ideas",
+    "workflow_definitions",
+    "workflow_steps",
+    "workflow_instances",
+    "workflow_step_runs",
+    "artifact_versions",
+    "review_records",
 }
 
 DEFERRED_TABLES = {
@@ -236,6 +243,7 @@ def test_asset_ownership_foreign_keys_use_match_simple() -> None:
     assert "\\.\\." in path_sql or r"\.\." in path_sql
     assert STORAGE_PATH_CHECK.strip() in path_sql
     assert ("workspace_id", "storage_path") in _uniques(table)
+    assert ("id", "project_id", "workspace_id") in _uniques(table)
     task_version = _indexes(table)["uq_assets_task_logical_version"]
     project_version = _indexes(table)["uq_assets_project_logical_version"]
     assert task_version.unique is True
