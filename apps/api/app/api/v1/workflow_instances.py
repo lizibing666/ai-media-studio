@@ -1,4 +1,8 @@
-"""Workflow instance routes. Claiming and executing steps is out of scope."""
+"""Workflow instance routes.
+
+The workspace instance list is served here. Step claim and result routes live
+in the step-run router.
+"""
 
 import json
 from typing import Literal
@@ -18,6 +22,10 @@ from app.schemas.workflow_instance import (
     WorkflowInstanceResponse,
     WorkflowStepRunSummary,
 )
+from app.schemas.workflow_step_run import (
+    WorkspaceInstanceItem,
+    WorkspaceInstanceListResponse,
+)
 from app.services.workflow_definitions import WorkflowDefinitionEmptyError
 from app.services.workflow_instances import (
     WorkflowDefinitionNotPublishedError,
@@ -28,6 +36,7 @@ from app.services.workflow_instances import (
     get_workflow_instance,
     list_workflow_instances,
 )
+from app.services.workflow_step_runs import list_workspace_instances
 from app.services.workflow_locks import (
     WorkflowDefinitionNotFoundError,
     WorkflowIdeaArchivedError,
@@ -227,6 +236,44 @@ def list_workflow_instances_route(
         raise _status_invalid() from None
     return WorkflowInstanceListResponse(
         items=[WorkflowInstanceResponse.model_validate(row) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/workflow-instances", response_model=WorkspaceInstanceListResponse)
+def list_workspace_instances_route(
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    status: Literal["draft", "running", "succeeded", "failed", "cancelled"] | None = None,
+) -> WorkspaceInstanceListResponse:
+    rows, total = list_workspace_instances(
+        session,
+        workspace.id,
+        page=page,
+        page_size=page_size,
+        status=status,
+    )
+    return WorkspaceInstanceListResponse(
+        items=[
+            WorkspaceInstanceItem(
+                id=row.instance.id,
+                status=row.instance.status,
+                project_id=row.instance.project_id,
+                project_title=row.project_title,
+                content_idea_id=row.instance.content_idea_id,
+                idea_title=row.idea_title,
+                definition_id=row.definition.id,
+                definition_title=row.definition.title,
+                definition_slug=row.definition.slug,
+                definition_version=row.definition.version,
+                created_at=row.instance.created_at,
+            )
+            for row in rows
+        ],
         total=total,
         page=page,
         page_size=page_size,

@@ -1,0 +1,120 @@
+"""Step-run commands and the execution console read model."""
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.schemas.artifact_version import ArtifactVersionCreate, ArtifactVersionResponse
+
+StepRunStatus = Literal["pending", "running", "succeeded", "failed", "cancelled"]
+StepRunTrigger = Literal["manual", "retry", "automated"]
+StepPhase = Literal["claim", "start", "finish", "blocked", "done", "waiting", "closed"]
+
+
+class StepRunClaim(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    workflow_step_id: UUID | None = None
+
+
+class StepRunRetry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=1, max_length=200)
+
+
+class StepRunFail(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    error_code: str = Field(min_length=1, max_length=80)
+    error_message: str = Field(min_length=1, max_length=4000)
+
+
+class StepRunSucceed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    artifact: ArtifactVersionCreate | None = None
+
+
+class StepRunResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    workspace_id: UUID
+    workflow_instance_id: UUID
+    workflow_definition_id: UUID
+    workflow_step_id: UUID
+    attempt_number: int
+    idempotency_key: str
+    status: StepRunStatus
+    trigger: StepRunTrigger
+    started_at: datetime | None
+    finished_at: datetime | None
+    duration_ms: int | None
+    error_code: str | None
+    error_message: str | None
+
+
+class AttemptView(BaseModel):
+    id: UUID
+    attempt_number: int
+    status: StepRunStatus
+    trigger: StepRunTrigger
+    started_at: datetime | None
+    finished_at: datetime | None
+    duration_ms: int | None
+    error_code: str | None
+    error_message: str | None
+    result: ArtifactVersionResponse | None = None
+
+
+class StepExecutionView(BaseModel):
+    id: UUID
+    position: int
+    step_key: str
+    title: str
+    role: str
+    phase: StepPhase
+    latest_status: StepRunStatus | None
+    attempts: list[AttemptView]
+
+
+class ExecutionResponse(BaseModel):
+    instance_id: UUID
+    instance_status: Literal["draft", "running", "succeeded", "failed", "cancelled"]
+    project_id: UUID
+    project_title: str
+    content_idea_id: UUID
+    idea_title: str
+    definition_id: UUID
+    definition_title: str
+    definition_slug: str
+    definition_version: int
+    progress_completed: int
+    progress_total: int
+    current_step_id: UUID | None
+    steps: list[StepExecutionView]
+
+
+class WorkspaceInstanceItem(BaseModel):
+    id: UUID
+    status: Literal["draft", "running", "succeeded", "failed", "cancelled"]
+    project_id: UUID
+    project_title: str
+    content_idea_id: UUID
+    idea_title: str
+    definition_id: UUID
+    definition_title: str
+    definition_slug: str
+    definition_version: int
+    created_at: datetime
+
+
+class WorkspaceInstanceListResponse(BaseModel):
+    items: list[WorkspaceInstanceItem]
+    total: int
+    page: int
+    page_size: int

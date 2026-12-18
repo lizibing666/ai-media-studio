@@ -126,7 +126,56 @@ h2 { font-size: 18px; }
   letter-spacing: 0.06em;
   color: #e6b15c;
 }
-.tasks em[data-state="进行中"] { color: #2ee6c7; }
+.tasks em[data-state="进行中"],
+.tasks em[data-state="执行中"] { color: #2ee6c7; }
+.tasks em[data-state="已完成"] { color: #9ad7c8; }
+.tasks em[data-state="失败"] { color: #e68b7a; }
+
+.row-actions { display: flex; align-items: center; gap: 14px; }
+.text-button {
+  color: #2ee6c7;
+  text-decoration: none;
+  font-size: 13px;
+}
+.text-button:hover { text-decoration: underline; }
+
+.steps {
+  list-style: none;
+  margin: 28px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+.steps > li {
+  padding: 16px;
+  border: 1px solid #1b3946;
+  background: rgba(10, 24, 32, 0.88);
+}
+.steps header { display: flex; justify-content: space-between; gap: 12px; }
+.steps strong, .steps span, .attempts span { display: block; }
+.steps header span, .attempts span { margin-top: 4px; color: #8ea6b4; font-size: 12px; }
+.steps em {
+  font-style: normal;
+  color: #2ee6c7;
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+.step-actions {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+.step-actions label { display: grid; gap: 6px; color: #8ea6b4; font-size: 12px; }
+textarea, button {
+  color: #d7e4ef;
+  background: #10232c;
+  border: 1px solid #1b3946;
+}
+textarea { width: 100%; padding: 8px; resize: vertical; }
+button { justify-self: start; padding: 8px 14px; cursor: pointer; }
+button:disabled { cursor: wait; color: #6f8492; }
+.attempts { list-style: none; margin: 14px 0 0; padding: 0; }
+.attempts li { padding: 8px 0; border-top: 1px solid #1b3946; }
 
 @media (max-width: 800px) {
   .frame { grid-template-columns: 1fr; }
