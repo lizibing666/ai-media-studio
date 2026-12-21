@@ -3,7 +3,7 @@
 import json
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_local_workspace
@@ -35,7 +35,11 @@ from app.services.workflow_locks import (
     WorkflowStepRunNotFoundError,
 )
 from app.services.workflow_step_runs import (
+    IsolationLevelUnsupportedError,
+    SerializationConflictError,
+    StepRunActiveConflictError,
     StepRunActiveError,
+    StepRunAttemptConflictError,
     StepRunConflictError,
     StepRunLockTimeoutError,
     StepRunMessageError,
@@ -43,6 +47,8 @@ from app.services.workflow_step_runs import (
     StepRunNotFoundError,
     StepRunNotReadyError,
     StepRunTransitionError,
+    UncertainCommitError,
+    UnknownConstraintError,
     WorkflowInstanceClosedError,
     claim_step_run,
     fail_step_run,
@@ -65,6 +71,10 @@ def _invalid(code: str, message: str) -> HTTPException:
 
 def _conflict(code: str, message: str) -> HTTPException:
     return HTTPException(status_code=409, detail={"code": code, "message": message})
+
+
+def _server(code: str, message: str) -> HTTPException:
+    return HTTPException(status_code=500, detail={"code": code, "message": message})
 
 
 def _workspace_id_not_allowed() -> HTTPException:
@@ -161,10 +171,38 @@ def _map_write(exc: Exception) -> HTTPException:
         return _invalid("workflow_step_run_message", "The failure message is not allowed.")
     if isinstance(exc, ArtifactChecksumError):
         return _invalid("artifact_checksum_mismatch", "Artifact checksum does not match the body.")
-    if isinstance(exc, (StepRunActiveError, StepRunConflictError, ArtifactVersionConflictError)):
+    if isinstance(exc, StepRunAttemptConflictError):
+        return _conflict(
+            "workflow_step_run_attempt_conflict",
+            "This attempt number is already stored.",
+        )
+    if isinstance(exc, StepRunActiveConflictError):
+        return _conflict(
+            "workflow_step_run_active_conflict",
+            "This step already has an active attempt.",
+        )
+    if isinstance(exc, SerializationConflictError):
+        return _conflict("serialization_failure", "The retry could not be committed.")
+    if isinstance(exc, StepRunActiveError):
         return _conflict("workflow_step_run_conflict", "This step already has an active attempt.")
+    if isinstance(exc, StepRunConflictError):
+        return _conflict(
+            "workflow_step_run_conflict",
+            "This idempotency key does not identify a direct retry.",
+        )
+    if isinstance(exc, ArtifactVersionConflictError):
+        return _conflict("artifact_version_conflict", "Artifact version conflict.")
     if isinstance(exc, (StepRunLockTimeoutError, ArtifactLockTimeoutError)):
         return _conflict("lock_timeout", "The row lock timed out.")
+    if isinstance(exc, IsolationLevelUnsupportedError):
+        return _server(
+            "isolation_level_unsupported",
+            "The database isolation level is not supported.",
+        )
+    if isinstance(exc, UncertainCommitError):
+        return _server("uncertain_commit", "The commit result is unknown.")
+    if isinstance(exc, UnknownConstraintError):
+        return _server("database_constraint", "The database rejected the write.")
     raise exc
 
 
@@ -247,16 +285,18 @@ def fail_step_run_route(
     return StepRunResponse.model_validate(run)
 
 
-@router.post("/workflow-step-runs/{run_id}/retry", response_model=StepRunResponse, status_code=201)
+@router.post("/workflow-step-runs/{run_id}/retry", response_model=StepRunResponse)
 def retry_step_run_route(
     run_id: UUID,
     payload: StepRunRetry,
+    response: Response,
     session: Session = Depends(get_db),
     workspace: Workspace = Depends(get_local_workspace),
     _: None = Depends(reject_body_workspace_id),
 ) -> StepRunResponse:
     try:
-        run = retry_step_run(session, workspace.id, run_id, payload)
+        outcome = retry_step_run(session, workspace.id, run_id, payload)
     except Exception as exc:
         raise _map_write(exc) from None
-    return StepRunResponse.model_validate(run)
+    response.status_code = 201 if outcome.created else 200
+    return StepRunResponse.model_validate(outcome.run)

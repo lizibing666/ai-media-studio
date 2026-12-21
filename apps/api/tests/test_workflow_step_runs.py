@@ -1,12 +1,15 @@
 """Step execution service and API tests on an isolated PostgreSQL."""
 
+import time
 from pathlib import Path
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
 from uuid import uuid4
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.models import ArtifactVersion, WorkflowInstance, WorkflowStepRun
@@ -19,14 +22,24 @@ from app.services.workflow_locks import (
     WorkflowIdeaArchivedError,
     WorkflowInstanceNotFoundError,
     WorkflowProjectArchivedError,
+    lock_project,
+    workflow_write,
 )
 from app.services.workflow_step_runs import (
+    IsolationLevelUnsupportedError,
+    SerializationConflictError,
+    StepRunActiveConflictError,
     StepRunActiveError,
+    StepRunAttemptConflictError,
     StepRunConflictError,
+    StepRunLockTimeoutError,
     StepRunMessageError,
     StepRunNotClaimableError,
+    StepRunNotFoundError,
     StepRunNotReadyError,
     StepRunTransitionError,
+    UncertainCommitError,
+    UnknownConstraintError,
     WorkflowInstanceClosedError,
     claim_step_run,
     fail_step_run,
@@ -35,6 +48,7 @@ from app.services.workflow_step_runs import (
     start_step_run,
     succeed_step_run,
 )
+import app.services.workflow_step_runs as step_runs
 from tests.workflow_factory import (
     add_definition,
     add_idea,
@@ -305,11 +319,12 @@ def test_retry_allocates_the_next_attempt_and_rejects_the_old_key(workflow_pg) -
             StepRunRetry(idempotency_key="retry-key"),
         ),
     )
-    assert second.attempt_number == 2
-    assert second.idempotency_key == "retry-key"
-    assert second.trigger == "retry"
-    assert second.status == "pending"
-    assert second.id != first.id
+    assert second.created is True
+    assert second.run.attempt_number == 2
+    assert second.run.idempotency_key == "retry-key"
+    assert second.run.trigger == "retry"
+    assert second.run.status == "pending"
+    assert second.run.id != first.id
     stored = _runs(workflow_pg.engine, instance_id)
     assert [row.attempt_number for row in stored] == [1, 2]
     assert stored[0].status == "failed"
@@ -370,6 +385,7 @@ def test_success_failure_and_instance_aggregation(workflow_pg) -> None:
             StepRunRetry(idempotency_key="s2-retry"),
         ),
     )
+    assert retried.created is True
     assert _instance(workflow_pg.engine, instance_id).status == "running"
     with pytest.raises(StepRunTransitionError):
         _fail(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "旧尝试不能覆盖")
@@ -379,15 +395,15 @@ def test_success_failure_and_instance_aggregation(workflow_pg) -> None:
         if row.workflow_step_id == failed.workflow_step_id
     ]
     assert [row.attempt_number for row in latest] == [1, 2]
-    assert latest[1].id == retried.id
+    assert latest[1].id == retried.run.id
     assert latest[1].status == "pending"
     assert latest[0].status == "failed"
     assert latest[0].error_message == "第二步失败"
 
-    _start(workflow_pg.engine, workflow_pg.workspace_id, retried.id)
+    _start(workflow_pg.engine, workflow_pg.workspace_id, retried.run.id)
     with pytest.raises(StepRunTransitionError):
         _succeed(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "旧成功")
-    finished = _succeed(workflow_pg.engine, workflow_pg.workspace_id, retried.id, "第二稿")
+    finished = _succeed(workflow_pg.engine, workflow_pg.workspace_id, retried.run.id, "第二稿")
     assert finished.attempt_number == 2
     assert _instance(workflow_pg.engine, instance_id).status == "succeeded"
     execution = run(
@@ -586,3 +602,1552 @@ def test_execution_api_uses_real_rows(
     assert refreshed.json()["instance_status"] == "failed"
     assert refreshed.json()["steps"][0]["attempts"][0]["error_message"] == "接口失败"
     assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def _failed_parent(workflow_pg, titles=("一步",)):
+    project, idea, definition, instance_id = _prepare(workflow_pg, titles=titles)
+    failed = _claim(workflow_pg.engine, workflow_pg.workspace_id, instance_id, "parent-key")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, failed.id)
+    failed = _fail(workflow_pg.engine, workflow_pg.workspace_id, failed.id)
+    return project, idea, definition, instance_id, failed
+
+
+def _retry(engine, workspace_id, run_id, key):
+    return run(
+        engine,
+        lambda session: retry_step_run(
+            session,
+            workspace_id,
+            run_id,
+            StepRunRetry(idempotency_key=key),
+        ),
+    )
+
+
+def _set_instance(engine, instance_id, **values):
+    def action(session):
+        row = session.get(WorkflowInstance, instance_id)
+        assert row is not None
+        for name, value in values.items():
+            setattr(row, name, value)
+
+    run(engine, action)
+
+
+def _race(engine, actions):
+    barrier = Barrier(len(actions))
+    outcomes: list[tuple[str, str, object]] = []
+
+    def worker(name, action):
+        def _action(session):
+            barrier.wait(timeout=8)
+            return action(session)
+
+        try:
+            outcomes.append((name, "ok", run(engine, _action)))
+        except Exception as exc:
+            outcomes.append((name, type(exc).__name__, None))
+
+    threads = [Thread(target=worker, args=item) for item in actions]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+    assert all(not thread.is_alive() for thread in threads)
+    return outcomes
+
+
+def _serialization_error() -> OperationalError:
+    return OperationalError(
+        "COMMIT",
+        {},
+        psycopg.errors.SerializationFailure("could not serialize access"),
+    )
+
+
+def _uncertain_error() -> OperationalError:
+    return OperationalError("COMMIT", {}, Exception("server closed the connection"))
+
+
+def _install_flush_insert(session, statement: str, params: dict):
+    fired = {"done": False}
+
+    def collide(sess, _flush_context, _instances):
+        if fired["done"]:
+            return
+        pending = [obj for obj in sess.new if isinstance(obj, WorkflowStepRun)]
+        if not pending:
+            return
+        fired["done"] = True
+        sess.execute(text(statement), params)
+
+    event.listen(session, "before_flush", collide)
+    return collide
+
+
+_FAILED_INSERT = """
+INSERT INTO workflow_step_runs (
+    workspace_id, workflow_instance_id, workflow_definition_id, workflow_step_id,
+    attempt_number, idempotency_key, status, trigger,
+    started_at, finished_at, duration_ms
+) VALUES (
+    :workspace_id, :instance_id, :definition_id, :step_id,
+    :attempt_number, :key, 'failed', 'retry',
+    now(), now(), 0
+)
+"""
+
+_PENDING_INSERT = """
+INSERT INTO workflow_step_runs (
+    workspace_id, workflow_instance_id, workflow_definition_id, workflow_step_id,
+    attempt_number, idempotency_key, status, trigger
+) VALUES (
+    :workspace_id, :instance_id, :definition_id, :step_id,
+    :attempt_number, :key, 'pending', 'retry'
+)
+"""
+
+
+def _run_params(failed, *, attempt_number: int, key: str) -> dict:
+    return {
+        "workspace_id": failed.workspace_id,
+        "instance_id": failed.workflow_instance_id,
+        "definition_id": failed.workflow_definition_id,
+        "step_id": failed.workflow_step_id,
+        "attempt_number": attempt_number,
+        "key": key,
+    }
+
+
+def test_isolated_postgres_is_read_committed(workflow_pg) -> None:
+    assert "PostgreSQL 16.16" in workflow_pg.version
+    with Session(workflow_pg.engine) as session:
+        level = session.scalar(text("SHOW transaction_isolation"))
+    assert level == "read committed"
+
+
+def test_same_key_replays_without_a_second_attempt(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "replay-key")
+    replayed = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "replay-key")
+    assert created.created is True
+    assert replayed.created is False
+    assert replayed.run.id == created.run.id
+    assert replayed.run.attempt_number == 2
+    assert len(_runs(workflow_pg.engine, instance_id)) == 2
+    assert _active_count(workflow_pg.engine, instance_id) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "running"
+
+
+def test_same_key_two_sessions_create_one_attempt(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    outcomes = _race(
+        workflow_pg.engine,
+        [
+            (
+                "left",
+                lambda session: retry_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    failed.id,
+                    StepRunRetry(idempotency_key="shared-key"),
+                ),
+            ),
+            (
+                "right",
+                lambda session: retry_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    failed.id,
+                    StepRunRetry(idempotency_key="shared-key"),
+                ),
+            ),
+        ],
+    )
+    assert sorted(kind for _name, kind, _value in outcomes) == ["ok", "ok"]
+    ids = {str(value.run.id) for _name, _kind, value in outcomes}
+    assert len(ids) == 1
+    created = sorted(value.created for _name, _kind, value in outcomes)
+    assert created == [False, True]
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert [row.attempt_number for row in stored] == [1, 2]
+    assert stored[1].idempotency_key == "shared-key"
+    assert _active_count(workflow_pg.engine, instance_id) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "running"
+
+
+def test_different_keys_do_not_replay_each_other(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    outcomes = _race(
+        workflow_pg.engine,
+        [
+            (
+                "k2",
+                lambda session: retry_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    failed.id,
+                    StepRunRetry(idempotency_key="key-two"),
+                ),
+            ),
+            (
+                "k3",
+                lambda session: retry_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    failed.id,
+                    StepRunRetry(idempotency_key="key-three"),
+                ),
+            ),
+        ],
+    )
+    kinds = sorted(kind for _name, kind, _value in outcomes)
+    assert kinds == ["StepRunTransitionError", "ok"]
+    winner = next(value for _name, kind, value in outcomes if kind == "ok")
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert [row.attempt_number for row in stored] == [1, 2]
+    assert stored[1].id == winner.run.id
+    assert stored[1].idempotency_key in {"key-two", "key-three"}
+    assert _active_count(workflow_pg.engine, instance_id) == 1
+
+
+def test_failed_instance_retry_reopens_the_instance(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    assert _instance(workflow_pg.engine, instance_id).status == "failed"
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "reopen-key")
+    assert created.created is True
+    assert created.run.status == "pending"
+    assert _instance(workflow_pg.engine, instance_id).status == "running"
+    assert _instance(workflow_pg.engine, instance_id).finished_at is None
+    assert _active_count(workflow_pg.engine, instance_id) == 1
+
+
+def test_running_instance_retry_keeps_the_instance_running(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    _set_instance(workflow_pg.engine, instance_id, status="running", finished_at=None)
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "still-running")
+    assert created.created is True
+    assert _instance(workflow_pg.engine, instance_id).status == "running"
+    assert _active_count(workflow_pg.engine, instance_id) == 1
+
+
+def test_succeeded_instance_replays_and_rejects_a_new_key(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "done-key")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, created.run.id)
+    _succeed(workflow_pg.engine, workflow_pg.workspace_id, created.run.id, "完成")
+    assert _instance(workflow_pg.engine, instance_id).status == "succeeded"
+    replayed = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "done-key")
+    assert replayed.created is False
+    assert replayed.run.id == created.run.id
+    with pytest.raises(WorkflowInstanceClosedError):
+        _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "after-success")
+    assert len(_runs(workflow_pg.engine, instance_id)) == 2
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_cancelled_instance_replays_and_rejects_a_new_key(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "cancel-key")
+
+    def cancel(session):
+        row = session.get(WorkflowInstance, instance_id)
+        assert row is not None and row.started_at is not None
+        row.status = "cancelled"
+        row.finished_at = row.started_at
+
+    run(workflow_pg.engine, cancel)
+    replayed = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "cancel-key")
+    assert replayed.created is False
+    assert replayed.run.id == created.run.id
+    with pytest.raises(WorkflowInstanceClosedError):
+        _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "after-cancel")
+    assert len(_runs(workflow_pg.engine, instance_id)) == 2
+    assert _instance(workflow_pg.engine, instance_id).status == "cancelled"
+
+
+def test_draft_instance_cannot_be_opened_by_retry(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    _set_instance(
+        workflow_pg.engine,
+        instance_id,
+        status="draft",
+        started_at=None,
+        finished_at=None,
+    )
+    with pytest.raises(StepRunTransitionError):
+        _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "draft-key")
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "draft"
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_archived_project_replays_and_rejects_a_new_key(workflow_pg) -> None:
+    project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "archive-key")
+    run(
+        workflow_pg.engine,
+        lambda session: archive_project(session, workflow_pg.workspace_id, project.id),
+    )
+    replayed = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "archive-key")
+    assert replayed.created is False
+    assert replayed.run.id == created.run.id
+    with pytest.raises(WorkflowProjectArchivedError):
+        _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "archive-new")
+    assert len(_runs(workflow_pg.engine, instance_id)) == 2
+
+
+def test_skip_key_is_not_a_direct_successor(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+
+    def insert(session):
+        session.execute(
+            text(_FAILED_INSERT),
+            _run_params(failed, attempt_number=failed.attempt_number + 2, key="skip-key"),
+        )
+
+    run(workflow_pg.engine, insert)
+    with pytest.raises(StepRunConflictError):
+        _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "skip-key")
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert [row.attempt_number for row in stored] == [1, 3]
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_idempotency_unique_conflict_replays_from_a_new_transaction(workflow_pg, monkeypatch) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "same-key")
+
+    def settle(session):
+        session.execute(
+            text(
+                """
+                UPDATE workflow_step_runs
+                SET status = 'failed', started_at = now(), finished_at = now(), duration_ms = 0
+                WHERE id = :run_id
+                """
+            ),
+            {"run_id": created.run.id},
+        )
+
+    run(workflow_pg.engine, settle)
+    calls = {"n": 0}
+    real_find = step_runs._find_attempt_by_key
+    real_latest = step_runs._latest_map
+
+    def hidden(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            return None
+        return real_find(*args, **kwargs)
+
+    def only_parent(runs):
+        return real_latest([row for row in runs if row.id == failed.id])
+
+    monkeypatch.setattr(step_runs, "_find_attempt_by_key", hidden)
+    monkeypatch.setattr(step_runs, "_latest_map", only_parent)
+
+    def action(session):
+        fired = {"done": False}
+
+        def collide(sess, _flush_context, _instances):
+            if fired["done"]:
+                return
+            pending = [obj for obj in sess.new if isinstance(obj, WorkflowStepRun)]
+            if not pending:
+                return
+            fired["done"] = True
+            pending[0].attempt_number = failed.attempt_number + 9
+
+        event.listen(session, "before_flush", collide)
+        try:
+            return retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="same-key"),
+            )
+        finally:
+            if event.contains(session, "before_flush", collide):
+                event.remove(session, "before_flush", collide)
+
+    replayed = run(workflow_pg.engine, action)
+    assert calls["n"] >= 3
+    assert replayed.created is False
+    assert replayed.run.id == created.run.id
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert [row.attempt_number for row in stored] == [1, 2]
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_parent_key_constraint_is_not_an_idempotent_success(workflow_pg, monkeypatch) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    calls = {"n": 0}
+    real = step_runs._find_attempt_by_key
+
+    def hidden(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            return None
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(step_runs, "_find_attempt_by_key", hidden)
+    with pytest.raises(StepRunConflictError):
+        _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "parent-key")
+    assert calls["n"] >= 3
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+
+
+def test_attempt_unique_conflict_is_not_replayed(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+
+    def action(session):
+        collide = _install_flush_insert(
+            session,
+            _FAILED_INSERT,
+            _run_params(failed, attempt_number=failed.attempt_number + 1, key="attempt-other"),
+        )
+        try:
+            return retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="attempt-new"),
+            )
+        finally:
+            if event.contains(session, "before_flush", collide):
+                event.remove(session, "before_flush", collide)
+
+    with pytest.raises(StepRunAttemptConflictError):
+        run(workflow_pg.engine, action)
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "failed"
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_active_unique_conflict_is_not_replayed(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+
+    def action(session):
+        collide = _install_flush_insert(
+            session,
+            _PENDING_INSERT,
+            _run_params(failed, attempt_number=failed.attempt_number + 2, key="active-other"),
+        )
+        try:
+            return retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="active-new"),
+            )
+        finally:
+            if event.contains(session, "before_flush", collide):
+                event.remove(session, "before_flush", collide)
+
+    with pytest.raises(StepRunActiveConflictError):
+        run(workflow_pg.engine, action)
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_missing_constraint_name_is_not_replayed(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+
+    class _Nameless(Exception):
+        sqlstate = "23505"
+        diag = None
+
+    def action(session):
+        original = session.flush
+
+        def flush(*args, **kwargs):
+            pending = [obj for obj in session.new if isinstance(obj, WorkflowStepRun)]
+            original(*args, **kwargs)
+            if pending:
+                raise IntegrityError("INSERT", {}, _Nameless())
+
+        session.flush = flush
+        try:
+            return retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="nameless-key"),
+            )
+        finally:
+            session.flush = original
+
+    with pytest.raises(UnknownConstraintError):
+        run(workflow_pg.engine, action)
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_serialization_failure_retries_once(workflow_pg) -> None:
+    assert getattr(_serialization_error().orig, "sqlstate", None) == "40001"
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    calls = {"n": 0}
+
+    def action(session):
+        real = session.commit
+
+        def commit():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise _serialization_error()
+            return real()
+
+        session.commit = commit
+        try:
+            return retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="serialize-once"),
+            )
+        finally:
+            session.commit = real
+
+    created = run(workflow_pg.engine, action)
+    assert calls["n"] == 3
+    assert created.created is True
+    assert len(_runs(workflow_pg.engine, instance_id)) == 2
+    assert _active_count(workflow_pg.engine, instance_id) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "running"
+
+
+def test_second_serialization_failure_is_a_conflict(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    calls = {"n": 0}
+
+    def action(session):
+        real = session.commit
+
+        def commit():
+            calls["n"] += 1
+            raise _serialization_error()
+
+        session.commit = commit
+        try:
+            return retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="serialize-twice"),
+            )
+        finally:
+            session.commit = real
+
+    with pytest.raises(SerializationConflictError):
+        run(workflow_pg.engine, action)
+    assert calls["n"] == 2
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+    assert _instance(workflow_pg.engine, instance_id).status == "failed"
+
+
+def test_uncertain_commit_does_not_replay(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    calls = {"n": 0}
+
+    def action(session):
+        real = session.commit
+
+        def commit():
+            calls["n"] += 1
+            raise _uncertain_error()
+
+        session.commit = commit
+        try:
+            return retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="uncertain-key"),
+            )
+        finally:
+            session.commit = real
+
+    with pytest.raises(UncertainCommitError):
+        run(workflow_pg.engine, action)
+    assert calls["n"] == 1
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "failed"
+
+
+def test_rollback_failure_does_not_replay(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    calls = {"n": 0}
+
+    def action(session):
+        real_commit = session.commit
+        real_rollback = session.rollback
+
+        def commit():
+            calls["n"] += 1
+            raise _serialization_error()
+
+        def rollback():
+            raise OperationalError("ROLLBACK", {}, Exception("rollback failed"))
+
+        session.commit = commit
+        session.rollback = rollback
+        try:
+            return retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="rollback-failed"),
+            )
+        finally:
+            session.commit = real_commit
+            session.rollback = real_rollback
+
+    with pytest.raises(UncertainCommitError):
+        run(workflow_pg.engine, action)
+    assert calls["n"] == 1
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "failed"
+
+
+def test_unsupported_isolation_writes_nothing(workflow_pg, monkeypatch) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    monkeypatch.setattr(step_runs, "_read_isolation", lambda _session: "serializable")
+    with pytest.raises(IsolationLevelUnsupportedError):
+        _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "wrong-isolation")
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "failed"
+
+
+def test_instance_reopen_failure_leaves_no_orphan_attempt(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+
+    def action(session):
+        fired = {"done": False}
+
+        def collide(sess, _flush_context, _instances):
+            if fired["done"]:
+                return
+            pending = [obj for obj in sess.new if isinstance(obj, WorkflowStepRun)]
+            if not pending:
+                return
+            fired["done"] = True
+            sess.execute(
+                text(
+                    """
+                    UPDATE workflow_instances
+                    SET status = 'running', finished_at = NULL
+                    WHERE id = :instance_id
+                    """
+                ),
+                {"instance_id": instance_id},
+            )
+
+        event.listen(session, "before_flush", collide)
+        try:
+            return retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="orphan-key"),
+            )
+        finally:
+            if event.contains(session, "before_flush", collide):
+                event.remove(session, "before_flush", collide)
+
+    with pytest.raises(StepRunTransitionError):
+        run(workflow_pg.engine, action)
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "failed"
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_late_old_success_does_not_overwrite_the_new_attempt(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "late-success")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, created.run.id)
+    outcomes = _race(
+        workflow_pg.engine,
+        [
+            (
+                "old",
+                lambda session: succeed_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    failed.id,
+                    StepRunSucceed(
+                        artifact=ArtifactVersionCreate(
+                            artifact_type="script",
+                            artifact_key="step-result",
+                            title="旧成功",
+                            content_format="plain_text",
+                            body="旧成功",
+                        )
+                    ),
+                ),
+            ),
+            (
+                "new",
+                lambda session: succeed_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    created.run.id,
+                    StepRunSucceed(
+                        artifact=ArtifactVersionCreate(
+                            artifact_type="script",
+                            artifact_key="step-result",
+                            title="新成功",
+                            content_format="plain_text",
+                            body="新成功",
+                        )
+                    ),
+                ),
+            ),
+        ],
+    )
+    kinds = {name: kind for name, kind, _value in outcomes}
+    assert kinds["new"] == "ok"
+    assert kinds["old"] in {"StepRunTransitionError", "WorkflowInstanceClosedError"}
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert [row.status for row in stored] == ["failed", "succeeded"]
+    assert stored[0].error_message == "素材缺失"
+    assert _artifact_count(workflow_pg.engine, instance_id) == 1
+    with Session(workflow_pg.engine) as session:
+        artifact = session.scalar(
+            select(ArtifactVersion).where(ArtifactVersion.workflow_instance_id == instance_id)
+        )
+        assert artifact is not None
+        assert artifact.producing_step_run_id == created.run.id
+        assert artifact.body == "新成功"
+    assert _instance(workflow_pg.engine, instance_id).status == "succeeded"
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_late_old_failure_does_not_overwrite_the_new_attempt(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "late-failure")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, created.run.id)
+    outcomes = _race(
+        workflow_pg.engine,
+        [
+            (
+                "old",
+                lambda session: fail_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    failed.id,
+                    StepRunFail(error_code="manual_fail", error_message="迟到失败"),
+                ),
+            ),
+            (
+                "new",
+                lambda session: fail_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    created.run.id,
+                    StepRunFail(error_code="manual_fail", error_message="新失败"),
+                ),
+            ),
+        ],
+    )
+    assert {name: kind for name, kind, _value in outcomes} == {
+        "old": "StepRunTransitionError",
+        "new": "ok",
+    }
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert [row.status for row in stored] == ["failed", "failed"]
+    assert stored[0].error_message == "素材缺失"
+    assert stored[1].error_message == "新失败"
+    assert _artifact_count(workflow_pg.engine, instance_id) == 0
+    assert _instance(workflow_pg.engine, instance_id).status == "failed"
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_late_old_success_does_not_replace_a_new_failure(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "old-success-new-fail")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, created.run.id)
+    outcomes = _race(
+        workflow_pg.engine,
+        [
+            (
+                "old",
+                lambda session: succeed_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    failed.id,
+                    StepRunSucceed(
+                        artifact=ArtifactVersionCreate(
+                            artifact_type="script",
+                            artifact_key="step-result",
+                            title="旧成功",
+                            content_format="plain_text",
+                            body="旧成功",
+                        )
+                    ),
+                ),
+            ),
+            (
+                "new",
+                lambda session: fail_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    created.run.id,
+                    StepRunFail(error_code="manual_fail", error_message="新失败"),
+                ),
+            ),
+        ],
+    )
+    kinds = {name: kind for name, kind, _value in outcomes}
+    assert kinds["old"] == "StepRunTransitionError"
+    assert kinds["new"] == "ok"
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert [row.status for row in stored] == ["failed", "failed"]
+    assert stored[0].error_message == "素材缺失"
+    assert stored[1].error_message == "新失败"
+    assert _artifact_count(workflow_pg.engine, instance_id) == 0
+    assert _instance(workflow_pg.engine, instance_id).status == "failed"
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_late_old_failure_does_not_replace_a_new_success(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "old-fail-new-success")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, created.run.id)
+    outcomes = _race(
+        workflow_pg.engine,
+        [
+            (
+                "old",
+                lambda session: fail_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    failed.id,
+                    StepRunFail(error_code="manual_fail", error_message="迟到失败"),
+                ),
+            ),
+            (
+                "new",
+                lambda session: succeed_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    created.run.id,
+                    StepRunSucceed(
+                        artifact=ArtifactVersionCreate(
+                            artifact_type="script",
+                            artifact_key="step-result",
+                            title="新成功",
+                            content_format="plain_text",
+                            body="新成功",
+                        )
+                    ),
+                ),
+            ),
+        ],
+    )
+    kinds = {name: kind for name, kind, _value in outcomes}
+    assert kinds["new"] == "ok"
+    assert kinds["old"] in {"StepRunTransitionError", "WorkflowInstanceClosedError"}
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert [row.status for row in stored] == ["failed", "succeeded"]
+    assert stored[0].error_message == "素材缺失"
+    with Session(workflow_pg.engine) as session:
+        artifact = session.scalar(
+            select(ArtifactVersion).where(ArtifactVersion.workflow_instance_id == instance_id)
+        )
+        assert artifact is not None
+        assert artifact.producing_step_run_id == created.run.id
+        assert artifact.body == "新成功"
+    assert _instance(workflow_pg.engine, instance_id).status == "succeeded"
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_running_parent_and_retry_stay_consistent(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id = _prepare(workflow_pg, titles=("并发收尾",))
+    running = _claim(workflow_pg.engine, workflow_pg.workspace_id, instance_id, "still-going")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, running.id)
+    outcomes = _race(
+        workflow_pg.engine,
+        [
+            (
+                "finish",
+                lambda session: fail_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    running.id,
+                    StepRunFail(error_code="manual_fail", error_message="先失败"),
+                ),
+            ),
+            (
+                "retry",
+                lambda session: retry_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    running.id,
+                    StepRunRetry(idempotency_key="after-running"),
+                ),
+            ),
+        ],
+    )
+    kinds = {name: kind for name, kind, _value in outcomes}
+    assert kinds["finish"] == "ok"
+    stored = _runs(workflow_pg.engine, instance_id)
+    if kinds["retry"] == "ok":
+        assert [row.status for row in stored] == ["failed", "pending"]
+        assert stored[1].idempotency_key == "after-running"
+        assert _instance(workflow_pg.engine, instance_id).status == "running"
+        assert _active_count(workflow_pg.engine, instance_id) == 1
+    else:
+        assert kinds["retry"] == "StepRunTransitionError"
+        assert [row.status for row in stored] == ["failed"]
+        assert _instance(workflow_pg.engine, instance_id).status == "failed"
+        assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_succeeding_parent_rejects_a_concurrent_retry(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id = _prepare(workflow_pg, titles=("并发成功",))
+    running = _claim(workflow_pg.engine, workflow_pg.workspace_id, instance_id, "will-succeed")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, running.id)
+    outcomes = _race(
+        workflow_pg.engine,
+        [
+            (
+                "finish",
+                lambda session: succeed_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    running.id,
+                    StepRunSucceed(
+                        artifact=ArtifactVersionCreate(
+                            artifact_type="script",
+                            artifact_key="step-result",
+                            title="完成",
+                            content_format="plain_text",
+                            body="完成",
+                        )
+                    ),
+                ),
+            ),
+            (
+                "retry",
+                lambda session: retry_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    running.id,
+                    StepRunRetry(idempotency_key="too-late"),
+                ),
+            ),
+        ],
+    )
+    kinds = {name: kind for name, kind, _value in outcomes}
+    assert kinds["finish"] == "ok"
+    assert kinds["retry"] in {"StepRunTransitionError", "WorkflowInstanceClosedError"}
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert len(stored) == 1
+    assert stored[0].status == "succeeded"
+    assert _artifact_count(workflow_pg.engine, instance_id) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "succeeded"
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_retry_lock_timeout_does_not_compensate(workflow_pg) -> None:
+    project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    held = Event()
+    release = Event()
+    holder_error: list[BaseException] = []
+
+    def hold() -> None:
+        session = Session(workflow_pg.engine)
+        try:
+            session.begin()
+            with workflow_write(session):
+                lock_project(session, workflow_pg.workspace_id, project.id)
+                held.set()
+                assert release.wait(8)
+            session.rollback()
+        except BaseException as exc:
+            holder_error.append(exc)
+            held.set()
+        finally:
+            session.close()
+
+    worker = Thread(target=hold)
+    worker.start()
+    assert held.wait(5)
+    assert holder_error == []
+    started = time.monotonic()
+    try:
+        with pytest.raises(StepRunLockTimeoutError):
+            _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, "while-locked")
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        worker.join(8)
+    assert holder_error == []
+    assert not worker.is_alive()
+    assert 1.5 <= elapsed < 5
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _active_count(workflow_pg.engine, instance_id) == 0
+
+
+def test_retry_from_another_workspace_is_not_found(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    other = add_workspace(workflow_pg.engine)
+    with pytest.raises(StepRunNotFoundError):
+        _retry(workflow_pg.engine, other.id, failed.id, "outside")
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+
+
+def test_retry_route_distinguishes_create_replay_and_conflict(
+    workflow_client: TestClient,
+    workflow_pg,
+) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = workflow_client.post(
+        f"/api/v1/workflow-step-runs/{failed.id}/retry",
+        json={"idempotency_key": "route-retry"},
+    )
+    assert created.status_code == 201, created.text
+    replayed = workflow_client.post(
+        f"/api/v1/workflow-step-runs/{failed.id}/retry",
+        json={"idempotency_key": "route-retry"},
+    )
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.json()["id"] == created.json()["id"]
+    parent_key = workflow_client.post(
+        f"/api/v1/workflow-step-runs/{failed.id}/retry",
+        json={"idempotency_key": "parent-key"},
+    )
+    assert parent_key.status_code == 409
+    assert parent_key.json()["detail"]["code"] == "workflow_step_run_conflict"
+    assert len(_runs(workflow_pg.engine, instance_id)) == 2
+    assert _active_count(workflow_pg.engine, instance_id) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "running"
+
+
+def test_retry_error_codes_stay_distinct() -> None:
+    from app.api.v1.workflow_step_runs import _map_write
+
+    attempt = _map_write(StepRunAttemptConflictError())
+    active = _map_write(StepRunActiveConflictError())
+    missing = _map_write(UnknownConstraintError())
+    serialization = _map_write(SerializationConflictError())
+    uncertain = _map_write(UncertainCommitError())
+    isolation = _map_write(IsolationLevelUnsupportedError())
+    assert attempt.status_code == 409
+    assert attempt.detail["code"] == "workflow_step_run_attempt_conflict"
+    assert active.status_code == 409
+    assert active.detail["code"] == "workflow_step_run_active_conflict"
+    assert missing.status_code == 500
+    assert missing.detail["code"] == "database_constraint"
+    assert serialization.status_code == 409
+    assert serialization.detail["code"] == "serialization_failure"
+    assert uncertain.status_code == 500
+    assert uncertain.detail["code"] == "uncertain_commit"
+    assert isolation.status_code == 500
+    assert isolation.detail["code"] == "isolation_level_unsupported"
+
+
+def _call(engine, action):
+    session = Session(engine)
+    try:
+        result = action(session)
+        assert session.in_transaction() is False
+        return result
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
+def test_retry_return_leaves_no_open_transaction(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    created = _call(
+        workflow_pg.engine,
+        lambda session: retry_step_run(
+            session,
+            workflow_pg.workspace_id,
+            failed.id,
+            StepRunRetry(idempotency_key="txn-key"),
+        ),
+    )
+    assert created.created is True
+    assert created.run.attempt_number == 2
+    replayed = _call(
+        workflow_pg.engine,
+        lambda session: retry_step_run(
+            session,
+            workflow_pg.workspace_id,
+            failed.id,
+            StepRunRetry(idempotency_key="txn-key"),
+        ),
+    )
+    assert replayed.created is False
+    assert replayed.run.id == created.run.id
+    assert len(_runs(workflow_pg.engine, instance_id)) == 2
+
+    session = Session(workflow_pg.engine)
+    try:
+        with pytest.raises(StepRunConflictError):
+            retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="parent-key"),
+            )
+        session.rollback()
+    finally:
+        session.close()
+    assert len(_runs(workflow_pg.engine, instance_id)) == 2
+
+    _start(workflow_pg.engine, workflow_pg.workspace_id, created.run.id)
+    _succeed(workflow_pg.engine, workflow_pg.workspace_id, created.run.id, "完成")
+    session = Session(workflow_pg.engine)
+    try:
+        with pytest.raises(WorkflowInstanceClosedError):
+            retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="after-close"),
+            )
+        session.rollback()
+    finally:
+        session.close()
+    assert len(_runs(workflow_pg.engine, instance_id)) == 2
+
+
+def test_retry_lock_timeout_and_rollback_leave_no_open_transaction(workflow_pg) -> None:
+    project, _idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+    held = Event()
+    release = Event()
+
+    def hold() -> None:
+        session = Session(workflow_pg.engine)
+        try:
+            session.begin()
+            with workflow_write(session):
+                lock_project(session, workflow_pg.workspace_id, project.id)
+                held.set()
+                assert release.wait(8)
+            session.rollback()
+        finally:
+            session.close()
+
+    worker = Thread(target=hold)
+    worker.start()
+    assert held.wait(5)
+    session = Session(workflow_pg.engine)
+    try:
+        with pytest.raises(StepRunLockTimeoutError):
+            retry_step_run(
+                session,
+                workflow_pg.workspace_id,
+                failed.id,
+                StepRunRetry(idempotency_key="txn-lock"),
+            )
+        assert session.in_transaction() is False
+    finally:
+        release.set()
+        worker.join(8)
+        session.close()
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+
+    def action(session):
+        fired = {"done": False}
+
+        def collide(sess, _flush_context, _instances):
+            if fired["done"]:
+                return
+            pending = [obj for obj in sess.new if isinstance(obj, WorkflowStepRun)]
+            if not pending:
+                return
+            fired["done"] = True
+            sess.execute(
+                text(
+                    """
+                    UPDATE workflow_instances
+                    SET status = 'running', finished_at = NULL
+                    WHERE id = :instance_id
+                    """
+                ),
+                {"instance_id": instance_id},
+            )
+
+        event.listen(session, "before_flush", collide)
+        try:
+            with pytest.raises(StepRunTransitionError):
+                retry_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    failed.id,
+                    StepRunRetry(idempotency_key="txn-rollback"),
+                )
+            assert session.in_transaction() is False
+        finally:
+            if event.contains(session, "before_flush", collide):
+                event.remove(session, "before_flush", collide)
+
+    session = Session(workflow_pg.engine)
+    try:
+        action(session)
+    finally:
+        session.close()
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+    assert _instance(workflow_pg.engine, instance_id).status == "failed"
+
+
+def test_claim_lock_timeout_rolls_back(workflow_pg) -> None:
+    project, _idea, _definition, instance_id = _prepare(workflow_pg, titles=("领取超时",))
+    held = Event()
+    release = Event()
+    holder_error: list[BaseException] = []
+
+    def hold() -> None:
+        session = Session(workflow_pg.engine)
+        try:
+            session.begin()
+            with workflow_write(session):
+                lock_project(session, workflow_pg.workspace_id, project.id)
+                held.set()
+                assert release.wait(8)
+            session.rollback()
+        except BaseException as exc:
+            holder_error.append(exc)
+            held.set()
+        finally:
+            session.close()
+
+    worker = Thread(target=hold)
+    worker.start()
+    assert held.wait(5)
+    assert holder_error == []
+    started = time.monotonic()
+    try:
+        with pytest.raises(StepRunLockTimeoutError):
+            _claim(workflow_pg.engine, workflow_pg.workspace_id, instance_id, "claim-locked")
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        worker.join(8)
+    assert holder_error == []
+    assert not worker.is_alive()
+    assert 1.5 <= elapsed < 5
+    assert _runs(workflow_pg.engine, instance_id) == []
+    assert _instance(workflow_pg.engine, instance_id).status == "draft"
+
+
+def test_same_key_two_sessions_claim_one_attempt(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id = _prepare(workflow_pg, titles=("同键领取",))
+    outcomes = _race(
+        workflow_pg.engine,
+        [
+            (
+                "left",
+                lambda session: claim_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    instance_id,
+                    StepRunClaim(idempotency_key="same-claim"),
+                ),
+            ),
+            (
+                "right",
+                lambda session: claim_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    instance_id,
+                    StepRunClaim(idempotency_key="same-claim"),
+                ),
+            ),
+        ],
+    )
+    kinds = sorted(kind for _name, kind, _value in outcomes)
+    assert kinds[0] in {"ok", "StepRunConflictError"}
+    assert "ok" in kinds
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert len(stored) == 1
+    assert stored[0].idempotency_key == "same-claim"
+    winners = [value for _name, kind, value in outcomes if kind == "ok"]
+    assert {row.id for row in winners} == {stored[0].id}
+    assert _active_count(workflow_pg.engine, instance_id) == 1
+
+
+def test_aggregate_failure_after_artifact_insert_rolls_back(workflow_pg, monkeypatch) -> None:
+    _project, _idea, _definition, instance_id = _prepare(workflow_pg, titles=("汇总失败",))
+    claimed = _claim(workflow_pg.engine, workflow_pg.workspace_id, instance_id, "agg")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, claimed.id)
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("aggregate failed")
+
+    monkeypatch.setattr(step_runs, "_aggregate", boom)
+    with pytest.raises(RuntimeError, match="aggregate failed"):
+        _succeed(workflow_pg.engine, workflow_pg.workspace_id, claimed.id, "不应留下")
+    stored = _runs(workflow_pg.engine, instance_id)
+    assert stored[0].status == "running"
+    assert stored[0].finished_at is None
+    assert _artifact_count(workflow_pg.engine, instance_id) == 0
+    assert _instance(workflow_pg.engine, instance_id).status == "running"
+
+
+def test_claim_instance_update_failure_leaves_no_attempt(workflow_pg) -> None:
+    _project, _idea, _definition, instance_id = _prepare(workflow_pg, titles=("领取回滚",))
+
+    def action(session):
+        fired = {"done": False}
+
+        def collide(sess, _flush_context, _instances):
+            if fired["done"]:
+                return
+            pending = [obj for obj in sess.new if isinstance(obj, WorkflowStepRun)]
+            if not pending:
+                return
+            fired["done"] = True
+            sess.execute(
+                text(
+                    """
+                    UPDATE workflow_instances
+                    SET status = 'running', started_at = now()
+                    WHERE id = :instance_id
+                    """
+                ),
+                {"instance_id": instance_id},
+            )
+
+        event.listen(session, "before_flush", collide)
+        try:
+            return claim_step_run(
+                session,
+                workflow_pg.workspace_id,
+                instance_id,
+                StepRunClaim(idempotency_key="claim-orphan"),
+            )
+        finally:
+            if event.contains(session, "before_flush", collide):
+                event.remove(session, "before_flush", collide)
+
+    with pytest.raises(WorkflowInstanceClosedError):
+        run(workflow_pg.engine, action)
+    assert _runs(workflow_pg.engine, instance_id) == []
+    assert _instance(workflow_pg.engine, instance_id).status == "draft"
+    assert _instance(workflow_pg.engine, instance_id).started_at is None
+
+
+def test_archived_and_foreign_writes_do_not_change_rows(workflow_pg) -> None:
+    for archive in ("project", "idea"):
+        project, idea, _definition, instance_id = _prepare(workflow_pg, titles=("归档矩阵",))
+        claimed = _claim(workflow_pg.engine, workflow_pg.workspace_id, instance_id, f"{archive}-claim")
+        if archive == "project":
+            run(
+                workflow_pg.engine,
+                lambda session, project_id=project.id: archive_project(
+                    session, workflow_pg.workspace_id, project_id
+                ),
+            )
+            expected = WorkflowProjectArchivedError
+        else:
+            run(
+                workflow_pg.engine,
+                lambda session, idea_id=idea.id: archive_content_idea(
+                    session, workflow_pg.workspace_id, idea_id
+                ),
+            )
+            expected = WorkflowIdeaArchivedError
+        with pytest.raises(expected):
+            _start(workflow_pg.engine, workflow_pg.workspace_id, claimed.id)
+        assert _runs(workflow_pg.engine, instance_id)[0].status == "pending"
+        _set_pending_running = claimed.id
+        run(
+            workflow_pg.engine,
+            lambda session, run_id=_set_pending_running: session.execute(
+                text(
+                    """
+                    UPDATE workflow_step_runs
+                    SET status = 'running', started_at = now()
+                    WHERE id = :run_id
+                    """
+                ),
+                {"run_id": run_id},
+            ),
+        )
+        with pytest.raises(expected):
+            _succeed(workflow_pg.engine, workflow_pg.workspace_id, claimed.id, "归档后成功")
+        with pytest.raises(expected):
+            _fail(workflow_pg.engine, workflow_pg.workspace_id, claimed.id, "归档后失败")
+        assert _runs(workflow_pg.engine, instance_id)[0].status == "running"
+        assert _artifact_count(workflow_pg.engine, instance_id) == 0
+
+        project, idea, _definition, instance_id, failed = _failed_parent(workflow_pg)
+        if archive == "project":
+            run(
+                workflow_pg.engine,
+                lambda session, project_id=project.id: archive_project(
+                    session, workflow_pg.workspace_id, project_id
+                ),
+            )
+        else:
+            run(
+                workflow_pg.engine,
+                lambda session, idea_id=idea.id: archive_content_idea(
+                    session, workflow_pg.workspace_id, idea_id
+                ),
+            )
+        with pytest.raises(expected):
+            _retry(workflow_pg.engine, workflow_pg.workspace_id, failed.id, f"{archive}-retry")
+        assert len(_runs(workflow_pg.engine, instance_id)) == 1
+        assert _runs(workflow_pg.engine, instance_id)[0].status == "failed"
+
+    _project, _idea, _definition, instance_id = _prepare(workflow_pg, titles=("跨区",))
+    claimed = _claim(workflow_pg.engine, workflow_pg.workspace_id, instance_id, "foreign")
+    other = add_workspace(workflow_pg.engine)
+    with pytest.raises(StepRunNotFoundError):
+        _start(workflow_pg.engine, other.id, claimed.id)
+    _start(workflow_pg.engine, workflow_pg.workspace_id, claimed.id)
+    with pytest.raises(StepRunNotFoundError):
+        _succeed(workflow_pg.engine, other.id, claimed.id, "外区")
+    with pytest.raises(StepRunNotFoundError):
+        _fail(workflow_pg.engine, other.id, claimed.id, "外区")
+    assert _runs(workflow_pg.engine, instance_id)[0].status == "running"
+    _fail(workflow_pg.engine, workflow_pg.workspace_id, claimed.id)
+    with pytest.raises(StepRunNotFoundError):
+        _retry(workflow_pg.engine, other.id, claimed.id, "foreign-retry")
+    assert len(_runs(workflow_pg.engine, instance_id)) == 1
+
+
+def test_two_instances_on_one_idea_keep_a_version_chain(workflow_pg) -> None:
+    project = add_project(workflow_pg.engine, workflow_pg.workspace_id, title="双实例")
+    idea = add_idea(workflow_pg.engine, workflow_pg.workspace_id, project.id, title="双实例选题")
+    definition = add_definition(
+        workflow_pg.engine,
+        workflow_pg.workspace_id,
+        title="双实例模板",
+        steps=[step(1, "only", "一步")],
+        publish=True,
+    )
+    first = add_instance(workflow_pg.engine, workflow_pg.workspace_id, idea.id, definition.id)
+    second = add_instance(workflow_pg.engine, workflow_pg.workspace_id, idea.id, definition.id)
+    run_a = _claim(workflow_pg.engine, workflow_pg.workspace_id, first.instance.id, "inst-a")
+    run_b = _claim(workflow_pg.engine, workflow_pg.workspace_id, second.instance.id, "inst-b")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, run_a.id)
+    _start(workflow_pg.engine, workflow_pg.workspace_id, run_b.id)
+    outcomes = _race(
+        workflow_pg.engine,
+        [
+            (
+                "a",
+                lambda session: succeed_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    run_a.id,
+                    StepRunSucceed(
+                        artifact=ArtifactVersionCreate(
+                            artifact_type="script",
+                            artifact_key="step-result",
+                            title="甲",
+                            content_format="plain_text",
+                            body="甲",
+                        )
+                    ),
+                ),
+            ),
+            (
+                "b",
+                lambda session: succeed_step_run(
+                    session,
+                    workflow_pg.workspace_id,
+                    run_b.id,
+                    StepRunSucceed(
+                        artifact=ArtifactVersionCreate(
+                            artifact_type="script",
+                            artifact_key="step-result",
+                            title="乙",
+                            content_format="plain_text",
+                            body="乙",
+                        )
+                    ),
+                ),
+            ),
+        ],
+    )
+    assert sorted(kind for _name, kind, _value in outcomes) == ["ok", "ok"]
+    with Session(workflow_pg.engine) as session:
+        versions = list(
+            session.scalars(
+                select(ArtifactVersion)
+                .where(ArtifactVersion.content_idea_id == idea.id)
+                .order_by(ArtifactVersion.version.asc())
+            ).all()
+        )
+    assert [row.version for row in versions] == [1, 2]
+    assert versions[0].parent_version_id is None
+    assert versions[1].parent_version_id == versions[0].id
+    assert {versions[0].body, versions[1].body} == {"甲", "乙"}
+    assert _instance(workflow_pg.engine, first.instance.id).status == "succeeded"
+    assert _instance(workflow_pg.engine, second.instance.id).status == "succeeded"
+
+
+def test_conflict_messages_are_distinct(
+    workflow_client: TestClient,
+    workflow_pg,
+    monkeypatch,
+) -> None:
+    from app.api.v1.workflow_step_runs import _map_write
+    from app.services.artifact_versions import ArtifactVersionConflictError
+
+    active = _map_write(StepRunActiveError())
+    key = _map_write(StepRunConflictError())
+    artifact = _map_write(ArtifactVersionConflictError())
+    assert active.detail["message"] != key.detail["message"]
+    assert artifact.detail["code"] == "artifact_version_conflict"
+    assert artifact.detail["message"] != active.detail["message"]
+
+    _project, _idea, _definition, instance_id = _prepare(workflow_pg, titles=("冲突文案",))
+    claimed = workflow_client.post(
+        f"/api/v1/workflow-instances/{instance_id}/step-runs",
+        json={"idempotency_key": "msg-1"},
+    )
+    assert claimed.status_code == 201
+    busy = workflow_client.post(
+        f"/api/v1/workflow-instances/{instance_id}/step-runs",
+        json={"idempotency_key": "msg-2"},
+    )
+    assert busy.status_code == 409
+    assert busy.json()["detail"]["code"] == "workflow_step_run_conflict"
+    assert busy.json()["detail"]["message"] == "This step already has an active attempt."
+
+    _project, _idea, _definition, _instance_id, failed = _failed_parent(workflow_pg)
+    old = workflow_client.post(
+        f"/api/v1/workflow-step-runs/{failed.id}/retry",
+        json={"idempotency_key": "parent-key"},
+    )
+    assert old.status_code == 409
+    assert old.json()["detail"]["code"] == "workflow_step_run_conflict"
+    assert old.json()["detail"]["message"] != busy.json()["detail"]["message"]
+
+    _project, _idea, _definition, fresh_id = _prepare(workflow_pg, titles=("成果冲突",))
+    fresh = _claim(workflow_pg.engine, workflow_pg.workspace_id, fresh_id, "artifact-run")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, fresh.id)
+
+    def conflict(*_args, **_kwargs):
+        raise ArtifactVersionConflictError
+
+    monkeypatch.setattr(step_runs, "create_artifact_version", conflict)
+    rejected = workflow_client.post(
+        f"/api/v1/workflow-step-runs/{fresh.id}/succeed",
+        json={
+            "artifact": {
+                "artifact_type": "script",
+                "artifact_key": "step-result",
+                "title": "冲突",
+                "content_format": "plain_text",
+                "body": "冲突",
+            }
+        },
+    )
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "artifact_version_conflict"
+    assert _runs(workflow_pg.engine, fresh_id)[0].status == "running"
+    assert _artifact_count(workflow_pg.engine, fresh_id) == 0
