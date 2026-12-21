@@ -71,6 +71,7 @@ export interface ReviewRecord {
 export interface ExecutionView {
   instance_id: string
   instance_status: WorkspaceInstanceItem["status"]
+  project_id: string
   content_idea_id?: string
   project_title: string
   idea_title: string

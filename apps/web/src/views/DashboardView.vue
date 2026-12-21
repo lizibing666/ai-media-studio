@@ -13,6 +13,7 @@ import StatCard from "../components/ui/StatCard.vue"
 import StatusBadge from "../components/ui/StatusBadge.vue"
 import { artifactStatusLabel, instanceStatusLabel, projectStatusLabel } from "../labels"
 import { useProjects } from "../state/projects"
+import { createRequestGuard } from "../state/requestGuard"
 
 interface RecentArtifact extends ArtifactVersion {
   ideaTitle: string
@@ -32,7 +33,7 @@ const title = ref("")
 const summary = ref("")
 const busy = ref(false)
 const archiveTarget = ref("")
-let loadSerial = 0
+const pageGuard = createRequestGuard()
 
 const recentInstances = () => instances.value.slice(0, 5)
 
@@ -42,12 +43,7 @@ function explain(caught: unknown) {
 }
 
 async function scanProject(id: string) {
-  if (!id) {
-    pendingCount.value = null
-    pendingPartial.value = false
-    recentArtifacts.value = []
-    return
-  }
+  if (!id) return { pending: null as number | null, partial: false, recent: [] as RecentArtifact[] }
   const ideas = await listIdeas(id, 1, 20)
   const collected: RecentArtifact[] = []
   let pending = 0
@@ -60,33 +56,40 @@ async function scanProject(id: string) {
       collected.push({ ...item, ideaTitle: idea.title })
     }
   }
-  pendingCount.value = pending
-  pendingPartial.value = partial
-  recentArtifacts.value = collected.sort((left, right) => right.version - left.version).slice(0, 5)
+  return {
+    pending,
+    partial,
+    recent: collected.sort((left, right) => right.version - left.version).slice(0, 5),
+  }
 }
 
 async function load() {
-  const serial = ++loadSerial
+  const token = pageGuard.next()
   loading.value = true
   error.value = ""
   try {
     await ensure()
-    if (serial !== loadSerial) return
+    if (!pageGuard.active(token)) return
     const page = await listWorkflowInstances()
+    if (!pageGuard.active(token)) return
     const scopedProject = projectId.value
-    await scanProject(scopedProject)
-    if (serial !== loadSerial || scopedProject !== projectId.value) return
+    const scanned = await scanProject(scopedProject)
+    if (!pageGuard.active(token) || scopedProject !== projectId.value) return
     instances.value = page.items
     instanceTotal.value = page.total
+    pendingCount.value = scanned.pending
+    pendingPartial.value = scanned.partial
+    recentArtifacts.value = scanned.recent
   } catch (caught) {
-    if (serial !== loadSerial) return
+    if (!pageGuard.active(token)) return
     instances.value = []
     instanceTotal.value = 0
     pendingCount.value = null
+    pendingPartial.value = false
     recentArtifacts.value = []
     error.value = explain(caught)
   } finally {
-    if (serial === loadSerial) loading.value = false
+    if (pageGuard.active(token)) loading.value = false
   }
 }
 
@@ -107,28 +110,32 @@ async function addProject() {
     title.value = ""
     summary.value = ""
     choose(created.id)
+    if (!pageGuard.mounted) return
     await load()
   } catch (caught) {
+    if (!pageGuard.mounted) return
     notice.value = explain(caught)
     await load()
   } finally {
-    busy.value = false
+    if (pageGuard.mounted) busy.value = false
   }
 }
 
 async function confirmArchive() {
   const id = archiveTarget.value
   archiveTarget.value = ""
-  if (!id) return
+  if (!id || !pageGuard.mounted) return
   busy.value = true
   try {
     await archiveProject(id)
+    if (!pageGuard.mounted) return
     await load()
   } catch (caught) {
+    if (!pageGuard.mounted) return
     notice.value = explain(caught)
     await load()
   } finally {
-    busy.value = false
+    if (pageGuard.mounted) busy.value = false
   }
 }
 

@@ -9,6 +9,16 @@ const projectsError = ref("")
 const projectsLoading = ref(false)
 let pending: Promise<void> | null = null
 
+export function resetProjectSelection() {
+  projects.value = []
+  projectTotal.value = 0
+  projectId.value = ""
+  projectsError.value = ""
+  projectsLoading.value = false
+  pending = null
+  sessionStorage.removeItem("ams.projectId")
+}
+
 export function useProjects() {
   function choose(id: string) {
     projectId.value = id

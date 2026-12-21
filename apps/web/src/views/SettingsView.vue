@@ -2,23 +2,28 @@
 import { ref } from "vue"
 import { ApiError, apiBaseUrl } from "../api/client"
 import { readHealth } from "../api/resources"
+import { createRequestGuard } from "../state/requestGuard"
 
 const checking = ref(false)
 const health = ref("")
 const error = ref("")
+const healthGuard = createRequestGuard()
 
 async function check() {
+  const token = healthGuard.next()
   checking.value = true
   error.value = ""
   health.value = ""
   try {
     const result = await readHealth()
+    if (!healthGuard.active(token)) return
     health.value = `${result.service}：${result.status}`
   } catch (caught) {
+    if (!healthGuard.active(token)) return
     health.value = ""
     error.value = caught instanceof ApiError ? caught.message : "网络异常，没有得到健康检查结果。"
   } finally {
-    checking.value = false
+    if (healthGuard.active(token)) checking.value = false
   }
 }
 </script>

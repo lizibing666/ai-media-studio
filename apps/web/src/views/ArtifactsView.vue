@@ -17,6 +17,7 @@ import LoadingState from "../components/ui/LoadingState.vue"
 import StatusBadge from "../components/ui/StatusBadge.vue"
 import { artifactStatusLabel } from "../labels"
 import { useProjects } from "../state/projects"
+import { createRequestGuard } from "../state/requestGuard"
 
 const route = useRoute()
 const router = useRouter()
@@ -34,7 +35,11 @@ const notice = ref("")
 const busy = ref(false)
 const typeFilter = ref("")
 const keyFilter = ref("")
-let loadSerial = 0
+const shownId = ref("")
+const pageGuard = createRequestGuard()
+const artifactGuard = createRequestGuard()
+const reviewGuard = createRequestGuard()
+const actionGuard = createRequestGuard()
 
 const history = computed(() => {
   if (!selected.value) return []
@@ -48,57 +53,105 @@ function explain(caught: unknown) {
   return "网络异常，已清除当前页面上的旧数据。"
 }
 
+function clearArtifactSelection() {
+  selected.value = null
+  shownId.value = ""
+  reviews.value = []
+}
+
+function releaseAction() {
+  actionGuard.invalidate()
+  busy.value = false
+}
+
+function sameArtifact(token: number, project: string, idea: string, artifactId: string) {
+  return actionGuard.active(token)
+    && projectId.value === project
+    && ideaId.value === idea
+    && selected.value?.id === artifactId
+    && shownId.value === artifactId
+}
+
 async function changeIdea() {
+  releaseAction()
+  const token = artifactGuard.next()
+  reviewGuard.invalidate()
   page.value = 1
   notice.value = ""
+  items.value = []
+  total.value = 0
+  clearArtifactSelection()
   try {
-    await loadArtifacts()
+    await loadArtifacts(token)
   } catch (caught) {
+    if (!artifactGuard.active(token)) return
     items.value = []
     total.value = 0
-    selected.value = null
-    reviews.value = []
+    clearArtifactSelection()
     notice.value = explain(caught)
   }
 }
 
 async function show(item: ArtifactVersion) {
+  const token = reviewGuard.next()
+  const project = projectId.value
+  const idea = ideaId.value
   selected.value = item
+  shownId.value = item.id
   reviews.value = []
-  if (item.status !== "draft") reviews.value = (await listReviews(item.id)).items
-  if (selected.value?.id !== item.id) return
-  await router.replace({ query: { idea: ideaId.value, artifact: item.id } })
-}
-
-async function pick(item: ArtifactVersion) {
   try {
-    await show(item)
+    if (item.status !== "draft") {
+      const result = await listReviews(item.id)
+      if (!reviewGuard.active(token) || project !== projectId.value || idea !== ideaId.value || selected.value?.id !== item.id) return
+      reviews.value = result.items
+    }
+    if (!reviewGuard.active(token) || selected.value?.id !== item.id) return
+    await router.replace({ query: { idea: ideaId.value, artifact: item.id } })
   } catch (caught) {
+    if (!reviewGuard.active(token)) return
     reviews.value = []
     notice.value = explain(caught)
   }
 }
 
+async function pick(item: ArtifactVersion) {
+  if (item.id === shownId.value && selected.value?.id === item.id) return
+  releaseAction()
+  notice.value = ""
+  await show(item)
+}
+
 async function turn(next: number) {
+  const token = artifactGuard.next()
   const previous = page.value
   page.value = next
   try {
-    await loadArtifacts()
+    await loadArtifacts(token)
   } catch (caught) {
+    if (!artifactGuard.active(token)) return
     page.value = previous
     notice.value = explain(caught)
   }
 }
 
-async function loadArtifacts() {
-  if (!ideaId.value) {
+async function loadArtifacts(token: number) {
+  const idea = ideaId.value
+  const requestedPage = page.value
+  if (!idea) {
+    if (!artifactGuard.active(token)) return
     items.value = []
     total.value = 0
-    selected.value = null
-    reviews.value = []
+    clearArtifactSelection()
     return
   }
-  const result = await listArtifacts(ideaId.value, page.value)
+  let result: Awaited<ReturnType<typeof listArtifacts>>
+  try {
+    result = await listArtifacts(idea, requestedPage)
+  } catch (caught) {
+    if (!artifactGuard.active(token)) return
+    throw caught
+  }
+  if (!artifactGuard.active(token) || idea !== ideaId.value || requestedPage !== page.value) return
   const filtered = result.items.filter((item) => {
     if (typeFilter.value && item.artifact_type !== typeFilter.value) return false
     if (keyFilter.value.trim() && !item.artifact_key.includes(keyFilter.value.trim())) return false
@@ -109,65 +162,75 @@ async function loadArtifacts() {
   const requested = String(route.query.artifact || "")
   const target = filtered.find((item) => item.id === requested) || filtered[0] || null
   if (target) await show(target)
-  else {
-    selected.value = null
-    reviews.value = []
-  }
+  else if (artifactGuard.active(token)) clearArtifactSelection()
 }
 
 async function load() {
-  const serial = ++loadSerial
+  const token = pageGuard.next()
+  artifactGuard.invalidate()
+  reviewGuard.invalidate()
   loading.value = true
   error.value = ""
   try {
     await ensure()
-    if (serial !== loadSerial) return
+    if (!pageGuard.active(token)) return
     if (!projectId.value) {
       ideas.value = []
       ideaId.value = ""
       items.value = []
       total.value = 0
-      selected.value = null
+      clearArtifactSelection()
       return
     }
     const scoped = projectId.value
     const ideaPage = await listIdeas(scoped, 1, 100)
-    if (serial !== loadSerial || scoped !== projectId.value) return
+    if (!pageGuard.active(token) || scoped !== projectId.value) return
     ideas.value = ideaPage.items
     const requested = String(route.query.idea || "")
     ideaId.value = ideaPage.items.some((item) => item.id === requested) ? requested : ideaPage.items[0]?.id || ""
-    await loadArtifacts()
+    const artifactToken = artifactGuard.next()
+    await loadArtifacts(artifactToken)
   } catch (caught) {
-    if (serial !== loadSerial) return
+    if (!pageGuard.active(token)) return
     ideas.value = []
     items.value = []
     total.value = 0
-    selected.value = null
-    reviews.value = []
+    clearArtifactSelection()
     error.value = explain(caught)
   } finally {
-    if (serial === loadSerial) loading.value = false
+    if (pageGuard.active(token)) loading.value = false
   }
 }
 
 async function submit() {
-  if (!selected.value) return
+  const artifact = selected.value
+  const project = projectId.value
+  const idea = ideaId.value
+  if (!artifact || artifact.id !== shownId.value || !idea || !pageGuard.mounted) return
+  const token = actionGuard.next()
   busy.value = true
   notice.value = ""
   try {
-    await submitArtifact(selected.value.id)
+    await submitArtifact(artifact.id)
+    if (!sameArtifact(token, project, idea, artifact.id)) return
     await load()
   } catch (caught) {
+    if (!sameArtifact(token, project, idea, artifact.id)) return
     notice.value = explain(caught)
     await load()
   } finally {
-    busy.value = false
+    if (actionGuard.active(token)) busy.value = false
   }
 }
 
 onMounted(load)
 watch(projectId, () => {
+  releaseAction()
   page.value = 1
+  ideaId.value = ""
+  items.value = []
+  total.value = 0
+  clearArtifactSelection()
   void load()
 })
 </script>
@@ -232,7 +295,7 @@ watch(projectId, () => {
             <StatusBadge :status="selected.status" :label="artifactStatusLabel[selected.status]" />
           </header>
           <p class="body-text">{{ selected.body || "这条成果没有正文。" }}</p>
-          <button v-if="selected.status === 'draft'" type="button" class="primary" :disabled="busy" @click="submit">提交审核</button>
+          <button v-if="selected.status === 'draft' && selected.id === shownId" type="button" class="primary" :disabled="busy" @click="submit">提交审核</button>
           <h3>版本历史</h3>
           <ul class="plain-list">
             <li v-for="item in history" :key="item.id">

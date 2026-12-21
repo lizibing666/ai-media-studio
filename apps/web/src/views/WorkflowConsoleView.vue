@@ -19,6 +19,10 @@ import {
   type ReviewRecord,
   type StepExecution,
 } from "../api/workflows"
+import { useProjects } from "../state/projects"
+import { createRequestGuard } from "../state/requestGuard"
+
+const { projectId, ensure } = useProjects()
 
 const route = useRoute()
 const execution = ref<ExecutionView | null>(null)
@@ -29,7 +33,6 @@ const nextBodies = ref<Record<string, string>>({})
 const loading = ref(true)
 const error = ref("")
 const notice = ref("")
-const busy = ref(false)
 const resultText = ref("")
 const failureText = ref("")
 
@@ -98,27 +101,93 @@ function canRevise(step: StepExecution): boolean {
   return current.version === maxVersion
 }
 
-let requestSerial = 0
+const pageGuard = createRequestGuard()
+const actionTokens = new Map<string, number>()
+let actionSerial = 0
+
+const canOperate = computed(() => {
+  const view = execution.value
+  return view !== null && view.project_id === projectId.value && view.instance_id === instanceId.value
+})
+
+function samePlace(project: string, instance: string) {
+  return pageGuard.mounted && projectId.value === project && instanceId.value === instance
+}
+
+function operableNow(project: string, instance: string) {
+  const view = execution.value
+  return samePlace(project, instance) && view !== null && view.project_id === project && view.instance_id === instance
+}
+
+function leaveProject() {
+  // 进行中的目标失效。actionSerial 在这个组件实例里只增不减，离开页面不能把它归零。
+  actionTokens.clear()
+  notice.value = ""
+  resultText.value = ""
+  failureText.value = ""
+  nextBodies.value = {}
+  reviewComments.value = {}
+  execution.value = null
+  artifacts.value = []
+  reviews.value = {}
+}
+
+function actionKey(project: string, instance: string, target: string) {
+  return `${project}\0${instance}\0${target}`
+}
+
+function beginAction(project: string, instance: string, target: string): number | null {
+  if (!pageGuard.mounted || !operableNow(project, instance)) return null
+  const key = actionKey(project, instance, target)
+  if (actionTokens.has(key)) return null
+  actionSerial += 1
+  actionTokens.set(key, actionSerial)
+  return actionSerial
+}
+
+function actionCurrent(project: string, instance: string, target: string, token: number) {
+  const view = execution.value
+  return pageGuard.mounted
+    && actionTokens.get(actionKey(project, instance, target)) === token
+    && projectId.value === project
+    && instanceId.value === instance
+    && view !== null
+    && view.project_id === project
+    && view.instance_id === instance
+}
+
+function endAction(project: string, instance: string, target: string, token: number) {
+  const key = actionKey(project, instance, target)
+  if (pageGuard.mounted && actionTokens.get(key) === token) actionTokens.delete(key)
+}
 
 async function load() {
-  const serial = ++requestSerial
+  const token = pageGuard.next()
   const requestedId = instanceId.value
   loading.value = true
   error.value = ""
-  artifacts.value = []
-  reviews.value = {}
   try {
+    await ensure()
+    if (!pageGuard.active(token) || requestedId !== instanceId.value) return
+    const project = projectId.value
     const view = await getExecution(requestedId)
-    if (serial !== requestSerial) return
+    if (!pageGuard.active(token) || !samePlace(project, requestedId)) return
+    if (view.project_id !== project || view.instance_id !== requestedId) {
+      execution.value = null
+      artifacts.value = []
+      reviews.value = {}
+      error.value = "这个实例不属于当前项目，不能继续操作。"
+      return
+    }
     execution.value = view
     const ideaId = view.content_idea_id
     if (ideaId) {
       const items = await listAllArtifacts(ideaId)
-      if (serial !== requestSerial) return
+      if (!pageGuard.active(token) || !samePlace(project, requestedId)) return
       artifacts.value = items
       const reviewed = items.filter((item) => item.status !== "draft")
       const lists = await Promise.all(reviewed.map((item) => listReviews(item.id)))
-      if (serial !== requestSerial) return
+      if (!pageGuard.active(token) || !samePlace(project, requestedId) || execution.value?.project_id !== project) return
       const next: Record<string, ReviewRecord[]> = {}
       reviewed.forEach((item, index) => {
         next[item.id] = lists[index]?.items || []
@@ -126,24 +195,32 @@ async function load() {
       reviews.value = next
     }
   } catch (caught) {
-    if (serial !== requestSerial) return
+    if (!pageGuard.active(token) || requestedId !== instanceId.value) return
     execution.value = null
     artifacts.value = []
     reviews.value = {}
     error.value = caught instanceof ApiError ? caught.message : "执行详情加载失败。"
   } finally {
-    if (serial === requestSerial) loading.value = false
+    if (pageGuard.active(token)) loading.value = false
   }
 }
 
-async function runAction(action: () => Promise<unknown>) {
-  if (busy.value) return
-  busy.value = true
-  notice.value = ""
+async function runAction(
+  project: string,
+  instance: string,
+  target: string,
+  action: () => Promise<unknown>,
+  commit?: () => void,
+) {
+  const token = beginAction(project, instance, target)
+  if (token === null) return
   try {
     await action()
+    if (!actionCurrent(project, instance, target, token)) return
+    commit?.()
     await load()
   } catch (caught) {
+    if (!actionCurrent(project, instance, target, token)) return
     if (caught instanceof ApiError && caught.status === 409) {
       notice.value = "节点正在被其他操作领取，已重新读取服务器状态。"
     } else if (caught instanceof ApiError) {
@@ -153,76 +230,108 @@ async function runAction(action: () => Promise<unknown>) {
     }
     await load()
   } finally {
-    busy.value = false
+    endAction(project, instance, target, token)
   }
 }
 
 function submit(artifact: ArtifactVersion) {
-  return runAction(() => submitArtifact(artifact.id))
+  const project = projectId.value
+  const instance = instanceId.value
+  if (!operableNow(project, instance)) return Promise.resolve()
+  const id = artifact.id
+  return runAction(project, instance, `artifact:${id}`, () => submitArtifact(id))
 }
 
 function saveNext(artifact: ArtifactVersion) {
+  const project = projectId.value
+  const instance = instanceId.value
+  if (!operableNow(project, instance)) return Promise.resolve()
   const ideaId = execution.value?.content_idea_id
-  const body = (nextBodies.value[artifact.id] || "").trim()
+  const artifactId = artifact.id
+  const body = (nextBodies.value[artifactId] || "").trim()
   if (!ideaId || !body) {
     notice.value = "请填写新版本正文。"
     return Promise.resolve()
   }
-  return runAction(async () => {
+  return runAction(project, instance, `artifact:${artifactId}`, async () => {
     await createArtifactVersion(ideaId, artifact, body)
-    nextBodies.value[artifact.id] = ""
+  }, () => {
+    if (nextBodies.value[artifactId] === body) nextBodies.value[artifactId] = ""
   })
 }
 
 function decide(artifact: ArtifactVersion, decision: "approve" | "request_changes") {
-  const comment = (reviewComments.value[artifact.id] || "").trim()
+  const project = projectId.value
+  const instance = instanceId.value
+  if (!operableNow(project, instance)) return Promise.resolve()
+  const artifactId = artifact.id
+  const comment = (reviewComments.value[artifactId] || "").trim()
   if (decision === "request_changes" && !comment) {
     notice.value = "要求修改时必须填写意见。"
     return Promise.resolve()
   }
-  return runAction(async () => {
-    await reviewArtifact(artifact.id, decision, comment)
-    reviewComments.value[artifact.id] = ""
+  return runAction(project, instance, `artifact:${artifactId}`, async () => {
+    await reviewArtifact(artifactId, decision, comment)
+  }, () => {
+    if ((reviewComments.value[artifactId] || "").trim() === comment) reviewComments.value[artifactId] = ""
   })
 }
 
 function claim(step: StepExecution) {
-  return runAction(() => claimStep(instanceId.value, crypto.randomUUID(), step.id))
+  const instance = instanceId.value
+  const project = projectId.value
+  if (!operableNow(project, instance)) return Promise.resolve()
+  const stepId = step.id
+  return runAction(project, instance, `step:${stepId}`, () => claimStep(instance, crypto.randomUUID(), stepId))
 }
 
 function begin(step: StepExecution) {
+  const project = projectId.value
+  const instance = instanceId.value
+  if (!operableNow(project, instance)) return Promise.resolve()
   const run = latestRun(step)
   if (!run) return Promise.resolve()
-  return runAction(() => startStep(run.id))
+  const runId = run.id
+  return runAction(project, instance, `run:${runId}`, () => startStep(runId))
 }
 
 function succeed(step: StepExecution) {
+  const project = projectId.value
+  const instance = instanceId.value
+  if (!operableNow(project, instance)) return Promise.resolve()
   const run = latestRun(step)
   if (!run) return Promise.resolve()
+  const runId = run.id
   const body = resultText.value
-  return runAction(async () => {
-    await succeedStep(run.id, body)
-    resultText.value = ""
+  return runAction(project, instance, `run:${runId}`, () => succeedStep(runId, body), () => {
+    if (resultText.value === body) resultText.value = ""
   })
 }
 
 function fail(step: StepExecution) {
+  const project = projectId.value
+  const instance = instanceId.value
+  if (!operableNow(project, instance)) return Promise.resolve()
   const run = latestRun(step)
   if (!run || !failureText.value.trim()) {
     notice.value = "请填写失败原因。"
     return Promise.resolve()
   }
+  const runId = run.id
   const message = failureText.value.trim()
-  return runAction(async () => {
-    await failStep(run.id, message)
-    failureText.value = ""
+  return runAction(project, instance, `run:${runId}`, () => failStep(runId, message), () => {
+    if (failureText.value.trim() === message) failureText.value = ""
   })
 }
 
 function retry(step: StepExecution) {
+  const project = projectId.value
+  const instance = instanceId.value
+  if (!operableNow(project, instance)) return Promise.resolve()
   const run = latestRun(step)
   if (!run) return Promise.resolve()
-  return runAction(() => retryStep(run.id, crypto.randomUUID()))
+  const runId = run.id
+  return runAction(project, instance, `run:${runId}`, () => retryStep(runId, crypto.randomUUID()))
 }
 
 function stamp(value: string | null): string {
@@ -231,9 +340,12 @@ function stamp(value: string | null): string {
 }
 
 watch(instanceId, () => {
-  resultText.value = ""
-  failureText.value = ""
-  notice.value = ""
+  leaveProject()
+  void load()
+})
+
+watch(projectId, () => {
+  leaveProject()
   void load()
 })
 
@@ -252,7 +364,7 @@ onMounted(load)
 
     <p v-if="loading" class="notice" role="status">正在加载执行状态。</p>
     <p v-else-if="error" class="notice" role="alert">{{ error }}</p>
-    <template v-else-if="execution">
+    <template v-else-if="canOperate && execution">
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
       <div class="metrics">
         <article class="metric">
@@ -283,26 +395,26 @@ onMounted(load)
           </header>
 
           <div v-if="step.phase === 'claim'" class="step-actions">
-            <button type="button" :disabled="busy" @click="claim(step)">领取</button>
+            <button type="button" @click="claim(step)">领取</button>
           </div>
           <div v-else-if="step.phase === 'start'" class="step-actions">
-            <button type="button" :disabled="busy" @click="begin(step)">开始执行</button>
+            <button type="button" @click="begin(step)">开始执行</button>
           </div>
           <div v-else-if="step.phase === 'finish'" class="step-actions">
             <label>
               执行结果
-              <textarea v-model="resultText" rows="3" :disabled="busy" />
+              <textarea v-model="resultText" rows="3" />
             </label>
             <label>
               失败原因
-              <textarea v-model="failureText" rows="3" :disabled="busy" />
+              <textarea v-model="failureText" rows="3" />
             </label>
-            <button type="button" :disabled="busy" @click="succeed(step)">标记成功</button>
-            <button type="button" :disabled="busy" @click="fail(step)">标记失败</button>
+            <button type="button" @click="succeed(step)">标记成功</button>
+            <button type="button" @click="fail(step)">标记失败</button>
           </div>
           <div v-else-if="step.phase === 'blocked'" class="step-actions">
             <p>前序或当前节点失败后不能继续后面的节点。可以手动重新领取这一节点。</p>
-            <button type="button" :disabled="busy" @click="retry(step)">重新领取</button>
+            <button type="button" @click="retry(step)">重新领取</button>
           </div>
 
           <section v-if="currentArtifact(step)" class="artifact-panel">
@@ -313,32 +425,30 @@ onMounted(load)
             <p>{{ currentArtifact(step)?.body }}</p>
             <template v-if="canRevise(step)">
               <div v-if="currentArtifact(step)?.status === 'draft'" class="step-actions">
-                <button type="button" :disabled="busy" @click="submit(currentArtifact(step)!)">提交审核</button>
+                <button type="button" @click="submit(currentArtifact(step)!)">提交审核</button>
               </div>
               <div v-else-if="currentArtifact(step)?.status === 'submitted'" class="step-actions">
                 <label>
                   审核意见
                   <textarea
                     rows="3"
-                    :disabled="busy"
                     :value="reviewComments[currentArtifact(step)!.id] || ''"
                     @input="reviewComments[currentArtifact(step)!.id] = ($event.target as HTMLTextAreaElement).value"
                   />
                 </label>
-                <button type="button" :disabled="busy" @click="decide(currentArtifact(step)!, 'approve')">通过</button>
-                <button type="button" :disabled="busy" @click="decide(currentArtifact(step)!, 'request_changes')">要求修改</button>
+                <button type="button" @click="decide(currentArtifact(step)!, 'approve')">通过</button>
+                <button type="button" @click="decide(currentArtifact(step)!, 'request_changes')">要求修改</button>
               </div>
               <div class="step-actions">
                 <label>
                   新版本正文
                   <textarea
                     rows="3"
-                    :disabled="busy"
                     :value="nextBodies[currentArtifact(step)!.id] || ''"
                     @input="nextBodies[currentArtifact(step)!.id] = ($event.target as HTMLTextAreaElement).value"
                   />
                 </label>
-                <button type="button" :disabled="busy" @click="saveNext(currentArtifact(step)!)">保存为新版本</button>
+                <button type="button" @click="saveNext(currentArtifact(step)!)">保存为新版本</button>
               </div>
             </template>
             <ul class="attempts">

@@ -11,6 +11,7 @@ import LoadingState from "../components/ui/LoadingState.vue"
 import StatusBadge from "../components/ui/StatusBadge.vue"
 import { projectStatusLabel } from "../labels"
 import { useProjects } from "../state/projects"
+import { createRequestGuard } from "../state/requestGuard"
 
 const route = useRoute()
 const router = useRouter()
@@ -32,7 +33,10 @@ const newTitle = ref("")
 const newBrief = ref("")
 const newStatus = ref<"draft" | "active">("draft")
 const archiveOpen = ref(false)
-let loadSerial = 0
+const detailId = ref("")
+const listGuard = createRequestGuard()
+const detailGuard = createRequestGuard()
+const actionGuard = createRequestGuard()
 
 const visibleItems = () => {
   const text = keyword.value.trim()
@@ -45,48 +49,78 @@ function explain(caught: unknown) {
   return "网络异常，已清除当前页面上的旧数据。"
 }
 
+function sameIdea(token: number, project: string, ideaId: string) {
+  return actionGuard.active(token)
+    && projectId.value === project
+    && detailId.value === ideaId
+    && selected.value?.id === ideaId
+    && selected.value.project_id === project
+}
+
+function selectIdea(id: string) {
+  if (detailId.value !== id) {
+    actionGuard.invalidate()
+    busy.value = false
+    notice.value = ""
+  }
+  return openIdea(id)
+}
+
 async function openIdea(id: string) {
+  const token = detailGuard.next()
+  const project = projectId.value
+  detailId.value = id
   try {
-    selected.value = await getIdea(id)
-    title.value = selected.value.title
-    brief.value = selected.value.brief || ""
+    const idea = await getIdea(id)
+    if (!detailGuard.active(token) || project !== projectId.value || detailId.value !== id) return
+    selected.value = idea
+    title.value = idea.title
+    brief.value = idea.brief || ""
     await router.replace({ query: { ...route.query, idea: id } })
   } catch (caught) {
+    if (!detailGuard.active(token) || detailId.value !== id) return
     selected.value = null
     notice.value = explain(caught)
   }
 }
 
 async function load() {
-  const serial = ++loadSerial
+  const token = listGuard.next()
+  detailGuard.invalidate()
   loading.value = true
   error.value = ""
   try {
     await ensure()
-    if (serial !== loadSerial) return
+    if (!listGuard.active(token)) return
     if (!projectId.value) {
       items.value = []
       total.value = 0
       selected.value = null
+      detailId.value = ""
       return
     }
     const scoped = projectId.value
     const result = await listIdeas(scoped, page.value, pageSize, status.value || undefined)
-    if (serial !== loadSerial || scoped !== projectId.value) return
+    if (!listGuard.active(token) || scoped !== projectId.value) return
     items.value = result.items
     total.value = result.total
     const requested = String(route.query.idea || "")
     const target = result.items.find((item) => item.id === requested) || result.items[0]
+    if (!listGuard.active(token)) return
     if (target) await openIdea(target.id)
-    else selected.value = null
+    else {
+      selected.value = null
+      detailId.value = ""
+    }
   } catch (caught) {
-    if (serial !== loadSerial) return
+    if (!listGuard.active(token)) return
     items.value = []
     total.value = 0
     selected.value = null
+    detailId.value = ""
     error.value = explain(caught)
   } finally {
-    if (serial === loadSerial) loading.value = false
+    if (listGuard.active(token)) loading.value = false
   }
 }
 
@@ -95,63 +129,88 @@ async function addIdea() {
     notice.value = "请先选择项目并填写选题标题。"
     return
   }
+  const project = projectId.value
+  const token = actionGuard.next()
   busy.value = true
   notice.value = ""
   try {
-    await createIdea(projectId.value, {
+    await createIdea(project, {
       title: newTitle.value.trim(),
       brief: newBrief.value.trim(),
       status: newStatus.value,
     })
+    if (!actionGuard.active(token) || projectId.value !== project) return
     newTitle.value = ""
     newBrief.value = ""
     page.value = 1
     await load()
   } catch (caught) {
+    if (!actionGuard.active(token) || projectId.value !== project) return
     notice.value = explain(caught)
     await load()
   } finally {
-    busy.value = false
+    if (actionGuard.active(token)) busy.value = false
   }
 }
 
+function actionableIdea() {
+  const idea = selected.value
+  if (!idea || idea.id !== detailId.value || idea.project_id !== projectId.value) return null
+  return idea
+}
+
 async function saveIdea() {
-  if (!selected.value || !title.value.trim()) {
-    notice.value = "标题不能为空。"
+  const idea = actionableIdea()
+  const project = projectId.value
+  if (!idea || !title.value.trim()) {
+    notice.value = idea ? "标题不能为空。" : "当前选题已经变化，请重新选择。"
     return
   }
+  const token = actionGuard.next()
   busy.value = true
   notice.value = ""
   try {
-    await updateIdea(selected.value.id, { title: title.value.trim(), brief: brief.value.trim() })
+    await updateIdea(idea.id, { title: title.value.trim(), brief: brief.value.trim() })
+    if (!sameIdea(token, project, idea.id)) return
     await load()
   } catch (caught) {
+    if (!sameIdea(token, project, idea.id)) return
     notice.value = explain(caught)
     await load()
   } finally {
-    busy.value = false
+    if (actionGuard.active(token)) busy.value = false
   }
 }
 
 async function confirmArchive() {
+  const idea = actionableIdea()
+  const project = projectId.value
   archiveOpen.value = false
-  if (!selected.value) return
+  if (!idea) return
+  const token = actionGuard.next()
   busy.value = true
   try {
-    await archiveIdea(selected.value.id)
+    await archiveIdea(idea.id)
+    if (!sameIdea(token, project, idea.id)) return
     if (items.value.length === 1 && page.value > 1) page.value -= 1
     await load()
   } catch (caught) {
+    if (!sameIdea(token, project, idea.id)) return
     notice.value = explain(caught)
     await load()
   } finally {
-    busy.value = false
+    if (actionGuard.active(token)) busy.value = false
   }
 }
 
 onMounted(load)
 watch(projectId, () => {
+  actionGuard.invalidate()
+  busy.value = false
   page.value = 1
+  selected.value = null
+  detailId.value = ""
+  archiveOpen.value = false
   void load()
 })
 watch(status, () => {
@@ -199,7 +258,7 @@ watch(status, () => {
               <th>状态</th>
               <th>更新</th>
             </template>
-            <tr v-for="item in visibleItems()" :key="item.id" :class="{ selected: selected?.id === item.id }" @click="openIdea(item.id)">
+            <tr v-for="item in visibleItems()" :key="item.id" :class="{ selected: selected?.id === item.id }" @click="selectIdea(item.id)">
               <td>{{ item.title }}</td>
               <td><StatusBadge :status="item.status" :label="projectStatusLabel[item.status] || item.status" /></td>
               <td>{{ new Date(item.updated_at).toLocaleString() }}</td>
@@ -211,7 +270,7 @@ watch(status, () => {
             <button type="button" :disabled="page * pageSize >= total || busy" @click="page += 1; load()">下一页</button>
           </div>
         </section>
-        <section v-if="selected" class="panel">
+        <section v-if="selected && selected.id === detailId" class="panel">
           <header class="panel-head">
             <h2>{{ selected.title }}</h2>
             <StatusBadge :status="selected.status" :label="projectStatusLabel[selected.status] || selected.status" />

@@ -10,6 +10,7 @@ import LoadingState from "../components/ui/LoadingState.vue"
 import StatusBadge from "../components/ui/StatusBadge.vue"
 import { assetKindLabel, assetStatusLabel } from "../labels"
 import { useProjects } from "../state/projects"
+import { createRequestGuard } from "../state/requestGuard"
 
 const { projects, projectId, ensure, choose } = useProjects()
 const items = ref<AssetRecord[]>([])
@@ -29,7 +30,8 @@ const filename = ref("")
 const format = ref("txt")
 const byteSize = ref(0)
 const assetKind = ref("material")
-let loadSerial = 0
+const pageGuard = createRequestGuard()
+const actionGuard = createRequestGuard()
 
 const currentProject = computed(() => projects.value.find((item) => item.id === projectId.value) || null)
 const storagePath = computed(() => {
@@ -45,12 +47,12 @@ function explain(caught: unknown) {
 }
 
 async function load() {
-  const serial = ++loadSerial
+  const token = pageGuard.next()
   loading.value = true
   error.value = ""
   try {
     await ensure()
-    if (serial !== loadSerial) return
+    if (!pageGuard.active(token)) return
     if (!projectId.value) {
       items.value = []
       total.value = 0
@@ -59,67 +61,97 @@ async function load() {
     }
     const scoped = projectId.value
     const result = await listAssets(scoped, page.value, pageSize, kind.value || undefined, status.value || undefined)
-    if (serial !== loadSerial || scoped !== projectId.value) return
+    if (!pageGuard.active(token) || scoped !== projectId.value) return
     items.value = result.items
     total.value = result.total
     selected.value = result.items.find((item) => item.id === selected.value?.id) || result.items[0] || null
   } catch (caught) {
-    if (serial !== loadSerial) return
+    if (!pageGuard.active(token)) return
     items.value = []
     total.value = 0
     selected.value = null
     error.value = explain(caught)
   } finally {
-    if (serial === loadSerial) loading.value = false
+    if (pageGuard.active(token)) loading.value = false
   }
 }
 
+function sameAsset(token: number, project: string, assetId: string) {
+  return actionGuard.active(token)
+    && projectId.value === project
+    && selected.value?.id === assetId
+    && selected.value.project_id === project
+}
+
+function selectAsset(item: AssetRecord) {
+  if (selected.value?.id === item.id) return
+  actionGuard.invalidate()
+  busy.value = false
+  notice.value = ""
+  selected.value = item
+}
+
 async function register() {
-  if (!projectId.value || !logicalName.value.trim() || !storagePath.value) {
+  const project = projectId.value
+  if (!project || !logicalName.value.trim() || !storagePath.value) {
     notice.value = "请填写素材名称和文件名。"
     return
   }
+  const token = actionGuard.next()
   busy.value = true
   notice.value = ""
   try {
-    await createAsset(projectId.value, {
+    await createAsset(project, {
       kind: assetKind.value,
       logical_name: logicalName.value.trim(),
       storage_path: storagePath.value,
       byte_size: Number(byteSize.value) || 0,
       format: format.value.trim(),
     })
+    if (!actionGuard.active(token) || projectId.value !== project) return
     logicalName.value = ""
     filename.value = ""
     page.value = 1
     await load()
   } catch (caught) {
+    if (!actionGuard.active(token) || projectId.value !== project) return
     notice.value = explain(caught)
     await load()
   } finally {
-    busy.value = false
+    if (actionGuard.active(token)) busy.value = false
   }
 }
 
 async function confirmArchive() {
+  const asset = selected.value
+  const project = projectId.value
   archiveOpen.value = false
-  if (!selected.value) return
+  if (!asset || asset.project_id !== project || !pageGuard.mounted) return
+  const token = actionGuard.next()
   busy.value = true
   try {
-    await archiveAsset(selected.value.id)
+    await archiveAsset(asset.id)
+    if (!sameAsset(token, project, asset.id)) return
     if (items.value.length === 1 && page.value > 1) page.value -= 1
     await load()
   } catch (caught) {
+    if (!sameAsset(token, project, asset.id)) return
     notice.value = explain(caught)
     await load()
   } finally {
-    busy.value = false
+    if (actionGuard.active(token)) busy.value = false
   }
 }
 
 onMounted(load)
-watch([projectId, kind, status], () => {
+watch([projectId, kind, status], (current, previous) => {
   page.value = 1
+  if (!previous || current[0] !== previous[0]) {
+    actionGuard.invalidate()
+    busy.value = false
+    archiveOpen.value = false
+    selected.value = null
+  }
   void load()
 })
 </script>
@@ -164,7 +196,7 @@ watch([projectId, kind, status], () => {
             <th>类型</th>
             <th>状态</th>
           </template>
-          <tr v-for="item in items" :key="item.id" @click="selected = item">
+          <tr v-for="item in items" :key="item.id" @click="selectAsset(item)">
             <td>{{ item.logical_name }}</td>
             <td>{{ assetKindLabel[item.kind] || item.kind }}</td>
             <td><StatusBadge :status="item.status" :label="assetStatusLabel[item.status] || item.status" /></td>
@@ -174,7 +206,7 @@ watch([projectId, kind, status], () => {
           <h2>{{ selected.logical_name }}</h2>
           <p class="fine-print">路径 {{ selected.storage_path }}</p>
           <p class="fine-print">{{ selected.format }} · {{ selected.byte_size }} 字节 · 版本 {{ selected.version }} · {{ selected.origin }}</p>
-          <button v-if="selected.status !== 'archived'" type="button" :disabled="busy" @click="archiveOpen = true">归档素材</button>
+          <button v-if="selected.status !== 'archived' && selected.project_id === projectId" type="button" :disabled="busy" @click="archiveOpen = true">归档素材</button>
         </article>
       </div>
       <div v-if="total > 0" class="pager">

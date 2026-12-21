@@ -10,6 +10,7 @@ function execution(phase: string, status: string | null, attempts: unknown[] = [
   return {
     instance_id: instanceId,
     instance_status: status === "succeeded" ? "succeeded" : status === "failed" ? "failed" : "running",
+    project_id: "p",
     project_title: "真实项目",
     idea_title: "真实选题",
     definition_title: "真实模板",
@@ -35,7 +36,21 @@ function execution(phase: string, status: string | null, attempts: unknown[] = [
 
 function shellResponse(input: RequestInfo | URL): Response | null {
   if (String(input).includes("/api/v1/projects")) {
-    return json({ items: [], total: 0, page: 1, page_size: 100 })
+    return json({
+      items: [{
+        id: "p",
+        workspace_id: "ws",
+        slug: "notes",
+        title: "真实项目",
+        summary: null,
+        status: "active",
+        created_at: "2026-12-18T00:00:00Z",
+        updated_at: "2026-12-18T00:00:00Z",
+      }],
+      total: 1,
+      page: 1,
+      page_size: 100,
+    })
   }
   return null
 }
@@ -47,17 +62,21 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
+const mounted: Array<{ unmount: () => void }> = []
+
 async function open(path: string) {
   const router = createRouter({ history: createMemoryHistory(), routes })
   await router.push(path)
   await router.isReady()
   const wrapper = mount(App, { global: { plugins: [router] } })
+  mounted.push(wrapper)
   await flushPromises()
   return wrapper
 }
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
 })
 
 describe("workflow console", () => {

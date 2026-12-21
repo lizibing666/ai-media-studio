@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue"
+import { onMounted, ref, watch } from "vue"
 import { RouterLink } from "vue-router"
 import { ApiError } from "../api/client"
 import { listWorkflowInstances, type WorkspaceInstanceItem } from "../api/workflows"
+import { useProjects } from "../state/projects"
+import { createRequestGuard } from "../state/requestGuard"
 
 const items = ref<WorkspaceInstanceItem[]>([])
 const total = ref(0)
 const loading = ref(true)
 const error = ref("")
 const status = ref("")
+const { projectId, ensure } = useProjects()
+const listGuard = createRequestGuard()
 
 const statusLabel: Record<WorkspaceInstanceItem["status"], string> = {
   draft: "未开始",
@@ -19,22 +23,30 @@ const statusLabel: Record<WorkspaceInstanceItem["status"], string> = {
 }
 
 async function load() {
+  const token = listGuard.next()
   loading.value = true
   error.value = ""
   try {
+    await ensure()
+    if (!listGuard.active(token)) return
     const page = await listWorkflowInstances(1, 100, status.value || undefined)
+    if (!listGuard.active(token)) return
     items.value = page.items
     total.value = page.total
   } catch (caught) {
+    if (!listGuard.active(token)) return
     error.value = caught instanceof ApiError ? caught.message : "工作流列表加载失败。"
     items.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (listGuard.active(token)) loading.value = false
   }
 }
 
 onMounted(load)
+watch(projectId, () => {
+  void load()
+})
 </script>
 
 <template>

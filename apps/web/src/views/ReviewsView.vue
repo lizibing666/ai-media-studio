@@ -15,6 +15,7 @@ import LoadingState from "../components/ui/LoadingState.vue"
 import StatusBadge from "../components/ui/StatusBadge.vue"
 import { artifactStatusLabel } from "../labels"
 import { useProjects } from "../state/projects"
+import { createRequestGuard } from "../state/requestGuard"
 
 interface PendingItem extends ArtifactVersion {
   ideaTitle: string
@@ -31,54 +32,78 @@ const loading = ref(true)
 const error = ref("")
 const notice = ref("")
 const busy = ref(false)
-let loadSerial = 0
+const pageGuard = createRequestGuard()
+const reviewGuard = createRequestGuard()
+const actionGuard = createRequestGuard()
 
 function explain(caught: unknown) {
   if (caught instanceof ApiError) return `${caught.message} 已重新读取服务器数据。`
   return "网络异常，已清除当前页面上的旧数据。"
 }
 
+function sameReview(token: number, project: string, artifactId: string) {
+  return actionGuard.active(token)
+    && projectId.value === project
+    && selected.value?.id === artifactId
+    && pending.value.some((row) => row.id === artifactId)
+}
+
+function chooseItem(item: PendingItem) {
+  if (selected.value?.id !== item.id) {
+    actionGuard.invalidate()
+    busy.value = false
+    notice.value = ""
+  }
+  return openItem(item)
+}
+
 async function openItem(item: PendingItem) {
+  const token = reviewGuard.next()
+  const project = projectId.value
   selected.value = item
   comment.value = ""
   reviews.value = []
   try {
-    reviews.value = (await listReviews(item.id)).items
-    if (selected.value?.id !== item.id) return
+    const result = await listReviews(item.id)
+    if (!reviewGuard.active(token) || project !== projectId.value || selected.value?.id !== item.id) return
+    reviews.value = result.items
   } catch (caught) {
+    if (!reviewGuard.active(token)) return
     reviews.value = []
     notice.value = explain(caught)
   }
 }
 
 async function load() {
-  const serial = ++loadSerial
+  const token = pageGuard.next()
+  reviewGuard.invalidate()
   loading.value = true
   error.value = ""
   try {
     await ensure()
-    if (serial !== loadSerial) return
+    if (!pageGuard.active(token)) return
     if (!projectId.value) {
       ideas.value = []
       pending.value = []
       selected.value = null
+      reviews.value = []
       return
     }
     const scoped = projectId.value
     const ideaPage = await listIdeas(scoped, 1, 100)
-    if (serial !== loadSerial || scoped !== projectId.value) return
+    if (!pageGuard.active(token) || scoped !== projectId.value) return
     ideas.value = ideaPage.items
     partial.value = ideaPage.total > ideaPage.items.length
     const queue: PendingItem[] = []
     for (const idea of ideaPage.items) {
       const page = await listArtifacts(idea.id)
-      if (serial !== loadSerial || scoped !== projectId.value) return
+      if (!pageGuard.active(token) || scoped !== projectId.value) return
       if ((page.total ?? page.items.length) > page.items.length) partial.value = true
       for (const item of page.items) {
         if (item.status === "submitted") queue.push({ ...item, ideaTitle: idea.title })
       }
     }
-    if (serial !== loadSerial || scoped !== projectId.value) return
+    if (!pageGuard.active(token) || scoped !== projectId.value) return
     pending.value = queue
     if (queue[0]) await openItem(queue[0])
     else {
@@ -86,37 +111,49 @@ async function load() {
       reviews.value = []
     }
   } catch (caught) {
-    if (serial !== loadSerial) return
+    if (!pageGuard.active(token)) return
     pending.value = []
     selected.value = null
     reviews.value = []
     error.value = explain(caught)
   } finally {
-    if (serial === loadSerial) loading.value = false
+    if (pageGuard.active(token)) loading.value = false
   }
 }
 
 async function decide(decision: "approve" | "request_changes") {
-  if (!selected.value) return
+  const item = selected.value
+  const project = projectId.value
+  if (!item || !pending.value.some((row) => row.id === item.id)) return
   if (decision === "request_changes" && !comment.value.trim()) {
     notice.value = "要求修改时必须填写意见。"
     return
   }
+  const note = comment.value.trim()
+  const token = actionGuard.next()
   busy.value = true
   notice.value = ""
   try {
-    await reviewArtifact(selected.value.id, decision, comment.value.trim())
+    await reviewArtifact(item.id, decision, note)
+    if (!sameReview(token, project, item.id)) return
     await load()
   } catch (caught) {
+    if (!sameReview(token, project, item.id)) return
     notice.value = explain(caught)
     await load()
   } finally {
-    busy.value = false
+    if (actionGuard.active(token)) busy.value = false
   }
 }
 
 onMounted(load)
 watch(projectId, () => {
+  actionGuard.invalidate()
+  busy.value = false
+  selected.value = null
+  reviews.value = []
+  pending.value = []
+  comment.value = ""
   void load()
 })
 </script>
@@ -144,7 +181,7 @@ watch(projectId, () => {
       <div v-else class="split">
         <ul class="plain-list panel">
           <li v-for="item in pending" :key="item.id">
-            <button type="button" class="linkish" @click="openItem(item)">
+            <button type="button" class="linkish" @click="chooseItem(item)">
               <strong>{{ item.title }} · v{{ item.version }}</strong>
               <span>{{ item.ideaTitle }}</span>
             </button>
