@@ -16,6 +16,7 @@ unbounded amount of text into memory.
 """
 
 import errno
+import fcntl
 import os
 import re
 import stat
@@ -67,32 +68,146 @@ class PromptAccessError(Exception):
 
 
 def load_prompt_text(root: Path, prompt_key: str) -> str:
-    """Return the UTF-8 text of one prompt key under ``root``."""
+    """Return the UTF-8 text of one prompt key under ``root``.
 
-    segments = _segments(prompt_key)
+    The directory descriptor opened here belongs to this call and is closed
+    before returning. HTTP reads must use ``read_prompt_from_root`` so the
+    process-wide root descriptor stays open. The key is rejected before the
+    root is opened, so an invalid key does not touch the filesystem.
+    """
+
+    _segments(prompt_key)
     directory = _open_root(root)
+    try:
+        return load_prompt_text_at(directory, prompt_key)
+    finally:
+        pending = sys.exc_info()[0]
+        failed = _close_quiet(directory)
+        if pending is None and failed:
+            raise PromptAccessError
+
+
+def load_prompt_text_at(directory: int, prompt_key: str) -> str:
+    """Read ``prompt_key`` from an already opened directory descriptor.
+
+    ``directory`` is not closed. Callers that duplicated a process root must
+    close only that duplicate.
+    """
+
+    if not isinstance(directory, int) or isinstance(directory, bool) or directory < 0:
+        raise PromptRootError
+    segments = _segments(prompt_key)
+    current = directory
+    owned: list[int] = []
     file_descriptor: int | None = None
     try:
         for segment in segments[:-1]:
-            child = _open_child_directory(directory, segment)
-            previous = directory
-            directory = child
-            if _close_quiet(previous):
-                raise PromptAccessError
-        file_descriptor = _open_regular_file(directory, segments[-1])
+            child = _open_child_directory(current, segment)
+            owned.append(child)
+            current = child
+        file_descriptor = _open_regular_file(current, segments[-1])
         payload = _read_limited(file_descriptor)
     finally:
         pending = sys.exc_info()[0]
         file_failed = _close_quiet(file_descriptor)
-        directory_failed = _close_quiet(directory)
-        if pending is None and (file_failed or directory_failed):
+        owned_failed = False
+        for descriptor in reversed(owned):
+            if _close_quiet(descriptor):
+                owned_failed = True
+        if pending is None and (file_failed or owned_failed):
             raise PromptAccessError
+    return _decode_limited(payload)
+
+
+def open_prompt_root(root: Path) -> int:
+    """Open ``root`` from the filesystem root, one segment at a time.
+
+    The caller owns the returned descriptor. Intermediate descriptors are
+    closed before this function returns. A symlink, ``.`` or ``..`` segment
+    fails closed and does not keep any descriptor from this attempt.
+    """
+
+    segments = _root_segments(root)
+    opened: list[int] = []
+    try:
+        opened.append(os.open(os.sep, _directory_flags()))
+        for segment in segments:
+            opened.append(os.open(segment, _directory_flags(), dir_fd=opened[-1]))
+            if _close_quiet(opened[-2]):
+                raise PromptRootError
+            opened[-2] = -1
+    except PromptRootError:
+        _close_opened(opened)
+        raise
+    except OSError:
+        _close_opened(opened)
+        raise PromptRootError from None
+    return opened[-1]
+
+
+def duplicate_prompt_root(root_fd: int) -> int:
+    """Return a close-on-exec duplicate. The original descriptor stays open."""
+
+    if not isinstance(root_fd, int) or isinstance(root_fd, bool) or root_fd < 0:
+        raise PromptRootError
+    try:
+        return fcntl.fcntl(root_fd, fcntl.F_DUPFD_CLOEXEC, 0)
+    except OSError as exc:
+        if exc.errno == errno.EBADF:
+            raise PromptRootError from None
+        raise PromptAccessError from None
+
+
+def read_prompt_from_root(root_fd: int, prompt_key: str) -> str:
+    """Read one key from a duplicate of the process root.
+
+    The key is checked before the root descriptor is duplicated. Only the
+    duplicate is closed.
+    """
+
+    _segments(prompt_key)
+    copy = duplicate_prompt_root(root_fd)
+    try:
+        return load_prompt_text_at(copy, prompt_key)
+    finally:
+        pending = sys.exc_info()[0]
+        failed = _close_quiet(copy)
+        if pending is None and failed:
+            raise PromptAccessError
+
+
+def _decode_limited(payload: bytes) -> str:
     if len(payload) > MAX_PROMPT_BYTES:
         raise PromptTooLargeError
     try:
         return payload.decode("utf-8")
     except UnicodeDecodeError:
         raise PromptEncodingError from None
+
+
+def _root_segments(root: Path) -> tuple[str, ...]:
+    if not isinstance(root, Path):
+        raise PromptRootError
+    raw = os.fspath(root)
+    if not raw.startswith(os.sep) or raw != os.path.normpath(raw):
+        raise PromptRootError
+    segments = tuple(part for part in raw.split(os.sep) if part)
+    if not segments or any(part in {".", ".."} for part in segments):
+        raise PromptRootError
+    return segments
+
+
+def _close_opened(opened: list[int]) -> None:
+    for descriptor in reversed(opened):
+        if descriptor >= 0:
+            _close_quiet(descriptor)
+    opened.clear()
+
+
+def parse_prompt_key(prompt_key: str) -> tuple[str, ...]:
+    """Return the path segments under the trusted root, or reject the key."""
+
+    return _segments(prompt_key)
 
 
 def _segments(prompt_key: str) -> tuple[str, ...]:
@@ -163,8 +278,8 @@ def _open_regular_file(parent: int, name: str) -> int:
             raise PromptFileTypeError
         try:
             named = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        except OSError:
-            raise PromptSymlinkError from None
+        except OSError as exc:
+            _raise_entry(exc, parent=parent, name=name)
         if (
             stat.S_ISLNK(named.st_mode)
             or not stat.S_ISREG(named.st_mode)
@@ -173,7 +288,7 @@ def _open_regular_file(parent: int, name: str) -> int:
         ):
             raise PromptSymlinkError
     except Exception:
-        _close_descriptor(descriptor)
+        _close_quiet(descriptor)
         raise
     return descriptor
 
@@ -213,9 +328,16 @@ def _raise_entry(
         raise PromptSymlinkError from None
     if exc.errno == errno.ENOENT:
         raise PromptNotFoundError from None
-    if exc.errno == errno.ENOTDIR:
-        raise PromptFileTypeError from None
-    if exc.errno in {errno.EACCES, errno.EPERM, errno.EMFILE, errno.ENFILE, errno.EIO}:
+    if exc.errno in {errno.ENAMETOOLONG, errno.EINVAL, errno.ENOTDIR}:
+        raise PromptPathInvalidError from None
+    if exc.errno in {
+        errno.EACCES,
+        errno.EPERM,
+        errno.EMFILE,
+        errno.ENFILE,
+        errno.EIO,
+        errno.EBADF,
+    }:
         raise PromptAccessError from None
     raise PromptAccessError from None
 
@@ -228,11 +350,6 @@ def _is_symlink(exc: OSError, parent: int | None, name: str | None) -> bool:
     except OSError:
         return False
     return stat.S_ISLNK(info.st_mode)
-
-
-def _close_descriptor(descriptor: int) -> None:
-    if _close_quiet(descriptor):
-        raise PromptAccessError
 
 
 def _close_quiet(descriptor: int | None) -> bool:
