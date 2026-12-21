@@ -47,6 +47,8 @@ n8n --> 调用本机 API 或接收工作流结果
 - 数据库只有 PostgreSQL。连接串来自 `DATABASE_URL`。
 - 表结构以 `docs/DATABASE_DESIGN.md` 为准。该设计尚未建表，也尚未生成迁移。
 - 不设置 Redis、消息队列或独立缓存服务。
+- 提示词读取只面向本机上的单一本地工作区。进程启动时从服务端配置的绝对路径逐段打开根目录并持有该目录描述符；请求不能改根目录、路径或项目。默认根是仓库 `prompts/`。合同见 `docs/architecture/6D-4_RELIABILITY_IMPLEMENTATION_PLAN.md` 第 3 节。
+- 手动重试在返回响应前提交自己的事务。同一把幂等键回放已有的直接后继；提交结果不确定时不自动再写。隔离级别保持 PostgreSQL 默认的 `READ COMMITTED`。合同见同一计划第 1 节。
 
 ## AI 适配层
 
