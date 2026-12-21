@@ -1,6 +1,6 @@
 # 6D-4 实施计划：工作流可靠性与安全加固
 
-状态：4A 已按第 1 节实现，正式验收前仍以本节合同为准。4B 必须等 4A 正式验收，仍然不写 4B 代码。4C 已按第 3 节实施，行为以本节为准，不因实现而放宽。
+状态：4A、4C 已依据 `docs/architecture/6D-4A_4C_CONSOLIDATED_INDEPENDENT_AUDIT.md` 正式验收。4B 的人工取消与人工恢复已于 2026-12-21 依据 `docs/architecture/6D-4B_INDEPENDENT_REVIEW_R2.md` 正式验收。自动超时、租约、心跳和 worker 失联仍待架构决策，不在任何已验收批次内。各节合同不因实现或验收而放宽。
 
 日期：2026-12-18。修订依据：`docs/architecture/6D-3_6D-4_INDEPENDENT_AUDIT.md` 的 O-4A-1、O-4A-2、O-4B-1、O-4B-2、O-4C-1，以及 `docs/architecture/6D-3C_R3_6D-4_FINAL_ADMISSION_AUDIT.md` 的 P2-03、P2-04、P2-05、P3-02。
 
@@ -586,9 +586,9 @@ sequenceDiagram
 
 ### 6D-4B 取消、人工恢复，以及尚未决定的自动超时
 
-准入：人工取消、人工恢复的路由、确认字段、只读重放优先级、多步骤口径和数据库时钟已经写明。运行中实例的取消也使用满足 `ck_workflow_instances_times` 的数据库时间。`manual_recovery` 的 `error_message` 固定为 `manual recovery abandoned this running attempt`，客户端不能传入。必须先完成 4A 的实现和正式验收，因为恢复复用直接后继规则，并且两批都改同一服务和路由。自动超时、租约、心跳、进程崩溃检测和 worker 失联仍是待架构决策；若采用租约或期限列，迁移要先经过独立架构审查，不能和人工恢复混在同一次未审查的迁移里。4B 仍不在 4A 之前开工。本轮不写 4B 代码。
+准入：人工取消、人工恢复的路由、确认字段、只读重放优先级、多步骤口径和数据库时钟已经写明。运行中实例的取消也使用满足 `ck_workflow_instances_times` 的数据库时间。`manual_recovery` 的 `error_message` 固定为 `manual recovery abandoned this running attempt`，客户端不能传入。必须先完成 4A 的实现和正式验收，因为恢复复用直接后继规则，并且两批都改同一服务和路由。自动超时、租约、心跳、进程崩溃检测和 worker 失联仍是待架构决策；若采用租约或期限列，迁移要先经过独立架构审查，不能和人工恢复混在同一次未审查的迁移里。4B 排在 4A 正式验收之后。2026-12-21 已按本节实现人工取消与人工恢复，见 `docs/architecture/6D-4B_IMPLEMENTATION_REPORT.md`；经两轮独立审查（`6D-4B_INDEPENDENT_REVIEW.md`、`6D-4B_INDEPENDENT_REVIEW_R2.md`）后正式验收通过。验收不含自动超时。
 
-第一阶段文件与 4A 相同的服务和路由，再加测试。不改锁模块。第一阶段不改模型、不加迁移。前端取消按钮若要做，只改 `WorkflowConsoleView.vue` 和对应 Vitest，放在 4B 验收里。
+第一阶段文件与 4A 相同的服务和路由，再加测试。不改锁模块。第一阶段不改模型、不加迁移。前端取消按钮已落地于 `WorkflowConsoleView.vue` 和对应 Vitest；恢复确认按钮按 2.7 仍留待后续界面接入，API 客户端已提供 `recoverStep`。
 
 验收：零活动行的取消成功；实例更新不是 1 行则整笔回滚；重复取消不写新行；成功与取消只有一方提交；运行中实例在应用时钟快于数据库时钟时仍能取消，实例 `finished_at >= started_at`。人工恢复先查键再改旧行；同键重放 200；首次成功 201；插入失败后旧行仍是 `running`；`error_message` 等于固定句子；客户端传入文案得到 422 且数据库不变。迟到成功 422。不验收自动超时、租约、心跳或崩溃检测。
 
@@ -622,7 +622,7 @@ sequenceDiagram
 
 ## 7. 审查
 
-4A 已按第 1 节实现，等待正式验收。4C 已按第 3 节实现，单独等待验收。4B 在 4A 正式验收之后另开一轮，回滚 4B 时仍保留 4A。4B 若要新增迁移，先单独审查迁移。本轮没有为 4B 新增迁移。
+4A、4C 已正式验收，见 `docs/architecture/6D-4A_4C_CONSOLIDATED_INDEPENDENT_AUDIT.md`。4B 在 4A 正式验收之后另开一轮实施，2026-12-21 依据 `docs/architecture/6D-4B_INDEPENDENT_REVIEW_R2.md` 正式验收，回滚 4B 时仍保留 4A。4B 没有新增迁移。自动超时或租约若要新增迁移，先单独审查迁移。
 
 4D 的普通页面和低风险测试不默认占用审查额度。
 

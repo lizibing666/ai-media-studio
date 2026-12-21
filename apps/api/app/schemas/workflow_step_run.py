@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from app.schemas.artifact_version import ArtifactVersionCreate, ArtifactVersionResponse
 
@@ -24,6 +24,22 @@ class StepRunRetry(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=1, max_length=200)
+
+
+class StepRunRecover(BaseModel):
+    """Manual recovery body. Only these two fields are allowed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=1, max_length=200)
+    confirm_not_running: StrictBool
+
+    @field_validator("confirm_not_running")
+    @classmethod
+    def _require_true(cls, value: bool) -> bool:
+        if value is not True:
+            raise ValueError("confirm_not_running must be true")
+        return value
 
 
 class StepRunFail(BaseModel):

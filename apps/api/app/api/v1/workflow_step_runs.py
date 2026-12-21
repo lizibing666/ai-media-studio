@@ -4,18 +4,22 @@ import json
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_local_workspace
 from app.db.session import get_db
 from app.models import Workspace
 from app.schemas.artifact_version import ArtifactVersionResponse
+from app.schemas.workflow_instance import WorkflowInstanceResponse
 from app.schemas.workflow_step_run import (
     AttemptView,
     ExecutionResponse,
     StepExecutionView,
     StepRunClaim,
     StepRunFail,
+    StepRunRecover,
     StepRunResponse,
     StepRunRetry,
     StepRunSucceed,
@@ -36,6 +40,8 @@ from app.services.workflow_locks import (
 )
 from app.services.workflow_step_runs import (
     IsolationLevelUnsupportedError,
+    RecoveryMessageNotAllowedError,
+    RecoveryNotConfirmedError,
     SerializationConflictError,
     StepRunActiveConflictError,
     StepRunActiveError,
@@ -50,9 +56,11 @@ from app.services.workflow_step_runs import (
     UncertainCommitError,
     UnknownConstraintError,
     WorkflowInstanceClosedError,
+    cancel_workflow_instance,
     claim_step_run,
     fail_step_run,
     get_execution,
+    recover_step_run,
     retry_step_run,
     start_step_run,
     succeed_step_run,
@@ -93,7 +101,7 @@ async def reject_body_workspace_id(request: Request) -> None:
         return
     try:
         payload = json.loads(body)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         return
     if isinstance(payload, dict) and "workspace_id" in payload:
         raise _workspace_id_not_allowed()
@@ -161,6 +169,16 @@ def _map_write(exc: Exception) -> HTTPException:
         return _invalid("content_idea_archived", "Archived content ideas cannot accept step execution.")
     if isinstance(exc, WorkflowInstanceClosedError):
         return _invalid("workflow_instance_closed", "This workflow instance cannot accept execution.")
+    if isinstance(exc, RecoveryNotConfirmedError):
+        return _invalid(
+            "recovery_not_confirmed",
+            "confirm_not_running must be true before recovery.",
+        )
+    if isinstance(exc, RecoveryMessageNotAllowedError):
+        return _invalid(
+            "recovery_message_not_allowed",
+            "Recovery does not accept client error messages or extra fields.",
+        )
     if isinstance(exc, StepRunNotReadyError):
         return _invalid("workflow_step_not_ready", "Earlier steps must succeed before this step.")
     if isinstance(exc, StepRunNotClaimableError):
@@ -296,6 +314,73 @@ def retry_step_run_route(
 ) -> StepRunResponse:
     try:
         outcome = retry_step_run(session, workspace.id, run_id, payload)
+    except Exception as exc:
+        raise _map_write(exc) from None
+    response.status_code = 201 if outcome.created else 200
+    return StepRunResponse.model_validate(outcome.run)
+
+
+def _body_error(error_type: str, message: str, loc: tuple = ("body",)) -> RequestValidationError:
+    return RequestValidationError([{"type": error_type, "loc": loc, "msg": message, "input": None}])
+
+
+async def recover_payload(request: Request) -> StepRunRecover:
+    """Validate the recover body with ``StepRunRecover``.
+
+    Extra fields map to ``recovery_message_not_allowed`` and a missing or
+    non-``true`` confirmation maps to ``recovery_not_confirmed``. Key errors
+    keep the standard validation response used by ``/retry``. No database
+    work happens here.
+    """
+
+    raw = await request.body()
+    try:
+        body = json.loads(raw)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise _body_error("json_invalid", "JSON decode error") from None
+    if not isinstance(body, dict):
+        raise _body_error("model_attributes_type", "Input should be a valid object")
+    try:
+        return StepRunRecover.model_validate(body)
+    except ValidationError as exc:
+        errors = exc.errors(include_url=False)
+        if any(error["type"] == "extra_forbidden" for error in errors):
+            raise _map_write(RecoveryMessageNotAllowedError()) from None
+        if any(error["loc"][:1] == ("confirm_not_running",) for error in errors):
+            raise _map_write(RecoveryNotConfirmedError()) from None
+        raise RequestValidationError(
+            [{**error, "loc": ("body", *error["loc"])} for error in errors]
+        ) from None
+
+
+@router.post(
+    "/workflow-instances/{instance_id}/cancel",
+    response_model=WorkflowInstanceResponse,
+)
+def cancel_workflow_instance_route(
+    instance_id: UUID,
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+    _: None = Depends(reject_body_workspace_id),
+) -> WorkflowInstanceResponse:
+    try:
+        instance = cancel_workflow_instance(session, workspace.id, instance_id)
+    except Exception as exc:
+        raise _map_write(exc) from None
+    return WorkflowInstanceResponse.model_validate(instance)
+
+
+@router.post("/workflow-step-runs/{run_id}/recover", response_model=StepRunResponse)
+def recover_step_run_route(
+    run_id: UUID,
+    response: Response,
+    _: None = Depends(reject_body_workspace_id),
+    payload: StepRunRecover = Depends(recover_payload),
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+) -> StepRunResponse:
+    try:
+        outcome = recover_step_run(session, workspace.id, run_id, payload)
     except Exception as exc:
         raise _map_write(exc) from None
     response.status_code = 201 if outcome.created else 200

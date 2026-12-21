@@ -210,19 +210,19 @@ describe("workflow console", () => {
     expect(wrapper.text()).toContain("v3")
     expect(wrapper.text()).toContain("当前节点")
     expect(wrapper.text()).toContain("待执行")
-    await wrapper.get("button").trigger("click")
+    expect(wrapper.findAll("button").some((button) => button.text() === "取消实例")).toBe(true)
+    await wrapper.findAll("button").find((button) => button.text() === "领取")!.trigger("click")
     await flushPromises()
     expect(wrapper.text()).toContain("开始执行")
 
-    await wrapper.get("button").trigger("click")
+    await wrapper.findAll("button").find((button) => button.text() === "开始执行")!.trigger("click")
     await flushPromises()
     await wrapper.get("textarea").setValue("定稿")
-    const buttons = wrapper.findAll("button")
-    await buttons[0].trigger("click")
+    await wrapper.findAll("button").find((button) => button.text() === "标记成功")!.trigger("click")
     await flushPromises()
     expect(wrapper.text()).toContain("成功")
     expect(wrapper.text()).toContain("结果：定稿")
-    expect(wrapper.find("button").exists()).toBe(false)
+    expect(wrapper.findAll("button").some((button) => button.text() === "取消实例")).toBe(false)
 
     wrapper.unmount()
     const refreshed = await open(`/workflows/${instanceId}`)
@@ -339,7 +339,7 @@ describe("workflow console", () => {
     const wrapper = await open(`/workflows/${instanceId}`)
     expect(wrapper.text()).toContain("草稿")
     expect(wrapper.text()).toContain("第一稿")
-    await wrapper.get("button").trigger("click")
+    await wrapper.findAll("button").find((button) => button.text() === "提交审核")!.trigger("click")
     await flushPromises()
     expect(wrapper.text()).toContain("待审核")
     await wrapper.findAll("button").find((button) => button.text() === "通过")!.trigger("click")
@@ -462,7 +462,7 @@ describe("workflow console", () => {
       return pending
     }))
     const wrapper = await open(`/workflows/${instanceId}`)
-    const button = wrapper.get("button")
+    const button = wrapper.findAll("button").find((item) => item.text() === "领取")!
     const first = button.trigger("click")
     const second = button.trigger("click")
     await Promise.resolve()
@@ -471,5 +471,285 @@ describe("workflow console", () => {
     await first
     await second
     await flushPromises()
+  })
+
+  it("cancels a running instance after confirmation", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true)
+    const running = execution("finish", "running", [
+      {
+        id: "run-1",
+        attempt_number: 1,
+        status: "running",
+        trigger: "manual",
+        started_at: "2026-12-18T01:00:00Z",
+        finished_at: null,
+        duration_ms: null,
+        error_code: null,
+        error_message: null,
+        result: null,
+      },
+    ])
+    const cancelled = {
+      ...execution("closed", null),
+      instance_status: "cancelled" as const,
+      progress_completed: 0,
+      current_step_id: null,
+      steps: [{
+        id: "step-1",
+        position: 1,
+        step_key: "write",
+        title: "写作",
+        role: "writer",
+        phase: "closed" as const,
+        latest_status: "cancelled" as const,
+        attempts: [{
+          id: "run-1",
+          attempt_number: 1,
+          status: "cancelled",
+          trigger: "manual",
+          started_at: "2026-12-18T01:00:00Z",
+          finished_at: "2026-12-18T01:03:00Z",
+          duration_ms: 180000,
+          error_code: "user_cancel",
+          error_message: null,
+          result: null,
+        }],
+      }],
+    }
+    const posts: string[] = []
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const shell = shellResponse(input)
+      if (shell) return shell
+      const url = String(input)
+      if ((init?.method || "GET") === "GET") {
+        return json(posts.length ? cancelled : running)
+      }
+      posts.push(url)
+      return json({
+        id: instanceId,
+        workspace_id: "ws",
+        project_id: "p",
+        content_idea_id: "i",
+        workflow_definition_id: "d",
+        status: "cancelled",
+        started_at: "2026-12-18T01:00:00Z",
+        finished_at: "2026-12-18T01:03:00Z",
+        created_at: "2026-12-18T00:00:00Z",
+        updated_at: "2026-12-18T01:03:00Z",
+      })
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    expect(wrapper.text()).toContain("取消实例")
+    await wrapper.findAll("button").find((button) => button.text() === "取消实例")!.trigger("click")
+    await flushPromises()
+    expect(confirm).toHaveBeenCalled()
+    expect(posts.some((url) => url.includes(`/workflow-instances/${instanceId}/cancel`))).toBe(true)
+    expect(wrapper.text()).toContain("已取消")
+    expect(wrapper.findAll("button").some((button) => button.text() === "取消实例")).toBe(false)
+    confirm.mockRestore()
+  })
+})
+
+function runningAttempt() {
+  return {
+    id: "run-1",
+    attempt_number: 1,
+    status: "running",
+    trigger: "manual",
+    started_at: "2026-12-18T01:00:00Z",
+    finished_at: null,
+    duration_ms: null,
+    error_code: null,
+    error_message: null,
+    result: null,
+  }
+}
+
+function cancelledExecution() {
+  return {
+    ...execution("closed", null),
+    instance_status: "cancelled" as const,
+    progress_total: 2,
+    current_step_id: null,
+    steps: [
+      {
+        id: "step-1",
+        position: 1,
+        step_key: "write",
+        title: "写作",
+        role: "writer",
+        phase: "closed" as const,
+        latest_status: "cancelled" as const,
+        attempts: [{
+          ...runningAttempt(),
+          status: "cancelled",
+          finished_at: "2026-12-18T01:03:00Z",
+          duration_ms: 180000,
+          error_code: "user_cancel",
+        }],
+      },
+      {
+        id: "step-2",
+        position: 2,
+        step_key: "review",
+        title: "审阅",
+        role: "reviewer",
+        phase: "closed" as const,
+        latest_status: null,
+        attempts: [],
+      },
+    ],
+  }
+}
+
+function cancelButton(wrapper: Awaited<ReturnType<typeof open>>) {
+  return wrapper.findAll("button").find((button) => button.text() === "取消实例")
+}
+
+function stepLines(wrapper: Awaited<ReturnType<typeof open>>) {
+  return wrapper.findAll("ol.steps > li header span").map((span) => span.text())
+}
+
+describe("workflow console cancel guard and terminal labels", () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("labels cancelled attempts and untouched steps of a cancelled instance", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      return shellResponse(input) || json(cancelledExecution())
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    expect(stepLines(wrapper)).toContain("write · 已取消")
+    expect(stepLines(wrapper)).toContain("review · 未执行")
+    expect(wrapper.text()).toContain("第 1 次 · 已取消")
+    expect(wrapper.text()).not.toContain("待执行")
+    expect(cancelButton(wrapper)).toBeUndefined()
+  })
+
+  it("keeps pending and empty steps of a running instance as 待执行", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      return shellResponse(input) || json(execution("claim", null))
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    expect(stepLines(wrapper)).toContain("write · 待执行")
+  })
+
+  it("does not post when the confirmation is rejected", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false)
+    const methods: string[] = []
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const shell = shellResponse(input)
+      if (shell) return shell
+      methods.push(init?.method || "GET")
+      return json(execution("finish", "running", [runningAttempt()]))
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    await cancelButton(wrapper)!.trigger("click")
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(methods.filter((method) => method === "POST")).toEqual([])
+    expect(cancelButton(wrapper)).toBeDefined()
+  })
+
+  it("sends one cancel request while the first is still pending", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true)
+    const posts: string[] = []
+    let release: (response: Response) => void = () => undefined
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const shell = shellResponse(input)
+      if (shell) return Promise.resolve(shell)
+      if ((init?.method || "GET") === "GET") {
+        return Promise.resolve(json(posts.length ? cancelledExecution() : execution("finish", "running", [runningAttempt()])))
+      }
+      posts.push(String(input))
+      return new Promise<Response>((resolve) => {
+        release = resolve
+      })
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    const button = cancelButton(wrapper)!
+    await button.trigger("click")
+    await button.trigger("click")
+    await button.trigger("click")
+    await flushPromises()
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toContain(`/workflow-instances/${instanceId}/cancel`)
+    release(json({ id: instanceId, status: "cancelled" }))
+    await flushPromises()
+    expect(posts).toHaveLength(1)
+    expect(stepLines(wrapper)).toContain("write · 已取消")
+  })
+
+  it.each([
+    [
+      "409",
+      () => json({ detail: { code: "lock_timeout", message: "busy" } }, 409),
+      "节点正在被其他操作领取，已重新读取服务器状态。",
+    ],
+    [
+      "422",
+      () => json({ detail: { code: "workflow_instance_closed", message: "This workflow instance cannot accept execution." } }, 422),
+      "This workflow instance cannot accept execution. 已重新读取服务器状态。",
+    ],
+    [
+      "network",
+      () => {
+        throw new TypeError("Failed to fetch")
+      },
+      "网络异常，已重新读取服务器状态。",
+    ],
+  ])("shows a notice and reloads after a %s cancel failure", async (_name, failure, message) => {
+    vi.spyOn(window, "confirm").mockReturnValue(true)
+    let gets = 0
+    let posted = false
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const shell = shellResponse(input)
+      if (shell) return shell
+      if ((init?.method || "GET") === "GET") {
+        gets += 1
+        return json(posted ? cancelledExecution() : execution("finish", "running", [runningAttempt()]))
+      }
+      posted = true
+      return failure()
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    const before = gets
+    await cancelButton(wrapper)!.trigger("click")
+    await flushPromises()
+    expect(wrapper.find("p.notice[role='status']").text()).toBe(message)
+    expect(gets).toBe(before + 1)
+    expect(stepLines(wrapper)).toContain("write · 已取消")
+    expect(cancelButton(wrapper)).toBeUndefined()
+  })
+})
+
+describe("recoverStep client contract", () => {
+  it("posts only the idempotency key and explicit confirmation", async () => {
+    const { recoverStep } = await import("./api/workflows")
+    const calls: Array<{ url: string; init?: RequestInit }> = []
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init })
+      return json({ id: "run-2" }, 201)
+    }))
+    await recoverStep("run-1", "recover-key")
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toMatch(/\/api\/v1\/workflow-step-runs\/run-1\/recover$/)
+    expect(calls[0].init?.method).toBe("POST")
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
+      idempotency_key: "recover-key",
+      confirm_not_running: true,
+    })
+  })
+
+  it("surfaces backend refusal as ApiError", async () => {
+    const { recoverStep } = await import("./api/workflows")
+    const { ApiError } = await import("./api/client")
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      json({ detail: { code: "workflow_instance_closed", message: "closed" } }, 422),
+    ))
+    const failure = await recoverStep("run-1", "k").catch((caught: unknown) => caught)
+    expect(failure).toBeInstanceOf(ApiError)
+    expect((failure as InstanceType<typeof ApiError>).code).toBe("workflow_instance_closed")
   })
 })

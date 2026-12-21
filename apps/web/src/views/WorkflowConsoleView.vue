@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue"
 import { RouterLink, useRoute } from "vue-router"
 import { ApiError } from "../api/client"
 import {
+  cancelInstance,
   claimStep,
   createArtifactVersion,
   failStep,
@@ -58,6 +59,9 @@ function stepLabel(step: StepExecution): string {
   if (step.latest_status === "running") return "执行中"
   if (step.latest_status === "succeeded") return "成功"
   if (step.latest_status === "failed") return "失败"
+  if (step.latest_status === "cancelled") return "已取消"
+  if (step.latest_status === "pending") return "待执行"
+  if (execution.value?.instance_status === "cancelled") return "未执行"
   return "待执行"
 }
 
@@ -334,6 +338,20 @@ function retry(step: StepExecution) {
   return runAction(project, instance, `run:${runId}`, () => retryStep(runId, crypto.randomUUID()))
 }
 
+const canCancel = computed(() => {
+  const status = execution.value?.instance_status
+  return status === "draft" || status === "running"
+})
+
+function cancel() {
+  const project = projectId.value
+  const instance = instanceId.value
+  if (!operableNow(project, instance) || !canCancel.value) return Promise.resolve()
+  const confirmed = window.confirm("确认取消这个工作流实例？进行中的节点会被取消，已成功的节点会保留。")
+  if (!confirmed) return Promise.resolve()
+  return runAction(project, instance, `instance:${instance}`, () => cancelInstance(instance))
+}
+
 function stamp(value: string | null): string {
   if (!value) return "—"
   return new Date(value).toLocaleString()
@@ -382,6 +400,9 @@ onMounted(load)
           <strong>{{ execution.progress_completed }}/{{ execution.progress_total }}</strong>
           <span>已成功节点</span>
         </article>
+      </div>
+      <div v-if="canCancel" class="step-actions">
+        <button type="button" @click="cancel">取消实例</button>
       </div>
 
       <ol class="steps">

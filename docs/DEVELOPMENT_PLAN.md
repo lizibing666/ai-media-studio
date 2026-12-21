@@ -98,7 +98,18 @@ API 通过 FFmpeg 和 ffprobe 处理 `storage/` 中的文件。n8n 流程定义�
 
 复核素材创建、关联和归档的并发结果、路径校验和事务回滚。不新增接口，不修改表结构。
 
+## 阶段 6D-4：工作流可靠性与安全加固
+
+合同见 `docs/architecture/6D-4_RELIABILITY_IMPLEMENTATION_PLAN.md`，未关闭事项见 `docs/architecture/6D-3_OPEN_ITEMS.md`。
+
+- 6D-4A 重试幂等与执行回归：已正式验收。
+- 6D-4C 提示词根与读取接口：已正式验收。
+- 6D-4B 人工取消与人工恢复：已正式验收（2026-12-21）。依据 `docs/architecture/6D-4B_INDEPENDENT_REVIEW_R2.md`，实施记录见 `docs/architecture/6D-4B_IMPLEMENTATION_REPORT.md`。
+- 自动超时、租约、心跳和 worker 失联：待架构决策，未开始。OI-05 保持部分解决。
+- 真实模型接入：未开始。仍受 6D-4 计划第 6 节依赖约束。
+
 ## 阶段 6：模型接入
+
 
 状态：未开始。
 

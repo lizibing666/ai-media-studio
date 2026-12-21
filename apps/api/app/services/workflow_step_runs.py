@@ -1,9 +1,10 @@
-"""Manual step claims, starts, results, and execution reads.
+"""Manual step claims, starts, results, cancel, recover, and execution reads.
 
 Steps advance in ``position`` order. This module does not recover timeouts,
-cancel runs, or call a model. A manual retry replays the direct successor for
-an existing key, and otherwise inserts the next attempt only when the latest
-row of that step is still the failed parent.
+detect worker loss, or call a model. Cancel closes a draft or running instance.
+Manual recovery abandons one running attempt and opens the next with a new key.
+A manual retry still replays the direct successor for an existing key, and
+otherwise inserts the next attempt only when the latest row is the failed parent.
 """
 
 import re
@@ -12,7 +13,7 @@ from datetime import UTC, datetime
 from typing import NoReturn
 from uuid import UUID
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import BigInteger, case, cast, func, select, text, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
@@ -28,6 +29,7 @@ from app.models import (
 from app.schemas.workflow_step_run import (
     StepRunClaim,
     StepRunFail,
+    StepRunRecover,
     StepRunRetry,
     StepRunSucceed,
 )
@@ -48,11 +50,16 @@ from app.services.workflow_locks import (
 _ACTIVE = frozenset({"pending", "running"})
 _TERMINAL = frozenset({"succeeded", "failed", "cancelled"})
 _CLOSED_INSTANCE = frozenset({"succeeded", "cancelled"})
+_RECOVER_CLOSED_INSTANCE = frozenset({"succeeded", "failed", "cancelled"})
+_CANCELABLE_INSTANCE = frozenset({"draft", "running"})
 _LOCK_TIMEOUT = "55P03"
 _ACTIVE_INDEX = "uq_workflow_step_runs_one_active"
 _ATTEMPT_CONSTRAINT = "uq_workflow_step_runs_attempt"
 _IDEMPOTENCY_CONSTRAINT = "uq_workflow_step_runs_idempotency"
 _SECRET = re.compile(r"(?i)(api[_-]?key|secret|bearer\s+|sk-|begin )")
+_MANUAL_RECOVERY_MESSAGE = "manual recovery abandoned this running attempt"
+_USER_CANCEL = "user_cancel"
+_MANUAL_RECOVERY = "manual_recovery"
 
 
 class StepRunNotFoundError(Exception):
@@ -84,6 +91,14 @@ class StepRunConflictError(Exception):
 
 
 class WorkflowInstanceClosedError(Exception):
+    pass
+
+
+class RecoveryNotConfirmedError(Exception):
+    pass
+
+
+class RecoveryMessageNotAllowedError(Exception):
     pass
 
 
@@ -130,6 +145,12 @@ class _ReplayAfterRollback(Exception):
 
 @dataclass(frozen=True)
 class RetryResult:
+    run: WorkflowStepRun
+    created: bool
+
+
+@dataclass(frozen=True)
+class RecoverResult:
     run: WorkflowStepRun
     created: bool
 
@@ -854,6 +875,285 @@ def retry_step_run(
             return _retry_write_once(session, workspace_id, parent.id, key)
         except IdempotencyConflict:
             return _read_back_idempotency(session, workspace_id, parent.id, key)
+        except _SerializationFailure:
+            if not _rollback_confirmed(session):
+                raise UncertainCommitError
+            if serialized:
+                raise SerializationConflictError
+            serialized = True
+
+
+def _finish_at_expr(started_column):
+    """Database finish time that never precedes a stored started_at."""
+
+    return case(
+        (started_column.is_(None), func.clock_timestamp()),
+        else_=func.greatest(func.clock_timestamp(), started_column),
+    )
+
+
+def _duration_ms_expr(started_column, finished_expr):
+    return case(
+        (started_column.is_(None), None),
+        else_=cast(
+            func.greatest(
+                0,
+                func.floor(func.extract("epoch", finished_expr - started_column) * 1000),
+            ),
+            BigInteger,
+        ),
+    )
+
+
+def _reload_instance_after_commit(
+    session: Session,
+    workspace_id: UUID,
+    instance_id: UUID,
+) -> WorkflowInstance:
+    """Load the committed instance and close that read before returning."""
+
+    try:
+        row = session.scalar(
+            select(WorkflowInstance).where(
+                WorkflowInstance.id == instance_id,
+                WorkflowInstance.workspace_id == workspace_id,
+            )
+        )
+        if row is None:
+            raise WorkflowInstanceNotFoundError
+        session.expunge(row)
+        _end_read(session)
+    except (UncertainCommitError, WorkflowInstanceNotFoundError):
+        raise
+    except Exception as exc:
+        _rollback_confirmed(session)
+        raise UncertainCommitError from exc
+    return row
+
+
+def cancel_workflow_instance(
+    session: Session,
+    workspace_id: UUID,
+    instance_id: UUID,
+) -> WorkflowInstance:
+    """Cancel a draft or running instance and every active attempt.
+
+    Already-cancelled instances return as a read. Succeeded and failed
+    instances are rejected. Zero active attempts is allowed. The write is
+    committed before this function returns, so the HTTP response never
+    reports a cancel that the database did not keep.
+    """
+
+    _cancel_locked(session, workspace_id, instance_id)
+    try:
+        _commit_write(session)
+    except _SerializationFailure:
+        if not _rollback_confirmed(session):
+            raise UncertainCommitError from None
+        raise SerializationConflictError from None
+    except UncertainCommitError:
+        _rollback_confirmed(session)
+        raise
+    return _reload_instance_after_commit(session, workspace_id, instance_id)
+
+
+def _cancel_locked(
+    session: Session,
+    workspace_id: UUID,
+    instance_id: UUID,
+) -> WorkflowInstance:
+    def _action() -> WorkflowInstance:
+        _project, _idea, _definition, instance, _steps = _lock_execution(
+            session, workspace_id, instance_id
+        )
+        if instance.status == "cancelled":
+            return instance
+        if instance.status not in _CANCELABLE_INSTANCE:
+            raise WorkflowInstanceClosedError
+        finished = _finish_at_expr(WorkflowStepRun.started_at)
+        session.execute(
+            update(WorkflowStepRun)
+            .where(
+                WorkflowStepRun.workspace_id == workspace_id,
+                WorkflowStepRun.workflow_instance_id == instance.id,
+                WorkflowStepRun.status.in_(tuple(_ACTIVE)),
+            )
+            .values(
+                status="cancelled",
+                finished_at=finished,
+                duration_ms=_duration_ms_expr(WorkflowStepRun.started_at, finished),
+                error_code=_USER_CANCEL,
+                updated_at=func.now(),
+            )
+        )
+        instance_finished = _finish_at_expr(WorkflowInstance.started_at)
+        result = session.execute(
+            update(WorkflowInstance)
+            .where(
+                WorkflowInstance.id == instance.id,
+                WorkflowInstance.workspace_id == workspace_id,
+                WorkflowInstance.status.in_(tuple(_CANCELABLE_INSTANCE)),
+            )
+            .values(
+                status="cancelled",
+                finished_at=instance_finished,
+                updated_at=func.now(),
+            )
+        )
+        if result.rowcount != 1:
+            raise WorkflowInstanceClosedError
+        session.refresh(instance)
+        return instance
+
+    return _write(session, _action)
+
+
+def _recover_locked(
+    session: Session,
+    workspace_id: UUID,
+    parent: WorkflowStepRun,
+    key: str,
+) -> RecoverResult:
+    try:
+        _project, _idea, _definition, instance, steps = _lock_execution(
+            session, workspace_id, parent.workflow_instance_id
+        )
+    except (WorkflowProjectArchivedError, WorkflowIdeaArchivedError):
+        found = _find_attempt_by_key(
+            session,
+            workspace_id,
+            parent.workflow_instance_id,
+            parent.workflow_step_id,
+            key,
+        )
+        if found is not None and _matches_successor(found, parent, key):
+            raise _ReplayAfterRollback(found.id)
+        raise
+    found = _find_attempt_by_key(
+        session,
+        workspace_id,
+        parent.workflow_instance_id,
+        parent.workflow_step_id,
+        key,
+    )
+    if found is not None:
+        if _matches_successor(found, parent, key):
+            return RecoverResult(found, created=False)
+        raise StepRunConflictError
+    if instance.status in _RECOVER_CLOSED_INSTANCE:
+        raise WorkflowInstanceClosedError
+    run = _locked_run(session, workspace_id, instance.id, parent.id)
+    latest = _latest_map(_runs(session, workspace_id, instance.id))
+    current = latest.get(run.workflow_step_id)
+    if current is None or current.id != run.id or current.status != "running":
+        raise StepRunTransitionError
+    if run.started_at is None:
+        raise StepRunTransitionError
+    finished = _finish_at_expr(WorkflowStepRun.started_at)
+    closed = session.execute(
+        update(WorkflowStepRun)
+        .where(
+            WorkflowStepRun.id == run.id,
+            WorkflowStepRun.workspace_id == workspace_id,
+            WorkflowStepRun.status == "running",
+        )
+        .values(
+            status="failed",
+            finished_at=finished,
+            duration_ms=_duration_ms_expr(WorkflowStepRun.started_at, finished),
+            error_code=_MANUAL_RECOVERY,
+            error_message=_MANUAL_RECOVERY_MESSAGE,
+            updated_at=func.now(),
+        )
+    )
+    if closed.rowcount != 1:
+        raise StepRunTransitionError
+    created = WorkflowStepRun(
+        workspace_id=workspace_id,
+        workflow_instance_id=instance.id,
+        workflow_definition_id=instance.workflow_definition_id,
+        workflow_step_id=run.workflow_step_id,
+        attempt_number=run.attempt_number + 1,
+        idempotency_key=key,
+        status="running",
+        trigger="retry",
+        started_at=func.clock_timestamp(),
+    )
+    session.add(created)
+    session.flush()
+    _aggregate(session, instance, steps, datetime.now(UTC))
+    if instance.status != "running":
+        raise StepRunTransitionError
+    return RecoverResult(created, created=True)
+
+
+def _recover_write_once(
+    session: Session,
+    workspace_id: UUID,
+    run_id: UUID,
+    key: str,
+) -> RecoverResult:
+    _require_read_committed(session)
+    parent = _load_run(session, workspace_id, run_id)
+    try:
+        with workflow_write(session):
+            try:
+                result = _recover_locked(session, workspace_id, parent, key)
+            except IntegrityError as exc:
+                _raise_retry_integrity(exc)
+    except _ReplayAfterRollback as mark:
+        replay = _load_committed_replay(session, workspace_id, mark.run_id)
+        return RecoverResult(replay.run, created=False)
+    except OperationalError as exc:
+        state = _sqlstate(exc)
+        if state == _LOCK_TIMEOUT:
+            raise StepRunLockTimeoutError from exc
+        if state == "40001":
+            raise _SerializationFailure from exc
+        raise UncertainCommitError from exc
+    run_id_created = result.run.id
+    created = result.created
+    _commit_write(session)
+    return RecoverResult(
+        _reload_after_commit(session, workspace_id, run_id_created),
+        created=created,
+    )
+
+
+def recover_step_run(
+    session: Session,
+    workspace_id: UUID,
+    run_id: UUID,
+    payload: StepRunRecover,
+) -> RecoverResult:
+    """Abandon a running attempt and open the next with a new idempotency key.
+
+    Key adjudication happens before any state change. Same-key direct successors
+    replay with HTTP 200 even after the successor leaves ``running``.
+    """
+
+    if payload.confirm_not_running is not True:
+        raise RecoveryNotConfirmedError
+    parent = _load_run(session, workspace_id, run_id)
+    key = payload.idempotency_key
+    existing = _find_attempt_by_key(
+        session,
+        workspace_id,
+        parent.workflow_instance_id,
+        parent.workflow_step_id,
+        key,
+    )
+    if existing is not None:
+        if _matches_successor(existing, parent, key):
+            return RecoverResult(_commit_read(session, existing), created=False)
+        raise StepRunConflictError
+    serialized = False
+    while True:
+        try:
+            return _recover_write_once(session, workspace_id, parent.id, key)
+        except IdempotencyConflict:
+            replay = _read_back_idempotency(session, workspace_id, parent.id, key)
+            return RecoverResult(replay.run, created=False)
         except _SerializationFailure:
             if not _rollback_confirmed(session):
                 raise UncertainCommitError

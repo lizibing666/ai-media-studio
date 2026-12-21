@@ -131,6 +131,17 @@ export function retryStep(runId: string, idempotencyKey: string) {
   })
 }
 
+export function cancelInstance(instanceId: string) {
+  return apiSend(`/api/v1/workflow-instances/${instanceId}/cancel`, "POST", {})
+}
+
+export function recoverStep(runId: string, idempotencyKey: string) {
+  return apiSend(`/api/v1/workflow-step-runs/${runId}/recover`, "POST", {
+    idempotency_key: idempotencyKey,
+    confirm_not_running: true,
+  })
+}
+
 export function listArtifacts(ideaId: string, page = 1) {
   return apiGet<{ items: ArtifactVersion[]; total: number; page: number; page_size: number }>(
     `/api/v1/content-ideas/${ideaId}/artifact-versions?page=${page}&page_size=100`,
