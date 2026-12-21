@@ -685,7 +685,7 @@ describe("workflow console cancel guard and terminal labels", () => {
     [
       "409",
       () => json({ detail: { code: "lock_timeout", message: "busy" } }, 409),
-      "节点正在被其他操作领取，已重新读取服务器状态。",
+      "取消时发生并发冲突或锁超时，已重新读取服务器状态。",
     ],
     [
       "422",
@@ -721,6 +721,28 @@ describe("workflow console cancel guard and terminal labels", () => {
     expect(gets).toBe(before + 1)
     expect(stepLines(wrapper)).toContain("write · 已取消")
     expect(cancelButton(wrapper)).toBeUndefined()
+  })
+
+  it("keeps the claim conflict notice for a 409 on a step action", async () => {
+    let gets = 0
+    let posted = false
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const shell = shellResponse(input)
+      if (shell) return shell
+      if ((init?.method || "GET") === "GET") {
+        gets += 1
+        return json(execution("claim", null))
+      }
+      posted = true
+      return json({ detail: { code: "workflow_step_run_active_conflict", message: "busy" } }, 409)
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    const before = gets
+    await wrapper.findAll("button").find((button) => button.text() === "领取")!.trigger("click")
+    await flushPromises()
+    expect(posted).toBe(true)
+    expect(wrapper.find("p.notice[role='status']").text()).toBe("节点正在被其他操作领取，已重新读取服务器状态。")
+    expect(gets).toBe(before + 1)
   })
 })
 

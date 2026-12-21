@@ -2948,8 +2948,11 @@ def test_recover_route_body_validation(
         content=b'{"idempotency_key":"\xff\xfe","confirm_not_running":true}',
         headers={"content-type": "application/json"},
     )
-    assert bad_utf8.status_code == 422
-    assert bad_utf8.json()["detail"][0]["type"] == "json_invalid"
+    assert bad_utf8.status_code == 400
+    assert bad_utf8.json()["detail"] == {
+        "code": "invalid_body_encoding",
+        "message": "Request body is not valid UTF-8.",
+    }
 
     not_object = workflow_client.post(url, json=["idempotency_key"])
     assert not_object.status_code == 422
@@ -3050,3 +3053,70 @@ def test_cancel_and_recover_routes_negative_matrix(
     assert idea_cancel.json()["detail"]["code"] == "content_idea_archived"
     assert _instance(workflow_pg.engine, idea_id).status == "running"
     assert [row.status for row in _runs(workflow_pg.engine, idea_run.workflow_instance_id)] == ["running"]
+
+
+# --- OI-53: commit-conflict messages name the operation ---
+
+
+def _always_serialization(monkeypatch) -> None:
+    def fail_commit(_session):
+        raise step_runs._SerializationFailure
+
+    monkeypatch.setattr(step_runs, "_commit_write", fail_commit)
+
+
+def test_cancel_serialization_conflict_message_names_cancel(
+    workflow_client: TestClient,
+    workflow_pg,
+    monkeypatch,
+) -> None:
+    _project, _idea, _definition, instance_id, _parent = _running_parent(workflow_pg, key="oi53-cancel")
+    _always_serialization(monkeypatch)
+    response = workflow_client.post(f"/api/v1/workflow-instances/{instance_id}/cancel")
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "serialization_failure"
+    assert detail["message"] == "The cancel could not be committed."
+    assert "retry" not in detail["message"].lower()
+    monkeypatch.undo()
+    assert _instance(workflow_pg.engine, instance_id).status == "running"
+    assert [row.status for row in _runs(workflow_pg.engine, instance_id)] == ["running"]
+
+
+def test_recover_serialization_conflict_message_names_recovery(
+    workflow_client: TestClient,
+    workflow_pg,
+    monkeypatch,
+) -> None:
+    _project, _idea, _definition, instance_id, parent = _running_parent(workflow_pg, key="oi53-recover")
+    _always_serialization(monkeypatch)
+    response = workflow_client.post(
+        f"/api/v1/workflow-step-runs/{parent.id}/recover",
+        json={"idempotency_key": "oi53-recover-new", "confirm_not_running": True},
+    )
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "serialization_failure"
+    assert detail["message"] == "The recovery could not be committed."
+    monkeypatch.undo()
+    assert [row.status for row in _runs(workflow_pg.engine, instance_id)] == ["running"]
+
+
+def test_retry_serialization_conflict_message_is_unchanged(
+    workflow_client: TestClient,
+    workflow_pg,
+    monkeypatch,
+) -> None:
+    _project, _idea, _definition, instance_id = _prepare(workflow_pg, titles=("重试文案",))
+    claimed = _claim(workflow_pg.engine, workflow_pg.workspace_id, instance_id, "oi53-retry")
+    _start(workflow_pg.engine, workflow_pg.workspace_id, claimed.id)
+    _fail(workflow_pg.engine, workflow_pg.workspace_id, claimed.id)
+    _always_serialization(monkeypatch)
+    response = workflow_client.post(
+        f"/api/v1/workflow-step-runs/{claimed.id}/retry",
+        json={"idempotency_key": "oi53-retry-2"},
+    )
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "serialization_failure"
+    assert detail["message"] == "The retry could not be committed."

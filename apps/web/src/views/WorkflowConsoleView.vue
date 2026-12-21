@@ -215,6 +215,7 @@ async function runAction(
   target: string,
   action: () => Promise<unknown>,
   commit?: () => void,
+  conflictNotice = "节点正在被其他操作领取，已重新读取服务器状态。",
 ) {
   const token = beginAction(project, instance, target)
   if (token === null) return
@@ -226,7 +227,7 @@ async function runAction(
   } catch (caught) {
     if (!actionCurrent(project, instance, target, token)) return
     if (caught instanceof ApiError && caught.status === 409) {
-      notice.value = "节点正在被其他操作领取，已重新读取服务器状态。"
+      notice.value = conflictNotice
     } else if (caught instanceof ApiError) {
       notice.value = `${caught.message} 已重新读取服务器状态。`
     } else {
@@ -349,7 +350,14 @@ function cancel() {
   if (!operableNow(project, instance) || !canCancel.value) return Promise.resolve()
   const confirmed = window.confirm("确认取消这个工作流实例？进行中的节点会被取消，已成功的节点会保留。")
   if (!confirmed) return Promise.resolve()
-  return runAction(project, instance, `instance:${instance}`, () => cancelInstance(instance))
+  return runAction(
+    project,
+    instance,
+    `instance:${instance}`,
+    () => cancelInstance(instance),
+    undefined,
+    "取消时发生并发冲突或锁超时，已重新读取服务器状态。",
+  )
 }
 
 function stamp(value: string | null): string {

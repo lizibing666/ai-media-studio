@@ -91,12 +91,21 @@ def _workspace_id_not_allowed() -> HTTPException:
     )
 
 
+def _invalid_body_encoding() -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail={"code": "invalid_body_encoding", "message": "Request body is not valid UTF-8."},
+    )
+
+
 async def reject_body_workspace_id(request: Request) -> None:
     body = await request.body()
     if not body:
         return
     try:
         payload = json.loads(body)
+    except UnicodeDecodeError:
+        raise _invalid_body_encoding() from None
     except json.JSONDecodeError:
         return
     if isinstance(payload, dict) and "workspace_id" in payload:
@@ -192,6 +201,7 @@ def archive_task_route(
     task_id: UUID,
     session: Session = Depends(get_db),
     workspace: Workspace = Depends(get_local_workspace),
+    _: None = Depends(reject_body_workspace_id),
 ) -> VideoTaskResponse:
     try:
         task = archive_task(session, workspace.id, task_id)

@@ -1,6 +1,6 @@
 # 6D-3 未完成事项
 
-修订日期：2026-12-21。这份清单合并审计报告、实施报告和验收修订。状态只使用：未解决、部分解决、已解决、待验证。2026-12-21 的状态变化依据 `docs/architecture/6D-4B_IMPLEMENTATION_REPORT.md` 和当次仓库测试，并经 `docs/architecture/6D-4B_INDEPENDENT_REVIEW_R2.md` 独立复核；6D-4B 已据此正式验收通过。
+修订日期：2026-12-21。这份清单合并审计报告、实施报告和验收修订。状态只使用：未解决、部分解决、已解决、待验证。2026-12-21 的状态变化依据 `docs/architecture/6D-4B_IMPLEMENTATION_REPORT.md` 和当次仓库测试，并经 `docs/architecture/6D-4B_INDEPENDENT_REVIEW_R2.md` 独立复核；6D-4B 已据此正式验收通过。OI-52、OI-53 经 `docs/architecture/OI-51-53_INDEPENDENT_REVIEW.md` 独立审查通过；OI-51 该轮不通过，整改后经 `docs/architecture/OI-51-53_INDEPENDENT_REVIEW_R2.md` 第二轮独立审查通过。三项均已正式关闭。
 
 没有在本次仓库测试里复跑、也没有提交进回归用例的行为，不标已解决。审查叙述只能说明曾经有过外部探针，不能代替仓库证据。
 
@@ -38,7 +38,9 @@ OI-07 停止使用。它把“同键并发领取已有测试”和“重试回�
 | OI-40 | 6D-3C | 计划外页面 | 未解决 | P2 | 否 | 否 | 没有模板编辑页。模板服务已有草稿修改和发布接口，控制台没有页面 | 有编辑页，或明确模板维护仍在接口层 | 路由表没有模板页 |
 | OI-41 | 6D-3C | 原 OI-R4 | 部分解决 | P2 | 否 | 否 | 接入请求守卫不等于每个页面的竞态都已验证。执行控制台的操作序号在组件实例内只增不减，离开页面只丢掉进行中的目标。可控 Promise 已覆盖 A→B→A 迟到成功、迟到失败、旧 finally 不删除新令牌、旧响应不清空新表单、旧响应不覆盖新通知、项目切换、卸载，以及步骤与成果并行。设置页健康检查仍没有独立的迟到成功、失败或卸载用例 | 设置页也有迟到成功、失败和卸载用例；其余页面不回退。浏览器点验仍未做，不能把本项标成已解决 | `staleResponse.test.ts`。见 `6D-3C_R3_FINAL_6D-4C_IMPLEMENTATION_REPORT.md` |
 | OI-43 | B1 | B1-R1 P2-3 | 未解决 | P2 | 否 | 否 | `workflow_write` 的回滚失败会盖住原异常，锁状态清理放在 `rollback()` 之后。修复会碰到 `workflow_locks.py`，6D-4 不改这个文件 | 单独立项修改锁模块，保留原异常，并在回滚失败后使 Session 不可再当正常事务使用 | 注入 `rollback()` 失败。在立项前不要顺手改锁 |
-| OI-51 | 6D-4B 整改 | 6D-4B 独立审查 P2-01 延伸 | 未解决 | P2 | 否 | 否 | 执行路由已同时捕获 `UnicodeDecodeError`。`prompt_files`、`artifact_versions`、`workflow_instances`、`workflow_definitions`、`content_ideas`、`assets`、`executions`、`tasks` 路由的 `reject_body_workspace_id` 仍只捕获 `JSONDecodeError`，按代码判断非法 UTF-8 请求体可能返回 500，未实测。6D-4B 第二轮独立审查确认不是本批引入、不阻塞 4B 验收，应继续开放 | 非法 UTF-8 请求体在这些路由返回 4xx | 每个路由一条非法 UTF-8 的 HTTP 用例 |
+| OI-54 | OI-51-53 审查 | 第一轮审查 P3-02 | 未解决 | P3 | 否 | 否 | 恢复提交序列化失败用例 `test_recover_serialization_conflict_message_names_recovery` 只断言 attempt 保持 `running`，没有显式断言实例状态。代码路径保证实例不变 | 用例断言实例仍为 `running` | 在该用例补 `_instance(...).status == "running"` |
+| OI-55 | OI-51-53 审查 | 第二轮审查 P3-R2-01 | 未解决 | P3 | 否 | 否 | 非法 UTF-8 的 400 错误体有两种格式：手工解析路由返回结构化 `invalid_body_encoding`，带 Pydantic 请求体的路由返回 FastAPI 默认文本。状态码一致，业务都不执行 | 若需要统一机器可读错误体，先定 API 约定再统一处理 | 各路由非法 UTF-8 响应体一致 |
+| OI-56 | OI-51-53 审查 | 第二轮审查 P3-R2-02 | 未解决 | P3 | 否 | 否 | 项目归档收到非法 UTF-8 的拒绝只由 34 路由矩阵和无数据库探针证明，没有真实存在项目的状态和 `updated_at` 不变断言 | 补一条真实项目归档的副作用用例 | `test_invalid_utf8_bodies.py` 新增真实项目用例 |
 | OI-16 | 前端 | 6D-3C | 未解决 | P3 | 否 | 否 | `HomeView.vue` 与 `data/mockStudio.ts` 仍在树里，路由不再使用。疑似冗余，待评估，不删除 | 单独批准后再删或改作它用 | `router/index.ts` 不引用 `HomeView` |
 | OI-17 | 前端 | 6D-3C | 未解决 | P3 | 否 | 否 | `PageHeader.vue` 没有被页面引用。疑似冗余，待评估，不删除 | 开始使用，或单独批准后删除 | 全仓库无其他 import |
 | OI-18 | 后端 | 多服务 | 未解决 | P3 | 否 | 否 | `_sqlstate` 与 `reject_body_workspace_id` 在多个服务和路由里各写一份。疑似重复，待评估，不合并 | 单独批准的重构，行为测试保持不变 | 选题、模板、实例、执行、成果及相关更早路由 |
@@ -46,13 +48,14 @@ OI-07 停止使用。它把“同键并发领取已有测试”和“重试回�
 | OI-45 | B1 | B1-R1 P3-1 | 未解决 | P3 | 否 | 否 | 模块热重载后，新的监听函数不会被 `event.contains` 认成旧监听，可能再注册一个回调。当前回调只做幂等 `pop` | 热重载只保留一个 `after_transaction_end` 监听 | 在测试里重新执行安装函数并数监听器。不改锁顺序 |
 | OI-47 | B1 | B1-R1 P3-4 | 未解决 | P3 | 否 | 否 | 锁测试用字符串判断 URL 里没有 `5432`，高位端口偶然包含这几位会误报。`docker rm -f` 的返回码没有检查。该容器库名是 `wf_lock` | 解析端口数字并断言不是 5432；清理失败时留下返回码 | `test_workflow_locks_postgres.py` |
 | OI-50 | B2-3 / 6D-3C | 仓库证据 | 待验证 | P3 | 否 | 否 | 仓库内没有 B2-3 和 6D-3C 的独立审查 Markdown。ZIP 清单写明包内也没有单独审查报告。不能把实施报告中的审查句当成已核对 | 找到并归档独立审查原文，或明确这两批没有独立审查 | 在 `docs/architecture` 与两个 ZIP 成员名单中查找。本次未解压 ZIP |
-| OI-52 | 6D-4B 整改 | 前端文案 | 未解决 | P3 | 否 | 否 | 执行控制台所有操作的 409 共用「节点正在被其他操作领取」，取消实例遇到锁超时或序列化冲突时文案不准确。状态会重新读取，不影响数据。即 6D-4B 第二轮独立审查 P3-R2-02 | 取消的 409 使用取消相关文案 | `workflowConsole.test.ts` 的取消 409 用例 |
-| OI-53 | 6D-4B 正式验收 | 6D-4B 第二轮独立审查 P3-R2-01 | 未解决 | P3 | 否 | 否 | 取消接口在提交阶段遇到 `40001` 时返回 409 `serialization_failure`，文案仍是 “The retry could not be committed.”，只描述重试。只影响极少数提交冲突的文案，不影响回滚、状态或 HTTP 状态码。实施报告中把错误码误写为 `serialization_conflict` 的部分已在归档时更正 | 取消路径的提交冲突文案不再限定 retry，错误码保持 `serialization_failure` | 仿照 `test_cancel_route_commit_failure_is_not_200`，在取消路由提交时注入 `40001`，断言 409、错误码和文案 |
 
 ## 已解决或已排除的误报
 
 | 编号 | 问题 | 证据 |
 | --- | --- | --- |
+| OI-51 | 其他路由非法 UTF-8 请求体可能返回 500 | 手工解析请求体的路由遇到非法 UTF-8 立即返回 400 `invalid_body_encoding`，带 Pydantic 请求体的路由由 FastAPI 返回 400，均在业务和数据库操作之前终止；`tasks` 归档和 `projects` 归档补上请求体检查。`test_invalid_utf8_bodies.py` 共 42 条：34 个路由/方法组合全部返回 400，真实资产归档与解除关联、真实选题、任务、模板断言状态不变，有效提示词路径非法 UTF-8 返回 400 而非 200，随后正常请求仍成功。第一轮审查 `docs/architecture/OI-51-53_INDEPENDENT_REVIEW.md` 不通过；整改后第二轮审查 `docs/architecture/OI-51-53_INDEPENDENT_REVIEW_R2.md` 通过，正式关闭 |
+| OI-52 | 取消实例 409 沿用节点领取文案 | 取消操作传入专用文案「取消时发生并发冲突或锁超时，已重新读取服务器状态。」，其余操作仍用原文案，刷新行为不变。见 `workflowConsole.test.ts` 的取消 409 用例和「keeps the claim conflict notice…」。`docs/architecture/OI-51-53_INDEPENDENT_REVIEW.md` 与 `docs/architecture/OI-51-53_INDEPENDENT_REVIEW_R2.md` 两轮审查均通过，正式关闭 |
+| OI-53 | 取消提交冲突文案写 retry | 409 `serialization_failure` 文案按操作区分：取消为 “The cancel could not be committed.”，恢复为 “The recovery could not be committed.”，重试保持原句。错误码和状态码不变。`test_cancel_serialization_conflict_message_names_cancel`、`test_recover_serialization_conflict_message_names_recovery`、`test_retry_serialization_conflict_message_is_unchanged`。两轮 OI-51-53 独立审查均通过，正式关闭。恢复提交失败用例未显式断言实例状态，见 OI-54 |
 | OI-04 | pending/running 取消及传到实例没有服务和路由 | `POST /workflow-instances/{id}/cancel`。`draft`/`running` 可取消；活动 attempt 变 `cancelled`；已成功步骤保留；重复取消 200；与成功并发只有一方提交。`test_cancel_draft_with_zero_active_attempts`、`test_cancel_running_with_zero_active_after_first_step_success`、`test_repeat_cancel_is_idempotent`、`test_cancel_and_succeed_race_one_terminal`、`test_cancel_route_and_recover_route`。整改后取消在服务内提交再返回，见 `test_cancel_commits_before_returning`、`test_cancel_route_commit_failure_is_not_200`、`test_two_cancels_race_one_terminal_no_new_attempt`。`docs/architecture/6D-4B_INDEPENDENT_REVIEW_R2.md` 复核通过，随 6D-4B 正式验收关闭 |
 | OI-02 | `/retry` 不回放原 attempt。旧键和新键被混成同一种失败 | 旧键仍是 409 `workflow_step_run_conflict`。新键首次 201，再次调用 200 且 id 不变。双 Session 同键只留一行。`test_same_key_replays_without_a_second_attempt`、`test_same_key_two_sessions_create_one_attempt`、`test_retry_route_distinguishes_create_replay_and_conflict` |
 | OI-03 | 提示词根只对最后一段使用 `O_NOFOLLOW`，祖先目录仍可以是符号链接 | `open_prompt_root` 从文件系统根逐段 `openat`。祖先符号链接和打开中途失败都会关掉已打开的描述符并拒绝启动。`test_symlink_ancestor_refuses_and_closes_descriptors`、`test_partial_root_open_closes_descriptors`、`test_startup_failure_does_not_leak_a_descriptor`。`workflow_locks.py` 的 SHA-256 仍是 `a2bbb854bc56eec599e43b56ead2cf5d33a915397ea5bb7e4d29d493225ce550` |
@@ -95,4 +98,4 @@ OI-R1 和 OI-R4 已从这里移出。OI-R1 见 OI-22。OI-R4 见 OI-41。
 
 ## 计数
 
-未关闭：P0 为 0，P1 为 1（OI-05 部分解决，自动超时仍开），P2 为 22，P3 为 9。部分解决和待验证都算未关闭。2026-12-21 按仓库测试关闭 OI-04，并将 OI-05 标为部分解决（人工恢复已落地，自动超时仍开）。OI-41 仍是部分解决。OI-43 仍是未解决，本轮没有改 `workflow_locks.py`。OI-19 仍是未解决。6D-4B 独立审查整改新增 OI-51（P2）和 OI-52（P3）；OI-05 人工部分补了双 Session 并发与迟到旧失败用例，自动部分仍开。2026-12-21 依据 `docs/architecture/6D-4B_INDEPENDENT_REVIEW_R2.md` 正式验收 6D-4B：OI-04 维持关闭，OI-05 维持部分解决，OI-51、OI-52 维持未解决，新增 OI-53（P3，即 R2 的 P3-R2-01）。
+未关闭：P0 为 0，P1 为 1（OI-05 部分解决，自动超时仍开），P2 为 21，P3 为 10。部分解决和待验证都算未关闭。2026-12-21 按仓库测试关闭 OI-04，并将 OI-05 标为部分解决（人工恢复已落地，自动超时仍开）。OI-41 仍是部分解决。OI-43 仍是未解决，本轮没有改 `workflow_locks.py`。OI-19 仍是未解决。6D-4B 独立审查整改新增 OI-51（P2）和 OI-52（P3）；OI-05 人工部分补了双 Session 并发与迟到旧失败用例，自动部分仍开。2026-12-21 依据 `docs/architecture/6D-4B_INDEPENDENT_REVIEW_R2.md` 正式验收 6D-4B：OI-04 维持关闭，OI-05 维持部分解决，OI-51、OI-52 维持未解决，新增 OI-53（P3，即 R2 的 P3-R2-01）。2026-12-21 独立审查通过 OI-52、OI-53，两项保持已解决；OI-51 审查不通过，整改后恢复为未解决并计入 P2，等待独立复审。2026-12-21 依据 `docs/architecture/OI-51-53_INDEPENDENT_REVIEW_R2.md` 正式关闭 OI-51、OI-52、OI-53；新增 OI-54（P3-02）、OI-55（P3-R2-01）、OI-56（P3-R2-02）。OI-05、OI-19、OI-43 等历史事项状态不变。

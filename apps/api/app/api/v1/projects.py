@@ -1,9 +1,10 @@
 """Project routes. Workspace comes from the local studio, not the client."""
 
+import json
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_local_workspace
@@ -25,6 +26,30 @@ from app.services.projects import (
     list_projects,
     update_project,
 )
+
+def _invalid_body_encoding() -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail={"code": "invalid_body_encoding", "message": "Request body is not valid UTF-8."},
+    )
+
+
+async def reject_body_workspace_id(request: Request) -> None:
+    body = await request.body()
+    if not body:
+        return
+    try:
+        payload = json.loads(body)
+    except UnicodeDecodeError:
+        raise _invalid_body_encoding() from None
+    except json.JSONDecodeError:
+        return
+    if isinstance(payload, dict) and "workspace_id" in payload:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "workspace_id_not_allowed", "message": "workspace_id is taken from the local workspace."},
+        )
+
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -126,6 +151,7 @@ def archive_project_route(
     project_id: UUID,
     session: Session = Depends(get_db),
     workspace: Workspace = Depends(get_local_workspace),
+    _: None = Depends(reject_body_workspace_id),
 ) -> ProjectResponse:
     try:
         project = archive_project(session, workspace.id, project_id)

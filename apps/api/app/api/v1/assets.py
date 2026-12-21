@@ -185,12 +185,21 @@ def _check_filters(kind: str | None, status: str | None) -> None:
         raise _status_invalid()
 
 
+def _invalid_body_encoding() -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail={"code": "invalid_body_encoding", "message": "Request body is not valid UTF-8."},
+    )
+
+
 async def reject_body_workspace_id(request: Request) -> None:
     body = await request.body()
     if not body:
         return
     try:
         payload = json.loads(body)
+    except UnicodeDecodeError:
+        raise _invalid_body_encoding() from None
     except json.JSONDecodeError:
         return
     if isinstance(payload, dict) and "workspace_id" in payload:

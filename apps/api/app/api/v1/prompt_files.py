@@ -77,6 +77,8 @@ async def read_prompt_file(
     if raw:
         try:
             document = json.loads(raw)
+        except UnicodeDecodeError:
+            raise _error(400, "invalid_body_encoding", "Request body is not valid UTF-8.") from None
         except json.JSONDecodeError:
             document = None
         request.scope["prompt_body"] = document if isinstance(document, dict) else None

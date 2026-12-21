@@ -95,13 +95,22 @@ def _workspace_id_not_allowed() -> HTTPException:
     )
 
 
+def _invalid_body_encoding() -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail={"code": "invalid_body_encoding", "message": "Request body is not valid UTF-8."},
+    )
+
+
 async def reject_body_workspace_id(request: Request) -> None:
     body = await request.body()
     if not body:
         return
     try:
         payload = json.loads(body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except UnicodeDecodeError:
+        raise _invalid_body_encoding() from None
+    except json.JSONDecodeError:
         return
     if isinstance(payload, dict) and "workspace_id" in payload:
         raise _workspace_id_not_allowed()
@@ -154,7 +163,11 @@ def _execution_response(view) -> ExecutionResponse:
     )
 
 
-def _map_write(exc: Exception) -> HTTPException:
+def _map_write(
+    exc: Exception,
+    *,
+    serialization_message: str = "The retry could not be committed.",
+) -> HTTPException:
     if isinstance(exc, (StepRunNotFoundError, WorkflowStepRunNotFoundError)):
         return _not_found("workflow_step_run_not_found", "Workflow step run not found.")
     if isinstance(exc, (WorkflowInstanceNotFoundError, WorkflowProjectNotFoundError)):
@@ -200,7 +213,7 @@ def _map_write(exc: Exception) -> HTTPException:
             "This step already has an active attempt.",
         )
     if isinstance(exc, SerializationConflictError):
-        return _conflict("serialization_failure", "The retry could not be committed.")
+        return _conflict("serialization_failure", serialization_message)
     if isinstance(exc, StepRunActiveError):
         return _conflict("workflow_step_run_conflict", "This step already has an active attempt.")
     if isinstance(exc, StepRunConflictError):
@@ -336,7 +349,9 @@ async def recover_payload(request: Request) -> StepRunRecover:
     raw = await request.body()
     try:
         body = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except UnicodeDecodeError:
+        raise _invalid_body_encoding() from None
+    except json.JSONDecodeError:
         raise _body_error("json_invalid", "JSON decode error") from None
     if not isinstance(body, dict):
         raise _body_error("model_attributes_type", "Input should be a valid object")
@@ -366,7 +381,7 @@ def cancel_workflow_instance_route(
     try:
         instance = cancel_workflow_instance(session, workspace.id, instance_id)
     except Exception as exc:
-        raise _map_write(exc) from None
+        raise _map_write(exc, serialization_message="The cancel could not be committed.") from None
     return WorkflowInstanceResponse.model_validate(instance)
 
 
@@ -382,6 +397,6 @@ def recover_step_run_route(
     try:
         outcome = recover_step_run(session, workspace.id, run_id, payload)
     except Exception as exc:
-        raise _map_write(exc) from None
+        raise _map_write(exc, serialization_message="The recovery could not be committed.") from None
     response.status_code = 201 if outcome.created else 200
     return StepRunResponse.model_validate(outcome.run)
