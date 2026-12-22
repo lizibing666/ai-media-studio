@@ -28,6 +28,7 @@ EXPECTED_TABLES = {
     "script_shots",
     "shot_material_requirements",
     "shot_asset_links",
+    "image_generation_tasks",
 }
 
 DEFERRED_TABLES = {

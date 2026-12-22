@@ -291,7 +291,7 @@ watch([projectId, kind, status, ideaFilter], (current, previous) => {
     <template v-else>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
       <p class="fine-print">
-        上传真实图片后写入本地存储并登记元数据。列表显示缩略图。AI 出图{{ imageConfigured ? "已配置，本批仍不自动调用" : "尚未配置，不能生成" }}。
+        上传真实图片后写入本地存储并登记元数据。列表显示缩略图。镜头页可按镜头发起 AI 出图{{ imageConfigured ? "，当前已配置" : "，当前尚未配置，不能生成" }}。
       </p>
       <div class="toolbar">
         <label>

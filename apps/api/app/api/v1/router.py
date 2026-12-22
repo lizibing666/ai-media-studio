@@ -6,6 +6,7 @@ from app.api.v1.assets import router as assets_router
 from app.api.v1.content_ideas import router as content_ideas_router
 from app.api.v1.executions import router as executions_router
 from app.api.v1.health import HealthResponse, read_health
+from app.api.v1.image_generations import router as image_generations_router
 from app.api.v1.projects import router as projects_router
 from app.api.v1.prompt_files import router as prompt_files_router
 from app.api.v1.shots import router as shots_router
@@ -29,6 +30,7 @@ router.include_router(workflow_step_runs_router)
 router.include_router(workflow_reaper_router)
 router.include_router(artifact_versions_router)
 router.include_router(shots_router)
+router.include_router(image_generations_router)
 
 
 @router.get("/health", response_model=HealthResponse)

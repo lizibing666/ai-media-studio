@@ -61,6 +61,16 @@ def normalize_extension(filename: str | None) -> str:
     return ext
 
 
+def validate_image_bytes(payload: bytes) -> tuple[str, str, str]:
+    if not payload:
+        raise AssetFileInvalidError
+    if len(payload) > max_upload_bytes():
+        raise AssetFileTooLargeError
+    mime, stored_ext = detect_image(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    return mime, stored_ext, digest
+
+
 def validate_image_upload(
     *,
     filename: str | None,

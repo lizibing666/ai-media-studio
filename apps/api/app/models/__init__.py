@@ -4,6 +4,7 @@ from app.db.base import Base
 from app.models.artifact_version import ArtifactVersion
 from app.models.asset import Asset
 from app.models.content_idea import ContentIdea
+from app.models.image_generation_task import ImageGenerationTask
 from app.models.project import Project
 from app.models.review_record import ReviewRecord
 from app.models.script_shot import ScriptShot
@@ -24,6 +25,7 @@ __all__ = [
     "Asset",
     "Base",
     "ContentIdea",
+    "ImageGenerationTask",
     "Project",
     "ReviewRecord",
     "ScriptShot",

@@ -1,6 +1,6 @@
 # 数据设计
 
-状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。P-02 第二批迁移 `d4a91c70e2b8` 增加镜头拆分、镜头、素材需求和镜头素材关联表。
+状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。P-02 第二批迁移 `d4a91c70e2b8` 增加镜头拆分、镜头、素材需求和镜头素材关联表。P-02 第三批迁移 `e7c2b19a4f31` 增加图片生成任务表，并为素材来源增加 `generate`。
 
 本文档是表结构的依据。技术选型仍以 `docs/TECHNICAL_ARCHITECTURE.md` 为准。
 
@@ -242,7 +242,7 @@ CHECK (
 | storage_path | text | 非空 | 相对 `storage/` 的路径。入库字符串不得为绝对路径，不得包含 `..` 或反斜杠 |
 | byte_size | bigint | 非空，大于等于 0 | 写入前先读取文件大小 |
 | format | text | 非空 | 容器或扩展名，如 `mp4`、`wav`、`png` |
-| origin | text | 非空 | `upload`、`ffmpeg`、`manual`、`import` |
+| origin | text | 非空 | `upload`、`ffmpeg`、`manual`、`import`、`generate` |
 | status | text | 非空，默认 `active` | `active` 或 `archived`。已有行迁移后为 `active` |
 | checksum_sha256 | char(64) | 可空 | 文件指纹 |
 | duration_ms | bigint | 可空，大于等于 0 | 音视频时长，由以后的 ffprobe 流程填写 |
@@ -289,6 +289,24 @@ P-02 第二批增加四张表。迁移 `d4a91c70e2b8` 可回滚，降级按相�
 | `shot_asset_links` | 镜头与已有素材的关联。同一素材同时只能挂一个镜头 |
 
 素材需求状态不入库，按关联素材和审核结果计算：`missing`、`linked`、`submitted`、`accepted`、`rejected`。关联时素材必须属于同一工作区和项目，选题为空或与镜头一致。正式关联以 `shot_asset_links` 为准，同时回写 `assets.content_idea_id` 和 `assets.shot_key`，兼容第一批字段。
+
+## 图片生成任务
+
+P-02 第三批增加 `image_generation_tasks`。迁移 `e7c2b19a4f31` 可回滚。降级删除该表，并把 `origin=generate` 的素材改回 `upload` 后恢复原来源约束。不清空验收数据。
+
+| 字段 | 说明 |
+| --- | --- |
+| shot_id | 所属镜头。同一镜头同时只允许一条 `queued` 或 `running` |
+| status | `queued`、`running`、`succeeded`、`failed` |
+| prompt | 提交给供应商的提示词快照 |
+| provider / model | 当时使用的提供方和模型名。不保存密钥 |
+| image_count | 固定为 1 |
+| provider_result_url | 供应商图片地址。只留在服务端，不返回给页面 |
+| asset_id | 成功落盘并入库后的素材 |
+| retry_count | 人工重试次数，最多 3 |
+| provider_call_count | 实际调用供应商次数 |
+
+密钥、基址和图片字节不入库。Base64 结果在落盘完成前暂存在 `storage/`。
 
 ## 状态机
 

@@ -659,6 +659,59 @@ def create_uploaded_asset(
     return asset
 
 
+def create_generated_asset(
+    session: Session,
+    workspace_id: UUID,
+    project_id: UUID,
+    *,
+    asset_id: UUID,
+    logical_name: str,
+    storage_path: str,
+    byte_size: int,
+    image_format: str,
+    mime_type: str,
+    checksum_sha256: str,
+    content_idea_id: UUID,
+    shot_key: str,
+) -> Asset:
+    ensure_storage_path(get_storage_root(), storage_path, workspace_id, project_id)
+    project = lock_project(session, workspace_id, project_id)
+    if project.status == "archived":
+        raise ProjectArchivedError
+    _require_idea(session, workspace_id, project.id, content_idea_id)
+    version = _next_version(
+        session,
+        workspace_id=workspace_id,
+        project_id=project.id,
+        kind="material",
+        logical_name=logical_name,
+        video_task_id=None,
+    )
+    asset = Asset(
+        id=asset_id,
+        workspace_id=workspace_id,
+        project_id=project.id,
+        video_task_id=None,
+        task_execution_id=None,
+        kind="material",
+        logical_name=logical_name,
+        version=version,
+        storage_path=storage_path,
+        byte_size=byte_size,
+        format=image_format,
+        origin="generate",
+        status="active",
+        checksum_sha256=checksum_sha256,
+        duration_ms=None,
+        content_idea_id=content_idea_id,
+        shot_key=_normalize_shot_key(shot_key),
+        mime_type=mime_type,
+    )
+    session.add(asset)
+    _flush_asset(session)
+    return asset
+
+
 def require_reviewable_asset(session: Session, workspace_id: UUID, asset_id: UUID) -> Asset:
     from app.services.asset_files import AssetFileMissingError, resolve_asset_file
 

@@ -89,7 +89,7 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="ck_assets_kind",
         ),
         CheckConstraint(
-            "origin IN ('upload', 'ffmpeg', 'manual', 'import')",
+            "origin IN ('upload', 'ffmpeg', 'manual', 'import', 'generate')",
             name="ck_assets_origin",
         ),
         CheckConstraint("version >= 1", name="ck_assets_version"),

@@ -109,3 +109,40 @@ export function unlinkShotAsset(shotId: string, assetId: string) {
 export function listAssetShots(assetId: string) {
   return apiGet<AssetShotLink[]>(`/api/v1/assets/${assetId}/shots`)
 }
+
+export type ImageGenerationStatus = "queued" | "running" | "succeeded" | "failed"
+
+export interface ImageGenerationTask {
+  id: string
+  shot_id: string
+  project_id: string
+  content_idea_id: string
+  status: ImageGenerationStatus
+  prompt: string
+  provider: string
+  model: string
+  image_count: number
+  asset_id: string | null
+  error_code: string | null
+  error_message: string | null
+  retry_count: number
+  provider_call_count: number
+  can_retry: boolean
+  retry_requires_confirmation: boolean
+  started_at: string | null
+  finished_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export function getShotImageGeneration(shotId: string) {
+  return apiGet<ImageGenerationTask>(`/api/v1/shots/${shotId}/image-generations`)
+}
+
+export function startShotImageGeneration(shotId: string, input: { confirm_regenerate?: boolean } = {}) {
+  return apiSend<ImageGenerationTask>(`/api/v1/shots/${shotId}/image-generations`, "POST", input)
+}
+
+export function retryImageGeneration(taskId: string, input: { confirm_unknown_result?: boolean } = {}) {
+  return apiSend<ImageGenerationTask>(`/api/v1/image-generations/${taskId}/retry`, "POST", input)
+}

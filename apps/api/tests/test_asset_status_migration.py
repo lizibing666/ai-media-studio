@@ -99,6 +99,7 @@ def test_alembic_version_is_asset_status_head(db_session: Session) -> None:
         "b7e4c1a90d25",
         "c8f2a91d4e70",
         "d4a91c70e2b8",
+        "e7c2b19a4f31",
     }
 
 
@@ -308,7 +309,14 @@ def test_existing_asset_becomes_active_when_migration_runs(monkeypatch: pytest.M
             ).scalar_one()
     finally:
         official.dispose()
-    assert official_revision in {REVISION, "9c4e7b2a1d60", "b7e4c1a90d25", "c8f2a91d4e70", "d4a91c70e2b8"}
+    assert official_revision in {
+        REVISION,
+        "9c4e7b2a1d60",
+        "b7e4c1a90d25",
+        "c8f2a91d4e70",
+        "d4a91c70e2b8",
+        "e7c2b19a4f31",
+    }
 
     database_name = f"migtest_{uuid4().hex[:16]}"
     temporary_url = _temporary_database_url(official_url, database_name)

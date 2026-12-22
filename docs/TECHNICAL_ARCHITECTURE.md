@@ -45,7 +45,7 @@ n8n --> 调用本机 API 或接收工作流结果
 
 - ORM 使用 SQLAlchemy 2，迁移使用 Alembic，请求和响应使用 Pydantic 2。
 - 数据库只有 PostgreSQL。连接串来自 `DATABASE_URL`。
-- 表结构以 `docs/DATABASE_DESIGN.md` 为准。迁移按 Alembic 链执行，当前 head 为 `d4a91c70e2b8`。
+- 表结构以 `docs/DATABASE_DESIGN.md` 为准。迁移按 Alembic 链执行，当前 head 为 `e7c2b19a4f31`。
 - 不设置 Redis、消息队列或独立缓存服务。
 - 提示词读取只面向本机上的单一本地工作区。进程启动时从服务端配置的绝对路径逐段打开根目录并持有该目录描述符；请求不能改根目录、路径或项目。默认根是仓库 `prompts/`。合同见 `docs/architecture/6D-4_RELIABILITY_IMPLEMENTATION_PLAN.md` 第 3 节。
 - 手动重试在返回响应前提交自己的事务。同一把幂等键回放已有的直接后继；提交结果不确定时不自动再写。隔离级别保持 PostgreSQL 默认的 `READ COMMITTED`。合同见同一计划第 1 节。
@@ -72,7 +72,7 @@ P-01 用该适配层从选题生成脚本草稿：`POST /api/v1/content-ideas/{i
 - `IMAGE_API_KEY`
 - `IMAGE_MODEL`
 
-`GET /api/v1/ai/image-status` 只报告是否已配置、提供方和模型名，不返回密钥和基址。P-02 第一批只探测配置，不调用真实出图 API，也不用占位图冒充生成结果。人工上传是本批完整素材来源。合同见 `docs/architecture/P-02_IMAGE_ASSET_PLAN.md`。
+`GET /api/v1/ai/image-status` 只报告是否已配置、提供方和模型名，不返回密钥和基址。P-02 第三批通过独立图片适配层调用火山方舟 `POST {IMAGE_API_BASE_URL}/images/generations`。本阶段代码和测试只用本地桩，不调用真实付费 API，也不用占位图冒充生成结果。人工上传和手动关联继续保留。合同见 `docs/architecture/P-02_IMAGE_GENERATION_PLAN.md`。
 
 项目不部署 Ollama，也不在本机加载大模型。
 
@@ -83,6 +83,10 @@ P-02 增加 `python-multipart`，供 FastAPI 接收 multipart 上传。上传只
 ## 脚本拆镜头
 
 P-02 第二批只对 `accepted` 脚本拆镜头。文本模型继续走既有 `AI_*` 适配层，提示词是 `prompts/director/shot-breakdown.md`。模型输出必须是 JSON，经 Pydantic 校验后才写入 `shot_breakdowns`、`script_shots` 和 `shot_material_requirements`。超时、空内容和格式错误不写镜头。重复提交返回已有结果。存在人工修改或已关联素材时，重新拆分必须 `confirm_replace=true`。镜头可编辑、调序、增删。素材关联复用第一批上传文件，并校验项目、脚本、镜头归属。迁移 `d4a91c70e2b8` 可回滚。本批不调用真实出图 API，不进入 FFmpeg。页面入口是 `/shots`。
+
+## 镜头图片生成
+
+P-02 第三批把镜头图片需求接到独立图片任务。每个任务默认生成 1 张。状态只有 `queued`、`running`、`succeeded`、`failed`。重复点击复用活动任务或已成功任务。下载或落盘失败保留供应商结果，重试只回收该结果。超时且结果不明时，未确认不得再次调用供应商。成功后写入 `origin=generate` 的素材并关联镜头，不自动提交审核，不进入 FFmpeg。迁移 `e7c2b19a4f31` 可回滚。
 
 ## 容器
 

@@ -949,7 +949,14 @@ def test_upgrade_downgrade_preserves_existing_business_tables(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     official_revision = _official_revision()
-    assert official_revision in {PREVIOUS_REVISION, REVISION, "b7e4c1a90d25", "c8f2a91d4e70", "d4a91c70e2b8"}
+    assert official_revision in {
+        PREVIOUS_REVISION,
+        REVISION,
+        "b7e4c1a90d25",
+        "c8f2a91d4e70",
+        "d4a91c70e2b8",
+        "e7c2b19a4f31",
+    }
     temporary = TemporaryDatabase(monkeypatch)
     temporary.create()
     engine = create_engine(temporary.url, poolclass=NullPool)
