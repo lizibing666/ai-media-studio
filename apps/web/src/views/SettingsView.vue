@@ -2,11 +2,13 @@
 import { ref } from "vue"
 import { ApiError, apiBaseUrl } from "../api/client"
 import { readHealth } from "../api/resources"
+import { readReaperStatus } from "../api/workflows"
 import { createRequestGuard } from "../state/requestGuard"
 
 const checking = ref(false)
 const health = ref("")
 const error = ref("")
+const reaper = ref("")
 const healthGuard = createRequestGuard()
 
 async function check() {
@@ -18,6 +20,11 @@ async function check() {
     const result = await readHealth()
     if (!healthGuard.active(token)) return
     health.value = `${result.service}：${result.status}`
+    const status = await readReaperStatus()
+    if (!healthGuard.active(token)) return
+    reaper.value = status.alert
+      ? `回收器异常：${status.state}`
+      : `回收器：${status.state}，最近回收 ${status.last_reclaimed_count}`
   } catch (caught) {
     if (!healthGuard.active(token)) return
     health.value = ""
@@ -36,6 +43,7 @@ async function check() {
       <p class="fine-print">接口地址 {{ apiBaseUrl() }}</p>
       <button type="button" class="primary" :disabled="checking" @click="check">检查服务</button>
       <p v-if="health" class="notice info" role="status">{{ health }}</p>
+      <p v-if="reaper" class="notice info" role="status">{{ reaper }}</p>
       <p v-if="error" class="notice alert" role="alert">{{ error }}</p>
     </article>
     <article class="panel">

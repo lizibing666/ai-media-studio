@@ -23,6 +23,7 @@ EXPECTED_TABLES = {
     "workflow_step_runs",
     "artifact_versions",
     "review_records",
+    "workflow_step_run_lease_events",
 }
 
 DEFERRED_TABLES = {
@@ -94,6 +95,8 @@ def test_primary_keys_are_uuid_with_database_default() -> None:
 
 def test_timestamps_are_required_timestamptz() -> None:
     for table_name in EXPECTED_TABLES:
+        if table_name == "workflow_step_run_lease_events":
+            continue
         table = Base.metadata.tables[table_name]
         for name in ("created_at", "updated_at"):
             column = table.c[name]

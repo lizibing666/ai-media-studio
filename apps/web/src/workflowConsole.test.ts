@@ -64,8 +64,7 @@ function json(body: unknown, status = 200): Response {
 
 const mounted: Array<{ unmount: () => void }> = []
 
-async function open(path: string) {
-  const router = createRouter({ history: createMemoryHistory(), routes })
+async function open(path: string, router = createRouter({ history: createMemoryHistory(), routes })) {
   await router.push(path)
   await router.isReady()
   const wrapper = mount(App, { global: { plugins: [router] } })
@@ -743,6 +742,218 @@ describe("workflow console cancel guard and terminal labels", () => {
     expect(posted).toBe(true)
     expect(wrapper.find("p.notice[role='status']").text()).toBe("节点正在被其他操作领取，已重新读取服务器状态。")
     expect(gets).toBe(before + 1)
+  })
+})
+
+describe("lease console contract", () => {
+  it("keeps the start token in memory and sends it on success", async () => {
+    const pending = execution("start", "pending", [
+      {
+        id: "run-1",
+        attempt_number: 1,
+        status: "pending",
+        trigger: "manual",
+        started_at: null,
+        finished_at: null,
+        duration_ms: null,
+        error_code: null,
+        error_message: null,
+        lease_required: true,
+        result: null,
+      },
+    ])
+    const running = execution("finish", "running", [
+      {
+        id: "run-1",
+        attempt_number: 1,
+        status: "running",
+        trigger: "manual",
+        started_at: "2026-12-21T01:00:00Z",
+        finished_at: null,
+        duration_ms: null,
+        error_code: null,
+        error_message: null,
+        lease_required: true,
+        lease_expires_at: "2026-12-21T01:02:00Z",
+        deadline_at: "2026-12-21T02:00:00Z",
+        result: null,
+      },
+    ])
+    const bodies: unknown[] = []
+    const queue = [pending, running, execution("done", "succeeded")]
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const shell = shellResponse(input)
+      if (shell) return shell
+      if ((init?.method || "GET") === "GET") return json(queue.shift() || execution("done", "succeeded"))
+      if (String(input).includes("/start")) {
+        return json({
+          id: "run-1",
+          status: "running",
+          lease: {
+            generation: 1,
+            token: "lease-token",
+            expires_at: "2026-12-21T01:02:00Z",
+            deadline_at: "2026-12-21T02:00:00Z",
+            heartbeat_interval_seconds: 30,
+          },
+        })
+      }
+      bodies.push(JSON.parse(String(init?.body || "{}")))
+      return json({ id: "run-1", status: "succeeded" })
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    await wrapper.findAll("button").find((button) => button.text() === "开始执行")!.trigger("click")
+    await flushPromises()
+    expect(wrapper.text()).toContain("租约到期")
+    await wrapper.get("textarea").setValue("定稿")
+    await wrapper.findAll("button").find((button) => button.text() === "标记成功")!.trigger("click")
+    await flushPromises()
+    expect(bodies[0]).toMatchObject({
+      lease: { generation: 1, token: "lease-token" },
+    })
+  })
+
+  it.each(["leave console", "switch instance and return"])(
+    "ignores a late start token after %s",
+    async (navigation) => {
+      vi.useFakeTimers()
+      try {
+        const router = createRouter({ history: createMemoryHistory(), routes })
+        const other = "22222222-2222-2222-2222-222222222222"
+        const path = `/workflows/${instanceId}`
+        const otherPath = `/workflows/${other}`
+        const run = { id: "run-1", lease_required: true, status: "pending" }
+        const pending = execution("start", "pending", [run])
+        const running = execution("finish", "running", [{ ...run, status: "running" }])
+        type Reply = (response: Response) => void
+        const starts: Reply[] = []
+        const heartbeats: unknown[] = []
+        let current = pending
+        vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const shell = shellResponse(input)
+          if (shell) return shell
+          const url = String(input)
+          if (url.endsWith("/start")) return new Promise<Response>((resolve) => starts.push(resolve))
+          if (url.endsWith("/heartbeat")) {
+            heartbeats.push(JSON.parse(String(init?.body)))
+            return json({})
+          }
+          if (url.includes(`/workflow-instances/${other}/`)) {
+            return json({ ...execution("claim", null), instance_id: other })
+          }
+          return json(current)
+        }))
+        const wrapper = await open(path, router)
+        const start = () => wrapper.findAll("button")
+          .find((button) => button.text() === "开始执行")!.trigger("click")
+        const grant = (token: string) => json({
+          lease: { generation: 1, token, heartbeat_interval_seconds: 30 },
+        })
+
+        await start()
+        expect(starts).toHaveLength(1)
+        if (navigation === "leave console") {
+          await router.push("/settings")
+          await flushPromises()
+          expect(wrapper.text()).toContain("检查服务")
+        } else {
+          await router.push(otherPath)
+          await flushPromises()
+          expect(wrapper.text()).toContain("领取")
+          await router.push(path)
+          await flushPromises()
+          await start()
+          expect(starts).toHaveLength(2)
+          current = running
+          starts[1]!(grant("current-token"))
+          await flushPromises()
+        }
+
+        starts[0]!(grant("stale-token"))
+        await flushPromises()
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(heartbeats).toEqual(navigation === "leave console" ? [] : [
+          { generation: 1, token: "current-token" },
+          { generation: 1, token: "current-token" },
+        ])
+      } finally {
+        vi.clearAllTimers()
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  it("keeps the lease token after a transient heartbeat failure", async () => {
+    vi.useFakeTimers()
+    const pending = execution("start", "pending", [
+      {
+        id: "run-1",
+        attempt_number: 1,
+        status: "pending",
+        trigger: "manual",
+        started_at: null,
+        finished_at: null,
+        duration_ms: null,
+        error_code: null,
+        error_message: null,
+        lease_required: true,
+        result: null,
+      },
+    ])
+    const running = execution("finish", "running", [
+      {
+        id: "run-1",
+        attempt_number: 1,
+        status: "running",
+        trigger: "manual",
+        started_at: "2026-12-21T01:00:00Z",
+        finished_at: null,
+        duration_ms: null,
+        error_code: null,
+        error_message: null,
+        lease_required: true,
+        lease_expires_at: "2026-12-21T01:02:00Z",
+        deadline_at: "2026-12-21T02:00:00Z",
+        result: null,
+      },
+    ])
+    const bodies: unknown[] = []
+    const queue = [pending, running, running, execution("done", "succeeded")]
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const shell = shellResponse(input)
+      if (shell) return shell
+      if ((init?.method || "GET") === "GET") return json(queue.shift() || running)
+      if (String(input).includes("/start")) {
+        return json({
+          id: "run-1",
+          status: "running",
+          lease: {
+            generation: 1,
+            token: "lease-token",
+            expires_at: "2026-12-21T01:02:00Z",
+            deadline_at: "2026-12-21T02:00:00Z",
+            heartbeat_interval_seconds: 30,
+          },
+        })
+      }
+      if (String(input).includes("/heartbeat")) {
+        return json({ detail: { code: "lock_timeout", message: "busy" } }, 409)
+      }
+      bodies.push(JSON.parse(String(init?.body || "{}")))
+      return json({ id: "run-1", status: "succeeded" })
+    }))
+    const wrapper = await open(`/workflows/${instanceId}`)
+    await wrapper.findAll("button").find((button) => button.text() === "开始执行")!.trigger("click")
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(30000)
+    await flushPromises()
+    await wrapper.get("textarea").setValue("定稿")
+    await wrapper.findAll("button").find((button) => button.text() === "标记成功")!.trigger("click")
+    await flushPromises()
+    expect(bodies[0]).toMatchObject({
+      lease: { generation: 1, token: "lease-token" },
+    })
+    vi.useRealTimers()
   })
 })
 

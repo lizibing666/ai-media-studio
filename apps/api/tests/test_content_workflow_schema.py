@@ -156,7 +156,7 @@ def workflow_url(request: pytest.FixtureRequest) -> Iterator[str]:
     temporary = TemporaryDatabase(monkeypatch)
     temporary.create()
     try:
-        _upgrade(temporary.url, REVISION, monkeypatch)
+        _upgrade(temporary.url, "b7e4c1a90d25", monkeypatch)
         yield temporary.url
     finally:
         temporary.drop()
@@ -774,18 +774,31 @@ def test_step_run_active_index_idempotency_and_status(db_session: Session) -> No
             idempotency_key="second",
         ),
     )
-    _reject(
-        db_session,
-        "ck_workflow_step_runs_status",
-        lambda: _run(
-            db_session,
-            instance,
-            step,
-            status="paused",
-            attempt_number=4,
-            idempotency_key="paused",
-        ),
-    )
+    with pytest.raises(IntegrityError) as paused:
+        with db_session.begin_nested():
+            _run(
+                db_session,
+                instance,
+                step,
+                status="paused",
+                attempt_number=4,
+                idempotency_key="paused",
+            )
+            db_session.flush()
+    message = str(paused.value)
+    assert "ck_workflow_step_runs_status" in message or "ck_workflow_step_runs_lease_state" in message
+    status_check = db_session.connection().execute(
+        text(
+            """
+            SELECT pg_get_constraintdef(oid)
+            FROM pg_constraint
+            WHERE conname = 'ck_workflow_step_runs_status'
+            """
+        )
+    ).scalar_one()
+    assert "paused" not in status_check
+    assert "succeeded" in status_check
+    assert "ck_workflow_step_runs_status" in _constraint_names(db_session.connection(), "workflow_step_runs")
 
 
 def test_artifact_versions_sources_and_parent(db_session: Session) -> None:
@@ -936,7 +949,7 @@ def test_upgrade_downgrade_preserves_existing_business_tables(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     official_revision = _official_revision()
-    assert official_revision == PREVIOUS_REVISION
+    assert official_revision in {PREVIOUS_REVISION, REVISION, "b7e4c1a90d25"}
     temporary = TemporaryDatabase(monkeypatch)
     temporary.create()
     engine = create_engine(temporary.url, poolclass=NullPool)

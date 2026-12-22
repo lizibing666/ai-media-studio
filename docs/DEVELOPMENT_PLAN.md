@@ -106,8 +106,8 @@ API 通过 FFmpeg 和 ffprobe 处理 `storage/` 中的文件。n8n 流程定义�
 - 6D-4C 提示词根与读取接口：已正式验收。
 - 6D-4B 人工取消与人工恢复：已正式验收（2026-12-21）。依据 `docs/architecture/6D-4B_INDEPENDENT_REVIEW_R2.md`，实施记录见 `docs/architecture/6D-4B_IMPLEMENTATION_REPORT.md`。
 - OI-51、OI-52、OI-53（非法 UTF-8 请求体、取消 409 文案、提交冲突文案）：已正式验收关闭（2026-12-21）。依据 `docs/architecture/OI-51-53_INDEPENDENT_REVIEW_R2.md`，记录见 `docs/architecture/OI-51-53_IMPLEMENTATION_REPORT.md`。
-- 自动超时、租约、心跳和 worker 失联：待架构决策，未开始。OI-05 保持部分解决。
-- 真实模型接入：未开始。仍受 6D-4 计划第 6 节依赖约束。
+- 自动超时、租约、心跳和 worker 失联：已实现迁移 `b7e4c1a90d25`、清理锁、凭证、心跳、回收器和控制台接入。工作室库已升级。本地独立实现审查通过，整改已复测。等待人工验收，OI-05 保持部分解决，不关闭。
+- 真实模型接入：未开始。本地没有可用模型凭据，且 OI-05 尚未人工验收关闭。
 
 ## 阶段 6：模型接入
 

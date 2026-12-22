@@ -149,7 +149,8 @@ def _claim(engine, workspace_id, instance_id, key="claim-1", step_id=None):
 
 
 def _start(engine, workspace_id, run_id):
-    return run(engine, lambda session: start_step_run(session, workspace_id, run_id))
+    started = run(engine, lambda session: start_step_run(session, workspace_id, run_id))
+    return started.run
 
 
 def _succeed(engine, workspace_id, run_id, body: str | None = None):

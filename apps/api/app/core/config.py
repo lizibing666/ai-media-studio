@@ -22,6 +22,13 @@ class Settings(BaseSettings):
         "http://localhost:5173",
     ]
     prompt_root: Path = Field(default_factory=default_prompt_root)
+    workflow_lease_mode_enabled: bool = False
+    workflow_reaper_enabled: bool = False
+    workflow_lease_ttl_seconds: int = 120
+    workflow_heartbeat_interval_seconds: int = 30
+    workflow_reaper_interval_seconds: int = 15
+    workflow_lease_margin_seconds: int = 10
+    workflow_execution_limit_seconds: int = 3600
 
     model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore")
 

@@ -123,7 +123,8 @@ def test_every_router_is_covered() -> None:
     }
     covered = {prefix for prefix in prefixes if any(path.startswith(prefix) for _m, path in TARGETS)}
     assert covered == prefixes
-    assert len(TARGETS) == 34
+    assert len(TARGETS) == 35
+    assert any(path.endswith("/heartbeat") for _method, path in TARGETS)
 
 
 @pytest.mark.parametrize(("method", "path"), TARGETS, ids=[f"{m} {p}" for m, p in TARGETS])

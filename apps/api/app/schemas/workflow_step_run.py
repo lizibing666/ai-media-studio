@@ -42,17 +42,41 @@ class StepRunRecover(BaseModel):
         return value
 
 
+class LeaseProofBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    generation: int = Field(ge=1)
+    token: str = Field(min_length=1, max_length=200)
+
+
 class StepRunFail(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     error_code: str = Field(min_length=1, max_length=80)
     error_message: str = Field(min_length=1, max_length=4000)
+    lease: LeaseProofBody | None = None
 
 
 class StepRunSucceed(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     artifact: ArtifactVersionCreate | None = None
+    lease: LeaseProofBody | None = None
+
+
+class StepRunHeartbeat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    generation: int = Field(ge=1)
+    token: str = Field(min_length=1, max_length=200)
+
+
+class LeaseGrantResponse(BaseModel):
+    generation: int
+    token: str
+    expires_at: datetime
+    deadline_at: datetime
+    heartbeat_interval_seconds: int
 
 
 class StepRunResponse(BaseModel):
@@ -72,6 +96,12 @@ class StepRunResponse(BaseModel):
     duration_ms: int | None
     error_code: str | None
     error_message: str | None
+    lease_required: bool = False
+    lease_generation: int = 0
+    lease_expires_at: datetime | None = None
+    heartbeat_at: datetime | None = None
+    deadline_at: datetime | None = None
+    lease: LeaseGrantResponse | None = None
 
 
 class AttemptView(BaseModel):
@@ -84,6 +114,11 @@ class AttemptView(BaseModel):
     duration_ms: int | None
     error_code: str | None
     error_message: str | None
+    lease_required: bool = False
+    lease_generation: int = 0
+    lease_expires_at: datetime | None = None
+    heartbeat_at: datetime | None = None
+    deadline_at: datetime | None = None
     result: ArtifactVersionResponse | None = None
 
 

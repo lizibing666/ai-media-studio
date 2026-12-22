@@ -17,8 +17,10 @@ from app.schemas.workflow_step_run import (
     AttemptView,
     ExecutionResponse,
     StepExecutionView,
+    LeaseGrantResponse,
     StepRunClaim,
     StepRunFail,
+    StepRunHeartbeat,
     StepRunRecover,
     StepRunResponse,
     StepRunRetry,
@@ -37,6 +39,16 @@ from app.services.workflow_locks import (
     WorkflowProjectArchivedError,
     WorkflowProjectNotFoundError,
     WorkflowStepRunNotFoundError,
+)
+from app.services.workflow_leases import (
+    DeadlineExceededError,
+    LeaseConfigurationError,
+    LeaseExpiredError,
+    LeaseGrant,
+    LeaseLostError,
+    LeaseNotRequiredError,
+    LeaseProof,
+    LeaseRequiredError,
 )
 from app.services.workflow_step_runs import (
     IsolationLevelUnsupportedError,
@@ -60,6 +72,7 @@ from app.services.workflow_step_runs import (
     claim_step_run,
     fail_step_run,
     get_execution,
+    heartbeat_step_run,
     recover_step_run,
     retry_step_run,
     start_step_run,
@@ -151,6 +164,11 @@ def _execution_response(view) -> ExecutionResponse:
                         duration_ms=attempt.run.duration_ms,
                         error_code=attempt.run.error_code,
                         error_message=attempt.run.error_message,
+                        lease_required=attempt.run.lease_required,
+                        lease_generation=attempt.run.lease_generation,
+                        lease_expires_at=attempt.run.lease_expires_at,
+                        heartbeat_at=attempt.run.heartbeat_at,
+                        deadline_at=attempt.run.deadline_at,
                         result=None
                         if attempt.result is None
                         else ArtifactVersionResponse.model_validate(attempt.result),
@@ -230,6 +248,21 @@ def _map_write(
             "isolation_level_unsupported",
             "The database isolation level is not supported.",
         )
+    if isinstance(exc, LeaseRequiredError):
+        return _invalid("lease_required", "This attempt requires a lease proof.")
+    if isinstance(exc, LeaseNotRequiredError):
+        return _invalid("lease_not_required", "This attempt does not use a lease.")
+    if isinstance(exc, LeaseLostError):
+        return _conflict("lease_lost", "The lease proof does not match this attempt.")
+    if isinstance(exc, LeaseExpiredError):
+        return _conflict("lease_expired", "The lease has expired.")
+    if isinstance(exc, DeadlineExceededError):
+        return _conflict("deadline_exceeded", "The execution deadline has passed.")
+    if isinstance(exc, LeaseConfigurationError):
+        return HTTPException(
+            status_code=503,
+            detail={"code": "lease_runtime_unavailable", "message": "Lease execution is not available."},
+        )
     if isinstance(exc, UncertainCommitError):
         return _server("uncertain_commit", "The commit result is unknown.")
     if isinstance(exc, UnknownConstraintError):
@@ -272,6 +305,30 @@ def claim_step_run_route(
     return StepRunResponse.model_validate(run)
 
 
+def _lease_proof(body) -> LeaseProof | None:
+    lease = getattr(body, "lease", None)
+    if lease is None:
+        return None
+    return LeaseProof(generation=lease.generation, token=lease.token)
+
+
+def _step_run_response(run, lease: LeaseGrant | None = None) -> StepRunResponse:
+    response = StepRunResponse.model_validate(run)
+    if lease is None:
+        return response
+    return response.model_copy(
+        update={
+            "lease": LeaseGrantResponse(
+                generation=lease.generation,
+                token=lease.token,
+                expires_at=lease.expires_at,
+                deadline_at=lease.deadline_at,
+                heartbeat_interval_seconds=lease.heartbeat_interval_seconds,
+            )
+        }
+    )
+
+
 @router.post("/workflow-step-runs/{run_id}/start", response_model=StepRunResponse)
 def start_step_run_route(
     run_id: UUID,
@@ -280,10 +337,10 @@ def start_step_run_route(
     _: None = Depends(reject_body_workspace_id),
 ) -> StepRunResponse:
     try:
-        run = start_step_run(session, workspace.id, run_id)
+        outcome = start_step_run(session, workspace.id, run_id)
     except Exception as exc:
-        raise _map_write(exc) from None
-    return StepRunResponse.model_validate(run)
+        raise _map_write(exc, serialization_message="The start could not be committed.") from None
+    return _step_run_response(outcome.run, outcome.lease)
 
 
 @router.post("/workflow-step-runs/{run_id}/succeed", response_model=StepRunResponse)
@@ -295,7 +352,7 @@ def succeed_step_run_route(
     _: None = Depends(reject_body_workspace_id),
 ) -> StepRunResponse:
     try:
-        run = succeed_step_run(session, workspace.id, run_id, payload)
+        run = succeed_step_run(session, workspace.id, run_id, payload, _lease_proof(payload))
     except Exception as exc:
         raise _map_write(exc) from None
     return StepRunResponse.model_validate(run)
@@ -310,7 +367,7 @@ def fail_step_run_route(
     _: None = Depends(reject_body_workspace_id),
 ) -> StepRunResponse:
     try:
-        run = fail_step_run(session, workspace.id, run_id, payload)
+        run = fail_step_run(session, workspace.id, run_id, payload, _lease_proof(payload))
     except Exception as exc:
         raise _map_write(exc) from None
     return StepRunResponse.model_validate(run)
@@ -331,6 +388,26 @@ def retry_step_run_route(
         raise _map_write(exc) from None
     response.status_code = 201 if outcome.created else 200
     return StepRunResponse.model_validate(outcome.run)
+
+
+@router.post("/workflow-step-runs/{run_id}/heartbeat", response_model=StepRunResponse)
+def heartbeat_step_run_route(
+    run_id: UUID,
+    payload: StepRunHeartbeat,
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+    _: None = Depends(reject_body_workspace_id),
+) -> StepRunResponse:
+    try:
+        run = heartbeat_step_run(
+            session,
+            workspace.id,
+            run_id,
+            LeaseProof(generation=payload.generation, token=payload.token),
+        )
+    except Exception as exc:
+        raise _map_write(exc, serialization_message="The heartbeat could not be committed.") from None
+    return StepRunResponse.model_validate(run)
 
 
 def _body_error(error_type: str, message: str, loc: tuple = ("body",)) -> RequestValidationError:
@@ -399,4 +476,4 @@ def recover_step_run_route(
     except Exception as exc:
         raise _map_write(exc, serialization_message="The recovery could not be committed.") from None
     response.status_code = 201 if outcome.created else 200
-    return StepRunResponse.model_validate(outcome.run)
+    return _step_run_response(outcome.run, outcome.lease if outcome.created else None)

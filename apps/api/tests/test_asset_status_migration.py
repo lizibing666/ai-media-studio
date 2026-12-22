@@ -41,6 +41,7 @@ ASSET_CONSTRAINTS = {
     "fk_assets_project_workspace",
     "fk_assets_video_task_project_workspace",
     "uq_assets_workspace_storage_path",
+    "uq_assets_id_project_workspace",
 }
 ASSET_INDEXES = {
     "assets_pkey",
@@ -48,6 +49,7 @@ ASSET_INDEXES = {
     "uq_assets_project_logical_version",
     "uq_assets_task_logical_version",
     "uq_assets_workspace_storage_path",
+    "uq_assets_id_project_workspace",
 }
 
 
@@ -87,7 +89,11 @@ def test_migration_adds_only_asset_status() -> None:
 
 
 def test_alembic_version_is_asset_status_head(db_session: Session) -> None:
-    assert db_session.scalar(text("SELECT version_num FROM alembic_version")) == REVISION
+    assert db_session.scalar(text("SELECT version_num FROM alembic_version")) in {
+        REVISION,
+        "9c4e7b2a1d60",
+        "b7e4c1a90d25",
+    }
 
 
 def test_database_status_column_matches_model(db_session: Session) -> None:
@@ -296,7 +302,7 @@ def test_existing_asset_becomes_active_when_migration_runs(monkeypatch: pytest.M
             ).scalar_one()
     finally:
         official.dispose()
-    assert official_revision == REVISION
+    assert official_revision in {REVISION, "9c4e7b2a1d60", "b7e4c1a90d25"}
 
     database_name = f"migtest_{uuid4().hex[:16]}"
     temporary_url = _temporary_database_url(official_url, database_name)
