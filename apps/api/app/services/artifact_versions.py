@@ -12,7 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from app.models import ArtifactVersion, ContentIdea
+from app.models import ArtifactVersion, ContentIdea, Project
 from app.schemas.artifact_version import ArtifactVersionCreate
 from app.services.workflow_locks import (
     WorkflowIdeaNotFoundError,
@@ -233,6 +233,40 @@ def list_artifact_versions(
         ).all()
     )
     return rows, int(total)
+
+
+def list_workspace_review_queue(
+    session: Session,
+    workspace_id: UUID,
+    *,
+    page: int,
+    page_size: int,
+) -> tuple[list[tuple[ArtifactVersion, str, str]], int]:
+    """Submitted artifacts across the local workspace, newest submission first."""
+
+    filters = [
+        ArtifactVersion.workspace_id == workspace_id,
+        ArtifactVersion.status == "submitted",
+    ]
+    total = session.scalar(select(func.count()).select_from(ArtifactVersion).where(*filters)) or 0
+    rows = session.execute(
+        select(ArtifactVersion, Project.title, ContentIdea.title)
+        .join(
+            Project,
+            (Project.id == ArtifactVersion.project_id)
+            & (Project.workspace_id == ArtifactVersion.workspace_id),
+        )
+        .join(
+            ContentIdea,
+            (ContentIdea.id == ArtifactVersion.content_idea_id)
+            & (ContentIdea.workspace_id == ArtifactVersion.workspace_id),
+        )
+        .where(*filters)
+        .order_by(ArtifactVersion.updated_at.desc(), ArtifactVersion.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return [(row[0], row[1], row[2]) for row in rows], int(total)
 
 
 def submit_artifact_version(

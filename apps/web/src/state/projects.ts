@@ -1,6 +1,6 @@
 import { ref } from "vue"
 import { ApiError } from "../api/client"
-import { listProjects, type Project } from "../api/resources"
+import { getProject, listProjects, type Project } from "../api/resources"
 
 const projects = ref<Project[]>([])
 const projectTotal = ref(0)
@@ -34,7 +34,15 @@ export function useProjects() {
         const page = await listProjects(1, 100)
         projects.value = page.items
         projectTotal.value = page.total
-        if (!page.items.some((item) => item.id === projectId.value)) {
+        if (projectId.value && !page.items.some((item) => item.id === projectId.value)) {
+          try {
+            const current = await getProject(projectId.value)
+            if (current.id !== projectId.value) throw new Error("project_mismatch")
+            projects.value = [current, ...page.items.filter((item) => item.id !== current.id)]
+          } catch {
+            choose(page.items[0]?.id || "")
+          }
+        } else if (!page.items.some((item) => item.id === projectId.value)) {
           choose(page.items[0]?.id || "")
         }
       } catch (caught) {

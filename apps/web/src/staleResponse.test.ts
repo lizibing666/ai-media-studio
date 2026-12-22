@@ -165,10 +165,10 @@ describe("stale responses", () => {
   })
 
   it("ignores an older project response that returns after the new project", async () => {
-    const artifacts = new Map<string, Deferred<Response>>()
+    const queues: Deferred<Response>[] = []
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes("/api/v1/projects") && !url.includes("/content-ideas")) {
+      if (url.includes("/api/v1/projects") && !url.includes("/content-ideas") && !url.includes("/assets")) {
         return json({
           items: [project("project-1", "项目甲"), project("project-2", "项目乙")],
           total: 2,
@@ -177,40 +177,73 @@ describe("stale responses", () => {
         })
       }
       if (url.includes("/workflow-instances")) return json({ items: [], total: 0, page: 1, page_size: 100 })
-      const listed = url.match(/\/projects\/([^/]+)\/content-ideas/)
-      if (listed) {
-        const projectId = listed[1]
-        const current = idea(projectId === "project-1" ? "idea-1" : "idea-2", projectId, projectId)
-        return json({ items: [current], total: 1, page: 1, page_size: 20 })
-      }
-      const loaded = url.match(/\/content-ideas\/([^/]+)\/artifact-versions/)
-      if (loaded) {
+      if (url.includes("/assets")) return json({ items: [], total: 0, page: 1, page_size: 1 })
+      if (url.includes("/api/v1/artifact-versions")) {
         const deferred = hang()
-        artifacts.set(loaded[1], deferred)
+        queues.push(deferred)
         return deferred.promise
       }
       return json({ items: [], total: 0, page: 1, page_size: 20 })
     }))
     const { wrapper } = await open("/")
     await settle()
-    expect(artifacts.has("idea-1")).toBe(true)
+    expect(queues.length).toBeGreaterThan(0)
+    const firstWave = queues.length
     await wrapper.get("header select").setValue("project-2")
     await settle()
-    expect(artifacts.has("idea-2")).toBe(true)
-    artifacts.get("idea-2")!.resolve(json({ items: [artifact("new", "新成果")], total: 1, page: 1, page_size: 100 }))
+    expect(queues.length).toBeGreaterThan(firstWave)
+    const newerBody = json({
+      items: [{
+        id: "new",
+        project_id: "project-2",
+        project_title: "项目乙",
+        content_idea_id: "idea-2",
+        idea_title: "选题乙",
+        version: 1,
+        artifact_type: "script",
+        artifact_key: "episode",
+        title: "新成果",
+        status: "submitted",
+        created_at: "2026-12-21T00:00:00Z",
+        updated_at: "2026-12-21T01:00:00Z",
+      }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    })
+    for (const item of queues.slice(firstWave)) item.resolve(newerBody.clone())
     await settle()
     expect(wrapper.text()).toContain("新成果")
-    artifacts.get("idea-1")!.resolve(json({ items: [artifact("old", "旧成果")], total: 1, page: 1, page_size: 100 }))
+    const olderBody = json({
+      items: [{
+        id: "old",
+        project_id: "project-1",
+        project_title: "项目甲",
+        content_idea_id: "idea-1",
+        idea_title: "选题甲",
+        version: 1,
+        artifact_type: "script",
+        artifact_key: "episode",
+        title: "旧成果",
+        status: "submitted",
+        created_at: "2026-12-20T00:00:00Z",
+        updated_at: "2026-12-20T01:00:00Z",
+      }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    })
+    for (const item of queues.slice(0, firstWave)) item.resolve(olderBody.clone())
     await settle()
     expect(wrapper.text()).toContain("新成果")
     expect(wrapper.text()).not.toContain("旧成果")
   })
 
   it("ignores an older project failure after the new project has loaded", async () => {
-    const artifacts = new Map<string, Deferred<Response>>()
+    const queues: Deferred<Response>[] = []
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes("/api/v1/projects") && !url.includes("/content-ideas")) {
+      if (url.includes("/api/v1/projects") && !url.includes("/content-ideas") && !url.includes("/assets")) {
         return json({
           items: [project("project-1", "项目甲"), project("project-2", "项目乙")],
           total: 2,
@@ -219,31 +252,41 @@ describe("stale responses", () => {
         })
       }
       if (url.includes("/workflow-instances")) return json({ items: [], total: 0, page: 1, page_size: 100 })
-      const listed = url.match(/\/projects\/([^/]+)\/content-ideas/)
-      if (listed) {
-        const projectId = listed[1]
-        return json({
-          items: [idea(projectId === "project-1" ? "idea-1" : "idea-2", projectId, projectId)],
-          total: 1,
-          page: 1,
-          page_size: 20,
-        })
-      }
-      const loaded = url.match(/\/content-ideas\/([^/]+)\/artifact-versions/)
-      if (loaded) {
+      if (url.includes("/assets")) return json({ items: [], total: 0, page: 1, page_size: 1 })
+      if (url.includes("/api/v1/artifact-versions")) {
         const deferred = hang()
-        artifacts.set(loaded[1], deferred)
+        queues.push(deferred)
         return deferred.promise
       }
       return json({ items: [], total: 0, page: 1, page_size: 20 })
     }))
     const { wrapper } = await open("/")
     await settle()
+    const firstWave = queues.length
     await wrapper.get("header select").setValue("project-2")
     await settle()
-    artifacts.get("idea-2")!.resolve(json({ items: [artifact("new", "新成果")], total: 1, page: 1, page_size: 100 }))
+    const newerBody = json({
+      items: [{
+        id: "new",
+        project_id: "project-2",
+        project_title: "项目乙",
+        content_idea_id: "idea-2",
+        idea_title: "选题乙",
+        version: 1,
+        artifact_type: "script",
+        artifact_key: "episode",
+        title: "新成果",
+        status: "submitted",
+        created_at: "2026-12-21T00:00:00Z",
+        updated_at: "2026-12-21T01:00:00Z",
+      }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    })
+    for (const item of queues.slice(firstWave)) item.resolve(newerBody.clone())
     await settle()
-    artifacts.get("idea-1")!.reject(new Error("旧项目网络失败"))
+    for (const item of queues.slice(0, firstWave)) item.reject(new Error("旧项目网络失败"))
     await settle()
     expect(wrapper.text()).toContain("新成果")
     expect(wrapper.text()).not.toContain("网络异常")
@@ -348,10 +391,10 @@ describe("stale responses", () => {
   })
 
   it("does not let an older request clear the loading flag of the newer request", async () => {
-    const artifacts = new Map<string, Deferred<Response>>()
+    const queues: Deferred<Response>[] = []
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes("/api/v1/projects") && !url.includes("/content-ideas")) {
+      if (url.includes("/api/v1/projects") && !url.includes("/content-ideas") && !url.includes("/assets")) {
         return json({
           items: [project("project-1", "项目甲"), project("project-2", "项目乙")],
           total: 2,
@@ -360,20 +403,10 @@ describe("stale responses", () => {
         })
       }
       if (url.includes("/workflow-instances")) return json({ items: [], total: 0, page: 1, page_size: 100 })
-      const listed = url.match(/\/projects\/([^/]+)\/content-ideas/)
-      if (listed) {
-        const projectId = listed[1]
-        return json({
-          items: [idea(projectId === "project-1" ? "idea-1" : "idea-2", projectId, projectId)],
-          total: 1,
-          page: 1,
-          page_size: 20,
-        })
-      }
-      const loaded = url.match(/\/content-ideas\/([^/]+)\/artifact-versions/)
-      if (loaded) {
+      if (url.includes("/assets")) return json({ items: [], total: 0, page: 1, page_size: 1 })
+      if (url.includes("/api/v1/artifact-versions")) {
         const deferred = hang()
-        artifacts.set(loaded[1], deferred)
+        queues.push(deferred)
         return deferred.promise
       }
       return json({ items: [], total: 0, page: 1, page_size: 20 })
@@ -381,13 +414,52 @@ describe("stale responses", () => {
     const { wrapper } = await open("/")
     await settle()
     expect(wrapper.text()).toContain("正在读取服务器数据。")
+    const firstWave = queues.length
     await wrapper.get("header select").setValue("project-2")
     await settle()
-    artifacts.get("idea-1")!.resolve(json({ items: [artifact("old", "旧成果")], total: 1, page: 1, page_size: 100 }))
+    const olderBody = json({
+      items: [{
+        id: "old",
+        project_id: "project-1",
+        project_title: "项目甲",
+        content_idea_id: "idea-1",
+        idea_title: "选题甲",
+        version: 1,
+        artifact_type: "script",
+        artifact_key: "episode",
+        title: "旧成果",
+        status: "submitted",
+        created_at: "2026-12-20T00:00:00Z",
+        updated_at: "2026-12-20T01:00:00Z",
+      }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    })
+    for (const item of queues.slice(0, firstWave)) item.resolve(olderBody.clone())
     await settle()
     expect(wrapper.text()).toContain("正在读取服务器数据。")
     expect(wrapper.text()).not.toContain("旧成果")
-    artifacts.get("idea-2")!.resolve(json({ items: [artifact("new", "新成果")], total: 1, page: 1, page_size: 100 }))
+    const newerBody = json({
+      items: [{
+        id: "new",
+        project_id: "project-2",
+        project_title: "项目乙",
+        content_idea_id: "idea-2",
+        idea_title: "选题乙",
+        version: 1,
+        artifact_type: "script",
+        artifact_key: "episode",
+        title: "新成果",
+        status: "submitted",
+        created_at: "2026-12-21T00:00:00Z",
+        updated_at: "2026-12-21T01:00:00Z",
+      }],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    })
+    for (const item of queues.slice(firstWave)) item.resolve(newerBody.clone())
     await settle()
     expect(wrapper.text()).not.toContain("正在读取服务器数据。")
     expect(wrapper.text()).toContain("新成果")

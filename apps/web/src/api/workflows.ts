@@ -12,6 +12,9 @@ export interface WorkspaceInstanceItem {
   definition_slug: string
   definition_version: number
   created_at: string
+  started_at: string | null
+  finished_at: string | null
+  updated_at: string
 }
 
 export interface WorkspaceInstanceList {
@@ -66,6 +69,8 @@ export interface StepExecution {
 
 export interface ArtifactVersion {
   id: string
+  project_id?: string
+  content_idea_id?: string
   version: number
   artifact_type: string
   artifact_key: string
@@ -75,6 +80,23 @@ export interface ArtifactVersion {
   status: "draft" | "submitted" | "accepted" | "rejected"
   parent_version_id: string | null
   producing_step_run_id: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+export interface ReviewQueueItem {
+  id: string
+  project_id: string
+  project_title: string
+  content_idea_id: string
+  idea_title: string
+  version: number
+  artifact_type: string
+  artifact_key: string
+  title: string
+  status: "submitted"
+  created_at: string
+  updated_at: string
 }
 
 export interface ReviewRecord {
@@ -182,10 +204,25 @@ export function readReaperStatus() {
   }>("/api/v1/workflow-reaper")
 }
 
+export function listReviewQueue(page = 1, pageSize = 20) {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+    status: "submitted",
+  })
+  return apiGet<{ items: ReviewQueueItem[]; total: number; page: number; page_size: number }>(
+    `/api/v1/artifact-versions?${params}`,
+  )
+}
+
 export function listArtifacts(ideaId: string, page = 1) {
   return apiGet<{ items: ArtifactVersion[]; total: number; page: number; page_size: number }>(
     `/api/v1/content-ideas/${ideaId}/artifact-versions?page=${page}&page_size=100`,
   )
+}
+
+export function getArtifact(artifactId: string) {
+  return apiGet<ArtifactVersion>(`/api/v1/artifact-versions/${artifactId}`)
 }
 
 export async function listAllArtifacts(ideaId: string): Promise<ArtifactVersion[]> {

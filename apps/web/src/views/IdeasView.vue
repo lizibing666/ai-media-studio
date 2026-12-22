@@ -2,7 +2,14 @@
 import { onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { ApiError } from "../api/client"
-import { archiveIdea, createIdea, getIdea, listIdeas, updateIdea, type ContentIdea } from "../api/resources"
+import {
+  archiveIdea,
+  createIdea,
+  getIdea,
+  listIdeas,
+  updateIdea,
+  type ContentIdea,
+} from "../api/resources"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
 import DataTable from "../components/ui/DataTable.vue"
 import EmptyState from "../components/ui/EmptyState.vue"

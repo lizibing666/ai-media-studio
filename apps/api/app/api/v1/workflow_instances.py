@@ -280,6 +280,9 @@ def list_workspace_instances_route(
                 definition_slug=row.definition.slug,
                 definition_version=row.definition.version,
                 created_at=row.instance.created_at,
+                started_at=row.instance.started_at,
+                finished_at=row.instance.finished_at,
+                updated_at=row.instance.updated_at,
             )
             for row in rows
         ],

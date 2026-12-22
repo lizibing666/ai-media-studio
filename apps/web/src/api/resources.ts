@@ -61,6 +61,51 @@ export function listProjects(page = 1, pageSize = 100, status?: string) {
   return apiGet<Page<Project>>(`/api/v1/projects${query({ page, page_size: pageSize, status })}`)
 }
 
+export function getProject(projectId: string) {
+  return apiGet<Project>(`/api/v1/projects/${projectId}`)
+}
+
+function takeProjectPage(
+  page: Page<Project>,
+  pageNumber: number,
+  expectedTotal: number,
+  seen: Set<string>,
+  items: Project[],
+) {
+  if (page.page !== pageNumber) {
+    throw new Error("项目分页页码不一致，无法确认成片统计完整性。")
+  }
+  if ((page.total ?? 0) !== expectedTotal) {
+    throw new Error("项目总数在分页过程中发生变化，无法确认成片统计完整性。")
+  }
+  for (const item of page.items) {
+    if (seen.has(item.id)) {
+      throw new Error("项目分页出现重复项目，无法确认成片统计完整性。")
+    }
+    seen.add(item.id)
+    items.push(item)
+  }
+}
+
+export async function listAllProjects(status?: string): Promise<Project[]> {
+  const pageSize = 100
+  const first = await listProjects(1, pageSize, status)
+  const expectedTotal = first.total ?? first.items.length
+  const size = first.page_size || pageSize
+  const seen = new Set<string>()
+  const items: Project[] = []
+  takeProjectPage(first, 1, expectedTotal, seen, items)
+  const pages = Math.max(1, Math.ceil(expectedTotal / size))
+  for (let page = 2; page <= pages; page += 1) {
+    const next = await listProjects(page, pageSize, status)
+    takeProjectPage(next, page, expectedTotal, seen, items)
+  }
+  if (items.length !== expectedTotal || seen.size !== expectedTotal) {
+    throw new Error("项目列表不完整，没有得到全部未归档项目。")
+  }
+  return items
+}
+
 export function createProject(input: { slug: string; title: string; summary?: string }) {
   return apiSend<Project>("/api/v1/projects", "POST", {
     slug: input.slug,

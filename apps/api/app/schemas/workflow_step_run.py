@@ -162,6 +162,9 @@ class WorkspaceInstanceItem(BaseModel):
     definition_slug: str
     definition_version: int
     created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    updated_at: datetime
 
 
 class WorkspaceInstanceListResponse(BaseModel):
