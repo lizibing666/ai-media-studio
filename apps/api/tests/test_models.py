@@ -24,6 +24,10 @@ EXPECTED_TABLES = {
     "artifact_versions",
     "review_records",
     "workflow_step_run_lease_events",
+    "shot_breakdowns",
+    "script_shots",
+    "shot_material_requirements",
+    "shot_asset_links",
 }
 
 DEFERRED_TABLES = {
