@@ -2,16 +2,20 @@
 import { computed, onMounted, ref, watch } from "vue"
 import { RouterLink, useRoute, useRouter } from "vue-router"
 import { ApiError } from "../api/client"
-import { assetFileUrl, listAssets, listIdeas, type AssetRecord, type ContentIdea } from "../api/resources"
+import { assetFileUrl, listAssets, listIdeas, readImageStatus, type AssetRecord, type ContentIdea } from "../api/resources"
 import {
   addShot,
   createShotBreakdown,
   deleteShot,
   getShotBreakdown,
+  getShotImageGeneration,
   linkShotAsset,
   reorderShots,
+  retryImageGeneration,
+  startShotImageGeneration,
   unlinkShotAsset,
   updateShot,
+  type ImageGenerationTask,
   type ScriptShot,
   type ShotBreakdown,
 } from "../api/shots"
@@ -22,7 +26,7 @@ import EmptyState from "../components/ui/EmptyState.vue"
 import ErrorState from "../components/ui/ErrorState.vue"
 import LoadingState from "../components/ui/LoadingState.vue"
 import StatusBadge from "../components/ui/StatusBadge.vue"
-import { requirementStatusLabel } from "../labels"
+import { imageGenerationStatusLabel, requirementStatusLabel } from "../labels"
 import { useProjects } from "../state/projects"
 import { createRequestGuard } from "../state/requestGuard"
 
@@ -44,6 +48,11 @@ const replaceOpen = ref(false)
 const deleteOpen = ref(false)
 const addOpen = ref(false)
 const pickAssetId = ref("")
+const generation = ref<ImageGenerationTask | null>(null)
+const imageConfigured = ref(false)
+const imageModel = ref("")
+const regenerateOpen = ref(false)
+const unknownRetryOpen = ref(false)
 const draft = ref({
   narration: "",
   visual_description: "",
@@ -74,7 +83,15 @@ const linkableAssets = computed(() =>
 )
 
 function explain(caught: unknown) {
-  if (caught instanceof ApiError) return `${caught.message} 已重新读取服务器数据。`
+  if (caught instanceof ApiError) {
+    const mapped: Record<string, string> = {
+      image_not_configured: "图片生成尚未配置，未调用供应商。",
+      image_generation_retry_blocked: "上次供应商结果不明确。确认后才会再次调用，避免重复付费。",
+      image_generation_retry_limit: "这个生成任务已达到重试上限。",
+      image_generation_confirm_required: "当前镜头已有生成结果。确认后才会再次调用供应商。",
+    }
+    return `${mapped[caught.code] || caught.message} 已重新读取服务器数据。`
+  }
   return "网络异常，已清除当前页面上的旧数据。"
 }
 
@@ -151,6 +168,36 @@ async function loadBreakdown(token: number) {
   }
 }
 
+async function loadImageStatus(token: number) {
+  try {
+    const status = await readImageStatus()
+    if (!pageGuard.active(token)) return
+    imageConfigured.value = status.configured
+    imageModel.value = status.model
+  } catch {
+    if (!pageGuard.active(token)) return
+    imageConfigured.value = false
+    imageModel.value = ""
+  }
+}
+
+async function loadGeneration(token: number) {
+  generation.value = null
+  if (!selectedId.value) return
+  try {
+    const result = await getShotImageGeneration(selectedId.value)
+    if (!pageGuard.active(token)) return
+    generation.value = result
+  } catch (caught) {
+    if (!pageGuard.active(token)) return
+    if (caught instanceof ApiError && caught.status === 404) {
+      generation.value = null
+      return
+    }
+    throw caught
+  }
+}
+
 async function loadAssets(token: number) {
   assets.value = []
   if (!projectId.value) return
@@ -191,6 +238,8 @@ async function load() {
     await loadScripts(token)
     await loadBreakdown(token)
     await loadAssets(token)
+    await loadImageStatus(token)
+    await loadGeneration(token)
     if (!pageGuard.active(token)) return
     await syncQuery()
   } catch (caught) {
@@ -207,6 +256,7 @@ async function reloadBreakdown() {
   try {
     await loadBreakdown(token)
     await loadAssets(token)
+    await loadGeneration(token)
     await syncQuery()
   } catch (caught) {
     notice.value = explain(caught)
@@ -355,10 +405,55 @@ async function unlinkSelected(assetId: string) {
   })
 }
 
+async function generateSelected(confirmRegenerate = false) {
+  if (!selected.value || busy.value) return
+  const shotId = selected.value.id
+  regenerateOpen.value = false
+  await runAction(async () => {
+    try {
+      generation.value = await startShotImageGeneration(shotId, { confirm_regenerate: confirmRegenerate })
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.code === "image_generation_confirm_required") {
+        regenerateOpen.value = true
+        notice.value = "当前镜头已有生成结果。确认后才会再次调用供应商。"
+        return
+      }
+      throw caught
+    }
+    await reloadBreakdown()
+    if (generation.value?.status === "succeeded") notice.value = "图片已生成并关联到当前镜头，尚未提交审核。"
+    else if (generation.value?.status === "failed") notice.value = generation.value.error_message || "图片生成失败。"
+    else notice.value = "图片生成任务已提交。"
+  })
+}
+
+async function retrySelected(confirmUnknown = false) {
+  if (!generation.value || busy.value) return
+  const taskId = generation.value.id
+  unknownRetryOpen.value = false
+  await runAction(async () => {
+    try {
+      generation.value = await retryImageGeneration(taskId, { confirm_unknown_result: confirmUnknown })
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.code === "image_generation_retry_blocked") {
+        unknownRetryOpen.value = true
+        notice.value = "上次供应商结果不明确。确认后才会再次调用，避免重复付费。"
+        return
+      }
+      throw caught
+    }
+    await reloadBreakdown()
+    if (generation.value?.status === "succeeded") notice.value = "图片已生成并关联到当前镜头，尚未提交审核。"
+    else if (generation.value?.status === "failed") notice.value = generation.value.error_message || "图片生成失败。"
+  })
+}
+
 function pickShot(shot: ScriptShot) {
   selectedId.value = shot.id
   fillDraft(shot)
-  void syncQuery()
+  generation.value = null
+  const token = pageGuard.next()
+  void loadGeneration(token).then(() => syncQuery())
 }
 
 onMounted(load)
@@ -389,7 +484,11 @@ watch(scriptId, (current, previous) => {
     <ErrorState v-else-if="error" :message="error" @retry="load" />
     <template v-else>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-      <p class="fine-print">只对已审核通过的脚本拆镜头。本页不调用图片生成，素材来自已上传图片。</p>
+      <p class="fine-print">
+        只对已审核通过的脚本拆镜头。可按镜头生成图片，也可继续手动上传和关联。生成成功后需人工审核，不会自动进入成片。
+        <template v-if="imageConfigured">当前图片模型：{{ imageModel }}。</template>
+        <template v-else>图片生成尚未配置，未配置时不会调用供应商。</template>
+      </p>
       <div class="toolbar">
         <label>
           项目
@@ -492,10 +591,43 @@ watch(scriptId, (current, previous) => {
             </p>
             <p class="body-text">{{ selected.requirement.visual_description }}</p>
             <p class="fine-print">提示词：{{ selected.requirement.image_prompt }}</p>
+            <h3>AI 图片生成</h3>
+            <p v-if="generation" class="fine-print">
+              任务状态：
+              <StatusBadge
+                :status="generation.status"
+                :label="imageGenerationStatusLabel[generation.status] || generation.status"
+              />
+              · 已调用供应商 {{ generation.provider_call_count }} 次 · 重试 {{ generation.retry_count }} / 3
+            </p>
+            <p v-if="generation?.status === 'failed'" class="notice" role="status">
+              {{ generation.error_message || "图片生成失败。" }}
+            </p>
+            <p v-else-if="generation?.status === 'succeeded'" class="fine-print">
+              已生成素材并关联到当前镜头。请到素材管理提交审核，系统不会自动通过。
+            </p>
+            <div class="dialog-actions">
+              <button
+                type="button"
+                class="primary"
+                :disabled="busy || !imageConfigured || generation?.status === 'queued' || generation?.status === 'running'"
+                @click="generation?.status === 'succeeded' ? (regenerateOpen = true) : generateSelected(false)"
+              >
+                {{ generation?.status === "succeeded" ? "再次生成" : "生成图片" }}
+              </button>
+              <button
+                v-if="generation?.can_retry"
+                type="button"
+                :disabled="busy"
+                @click="generation.retry_requires_confirmation ? (unknownRetryOpen = true) : retrySelected(false)"
+              >
+                安全重试
+              </button>
+            </div>
             <EmptyState
               v-if="selected.requirement.linked_assets.length === 0"
               title="尚未关联素材"
-              detail="从本项目已上传图片中选择，关联后才能进入审核。"
+              detail="可生成图片，或从本项目已上传图片中选择。关联后才能进入审核。"
             />
             <ul v-else class="plain-list">
               <li v-for="asset in selected.requirement.linked_assets" :key="asset.id">
@@ -529,6 +661,22 @@ watch(scriptId, (current, previous) => {
         </div>
       </template>
     </template>
+    <ConfirmDialog
+      :open="regenerateOpen"
+      title="再次生成图片"
+      message="再次生成会调用付费接口。确认后才会开始新的生成任务。"
+      confirm-label="确认再次生成"
+      @cancel="regenerateOpen = false"
+      @confirm="generateSelected(true)"
+    />
+    <ConfirmDialog
+      :open="unknownRetryOpen"
+      title="确认再次调用供应商"
+      message="上次请求结果不明确，可能已经产生费用。确认后才会再次调用供应商。"
+      confirm-label="确认重试"
+      @cancel="unknownRetryOpen = false"
+      @confirm="retrySelected(true)"
+    />
     <ConfirmDialog
       :open="replaceOpen"
       title="重新拆分镜头"

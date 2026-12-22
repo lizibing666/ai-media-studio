@@ -174,6 +174,10 @@ describe("shot management", () => {
       if (url.includes("/projects/project-1/assets")) {
         return json({ items: [asset], total: 1, page: 1, page_size: 100 })
       }
+      if (url.includes("/ai/image-status")) return json({ configured: false, provider: "placeholder", model: "" })
+      if (url.includes("/image-generations")) {
+        return json({ detail: { code: "image_generation_not_found", message: "missing" } }, 404)
+      }
       if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
       if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
       return json({ items: [], total: 0, page: 1, page_size: 20 })
@@ -182,6 +186,9 @@ describe("shot management", () => {
     expect(wrapper.text()).toContain("清晨码头全景")
     expect(wrapper.text()).toContain("码头全景图")
     expect(wrapper.text()).toContain("待关联")
+    expect(wrapper.text()).toContain("图片生成尚未配置")
+    const generate = wrapper.findAll("button").find((item) => item.text() === "生成图片")
+    expect(generate?.attributes("disabled")).toBeDefined()
     const area = wrapper.findAll("textarea").find((item) => (item.element as HTMLTextAreaElement).value === "清晨码头全景")
     expect(area).toBeTruthy()
     await area!.setValue("人工改过的码头")
@@ -227,6 +234,10 @@ describe("shot management", () => {
       if (url.includes("/projects/project-1/assets")) {
         return json({ items: [asset], total: 1, page: 1, page_size: 100 })
       }
+      if (url.includes("/ai/image-status")) return json({ configured: false, provider: "placeholder", model: "" })
+      if (url.includes("/image-generations")) {
+        return json({ detail: { code: "image_generation_not_found", message: "missing" } }, 404)
+      }
       if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
       if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
       return json({ items: [], total: 0, page: 1, page_size: 20 })
@@ -259,6 +270,10 @@ describe("shot management", () => {
       if (url.includes("/shot-breakdown")) return json({ detail: { code: "shot_breakdown_not_found", message: "missing" } }, 404)
       if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
       if (url.includes("/projects/project-1/assets")) return json({ items: [], total: 0, page: 1, page_size: 100 })
+      if (url.includes("/ai/image-status")) return json({ configured: false, provider: "placeholder", model: "" })
+      if (url.includes("/image-generations")) {
+        return json({ detail: { code: "image_generation_not_found", message: "missing" } }, 404)
+      }
       if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
       return json({ items: [], total: 0, page: 1, page_size: 20 })
     })
@@ -270,5 +285,92 @@ describe("shot management", () => {
     await flushPromises()
     for (let i = 0; i < 16; i += 1) await flushPromises()
     expect(wrapper.text()).toContain("还没有镜头")
+  })
+
+  it("starts image generation and keeps manual linking", async () => {
+    let current = breakdown()
+    let generated = false
+    stub((url, init) => {
+      const method = init?.method || "GET"
+      if (url.includes("/shot-breakdown") && method === "GET") return json(current)
+      if (url.includes("/ai/image-status")) {
+        return json({ configured: true, provider: "volcengine", model: "doubao-seedream-5-0-flash-260915" })
+      }
+      if (url.includes("/shots/shot-1/image-generations") && method === "GET") {
+        if (!generated) return json({ detail: { code: "image_generation_not_found", message: "missing" } }, 404)
+        return json({
+          id: "task-1",
+          shot_id: "shot-1",
+          project_id: "project-1",
+          content_idea_id: "idea-1",
+          status: "succeeded",
+          prompt: "清晨码头，薄雾，写实",
+          provider: "volcengine",
+          model: "doubao-seedream-5-0-flash-260915",
+          image_count: 1,
+          asset_id: "asset-1",
+          error_code: null,
+          error_message: null,
+          retry_count: 0,
+          provider_call_count: 1,
+          can_retry: false,
+          retry_requires_confirmation: false,
+          started_at: "2026-12-22T00:00:00Z",
+          finished_at: "2026-12-22T00:00:01Z",
+          created_at: "2026-12-22T00:00:00Z",
+          updated_at: "2026-12-22T00:00:01Z",
+        })
+      }
+      if (url.includes("/shots/shot-1/image-generations") && method === "POST") {
+        generated = true
+        current = breakdown(
+          shot({
+            requirement: {
+              ...shot().requirement,
+              status: "linked",
+              linked_assets: [
+                {
+                  id: "asset-1",
+                  logical_name: "shot-01-ai",
+                  preview_available: true,
+                  review_status: null,
+                  shot_key: "shot-01",
+                },
+              ],
+            },
+          }),
+        )
+        return json({
+          id: "task-1",
+          shot_id: "shot-1",
+          status: "succeeded",
+          asset_id: "asset-1",
+          error_message: null,
+          provider_call_count: 1,
+          retry_count: 0,
+          can_retry: false,
+          retry_requires_confirmation: false,
+        })
+      }
+      if (url.includes("/content-ideas/idea-1/artifact-versions")) {
+        return json({ items: [script], total: 1, page: 1, page_size: 100 })
+      }
+      if (url.includes("/projects/project-1/assets")) {
+        return json({ items: generated ? [{ ...asset, logical_name: "shot-01-ai", origin: "generate" }] : [asset], total: 1, page: 1, page_size: 100 })
+      }
+      if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
+      if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
+      return json({ items: [], total: 0, page: 1, page_size: 20 })
+    })
+    const wrapper = await open("/shots?idea=idea-1&script=script-1")
+    expect(wrapper.text()).toContain("生成图片")
+    expect(wrapper.text()).toContain("关联素材")
+    const generate = wrapper.findAll("button").find((item) => item.text() === "生成图片")
+    await generate!.trigger("click")
+    await flushPromises()
+    for (let i = 0; i < 12; i += 1) await flushPromises()
+    expect(wrapper.text()).toContain("图片已生成并关联到当前镜头，尚未提交审核。")
+    expect(wrapper.text()).toContain("已生成")
+    expect(wrapper.text()).toContain("shot-01-ai")
   })
 })

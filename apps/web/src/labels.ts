@@ -47,6 +47,13 @@ export const requirementStatusLabel: Record<string, string> = {
   rejected: "需修改",
 }
 
+export const imageGenerationStatusLabel: Record<string, string> = {
+  queued: "排队中",
+  running: "生成中",
+  succeeded: "已生成",
+  failed: "生成失败",
+}
+
 export function statusTone(status: string): "ok" | "warn" | "danger" | "info" | "neutral" {
   if (status === "active" || status === "succeeded" || status === "accepted") return "ok"
   if (status === "running" || status === "submitted") return "info"
