@@ -1,13 +1,23 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue"
+import { computed, onMounted, onUnmounted, ref, watch } from "vue"
 import { RouterLink, useRoute } from "vue-router"
 import { ApiError } from "../api/client"
+
+const lostLeaseCodes = new Set([
+  "lease_expired",
+  "deadline_exceeded",
+  "lease_lost",
+  "lease_required",
+  "workflow_step_run_transition",
+  "workflow_instance_closed",
+])
 import {
   cancelInstance,
   claimStep,
   createArtifactVersion,
   failStep,
   getExecution,
+  heartbeatStep,
   listAllArtifacts,
   listReviews,
   retryStep,
@@ -17,6 +27,7 @@ import {
   succeedStep,
   type ArtifactVersion,
   type ExecutionView,
+  type LeaseGrant,
   type ReviewRecord,
   type StepExecution,
 } from "../api/workflows"
@@ -36,6 +47,8 @@ const error = ref("")
 const notice = ref("")
 const resultText = ref("")
 const failureText = ref("")
+const leases = ref<Record<string, LeaseGrant>>({})
+let heartbeatTimer: number | null = null
 
 const artifactStatus: Record<ArtifactVersion["status"], string> = {
   draft: "草稿",
@@ -134,6 +147,48 @@ function leaveProject() {
   execution.value = null
   artifacts.value = []
   reviews.value = {}
+  leases.value = {}
+  stopHeartbeat()
+}
+
+function stopHeartbeat() {
+  if (heartbeatTimer !== null) {
+    window.clearInterval(heartbeatTimer)
+    heartbeatTimer = null
+  }
+}
+
+function rememberLease(runId: string, lease: LeaseGrant | null | undefined) {
+  if (!lease) return
+  leases.value = { ...leases.value, [runId]: lease }
+  scheduleHeartbeat()
+}
+
+function forgetLease(runId: string) {
+  const next = { ...leases.value }
+  delete next[runId]
+  leases.value = next
+  if (!Object.keys(next).length) stopHeartbeat()
+}
+
+function scheduleHeartbeat() {
+  stopHeartbeat()
+  const active = Object.values(leases.value)
+  if (!active.length) return
+  const seconds = Math.min(...active.map((item) => item.heartbeat_interval_seconds || 30))
+  heartbeatTimer = window.setInterval(() => {
+    for (const [runId, lease] of Object.entries(leases.value)) {
+      void heartbeatStep(runId, lease).catch((caught: unknown) => {
+        if (!(caught instanceof ApiError) || !lostLeaseCodes.has(caught.code)) return
+        if (pageGuard.mounted && leases.value[runId] === lease) forgetLease(runId)
+      })
+    }
+  }, Math.max(seconds, 5) * 1000)
+}
+
+function proofFor(runId: string) {
+  const lease = leases.value[runId]
+  return lease ? { generation: lease.generation, token: lease.token } : null
 }
 
 function actionKey(project: string, instance: string, target: string) {
@@ -209,20 +264,20 @@ async function load() {
   }
 }
 
-async function runAction(
+async function runAction<T>(
   project: string,
   instance: string,
   target: string,
-  action: () => Promise<unknown>,
-  commit?: () => void,
+  action: () => Promise<T>,
+  commit?: (result: T) => void,
   conflictNotice = "节点正在被其他操作领取，已重新读取服务器状态。",
 ) {
   const token = beginAction(project, instance, target)
   if (token === null) return
   try {
-    await action()
+    const result = await action()
     if (!actionCurrent(project, instance, target, token)) return
-    commit?.()
+    commit?.(result)
     await load()
   } catch (caught) {
     if (!actionCurrent(project, instance, target, token)) return
@@ -297,7 +352,8 @@ function begin(step: StepExecution) {
   const run = latestRun(step)
   if (!run) return Promise.resolve()
   const runId = run.id
-  return runAction(project, instance, `run:${runId}`, () => startStep(runId))
+  return runAction(project, instance, `run:${runId}`, () => startStep(runId),
+    (started) => rememberLease(runId, started.lease))
 }
 
 function succeed(step: StepExecution) {
@@ -308,8 +364,9 @@ function succeed(step: StepExecution) {
   if (!run) return Promise.resolve()
   const runId = run.id
   const body = resultText.value
-  return runAction(project, instance, `run:${runId}`, () => succeedStep(runId, body), () => {
+  return runAction(project, instance, `run:${runId}`, () => succeedStep(runId, body, proofFor(runId)), () => {
     if (resultText.value === body) resultText.value = ""
+    forgetLease(runId)
   })
 }
 
@@ -324,8 +381,9 @@ function fail(step: StepExecution) {
   }
   const runId = run.id
   const message = failureText.value.trim()
-  return runAction(project, instance, `run:${runId}`, () => failStep(runId, message), () => {
+  return runAction(project, instance, `run:${runId}`, () => failStep(runId, message, proofFor(runId)), () => {
     if (failureText.value.trim() === message) failureText.value = ""
+    forgetLease(runId)
   })
 }
 
@@ -376,6 +434,10 @@ watch(projectId, () => {
 })
 
 onMounted(load)
+onUnmounted(() => {
+  leases.value = {}
+  stopHeartbeat()
+})
 </script>
 
 <template>
@@ -440,6 +502,13 @@ onMounted(load)
             </label>
             <button type="button" @click="succeed(step)">标记成功</button>
             <button type="button" @click="fail(step)">标记失败</button>
+            <p v-if="latestRun(step)?.lease_required" class="fine-print">
+              租约到期 {{ stamp(latestRun(step)?.lease_expires_at || null) }}
+              · 截止 {{ stamp(latestRun(step)?.deadline_at || null) }}
+            </p>
+            <p v-if="latestRun(step)?.lease_required && !leases[latestRun(step)?.id || '']" class="fine-print">
+              当前页面没有这次执行的凭证。刷新后需要等待租约到期回收，或使用人工恢复。
+            </p>
           </div>
           <div v-else-if="step.phase === 'blocked'" class="step-actions">
             <p>前序或当前节点失败后不能继续后面的节点。可以手动重新领取这一节点。</p>

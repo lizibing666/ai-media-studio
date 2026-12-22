@@ -56,3 +56,8 @@ storage/assets/*
 
 # Local review archives in the repository root only.
 /*.zip
+
+# Local visual acceptance screenshots and dumps. Do not commit.
+.cursor-ui-final-acceptance/
+.cursor-ui01-visual/
+.cursor-ui02-visual/

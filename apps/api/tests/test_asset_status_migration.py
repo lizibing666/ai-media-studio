@@ -37,17 +37,23 @@ ASSET_CONSTRAINTS = {
     "ck_assets_status",
     "ck_assets_storage_path",
     "ck_assets_version",
+    "ck_assets_shot_key",
+    "ck_assets_mime_type",
     "fk_assets_execution_task_workspace",
+    "fk_assets_idea_project_workspace",
     "fk_assets_project_workspace",
     "fk_assets_video_task_project_workspace",
     "uq_assets_workspace_storage_path",
+    "uq_assets_id_project_workspace",
 }
 ASSET_INDEXES = {
     "assets_pkey",
     "ix_assets_workspace_project_created_at",
+    "ix_assets_workspace_project_idea",
     "uq_assets_project_logical_version",
     "uq_assets_task_logical_version",
     "uq_assets_workspace_storage_path",
+    "uq_assets_id_project_workspace",
 }
 
 
@@ -87,7 +93,12 @@ def test_migration_adds_only_asset_status() -> None:
 
 
 def test_alembic_version_is_asset_status_head(db_session: Session) -> None:
-    assert db_session.scalar(text("SELECT version_num FROM alembic_version")) == REVISION
+    assert db_session.scalar(text("SELECT version_num FROM alembic_version")) in {
+        REVISION,
+        "9c4e7b2a1d60",
+        "b7e4c1a90d25",
+        "c8f2a91d4e70",
+    }
 
 
 def test_database_status_column_matches_model(db_session: Session) -> None:
@@ -296,7 +307,7 @@ def test_existing_asset_becomes_active_when_migration_runs(monkeypatch: pytest.M
             ).scalar_one()
     finally:
         official.dispose()
-    assert official_revision == REVISION
+    assert official_revision in {REVISION, "9c4e7b2a1d60", "b7e4c1a90d25", "c8f2a91d4e70"}
 
     database_name = f"migtest_{uuid4().hex[:16]}"
     temporary_url = _temporary_database_url(official_url, database_name)

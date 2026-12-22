@@ -155,18 +155,55 @@ def _rollback(session: Session) -> None:
     session.info.pop(_STATE_KEY, None)
 
 
-def lock_project(session: Session, workspace_id: UUID, project_id: UUID) -> Project:
+def _lock_project(
+    session: Session,
+    workspace_id: UUID,
+    project_id: UUID,
+    *,
+    reject_archived: bool,
+) -> Project:
     if _already_held(session, "project", project_id):
         project = _lock_project_row(session, workspace_id, project_id)
-        if project.status == "archived":
+        if reject_archived and project.status == "archived":
             raise WorkflowProjectArchivedError
         return project
     _prepare_single(session, "project", project_id)
     project = _lock_project_row(session, workspace_id, project_id)
     _remember_single(session, "project", project_id)
-    if project.status == "archived":
+    if reject_archived and project.status == "archived":
         raise WorkflowProjectArchivedError
     return project
+
+
+def lock_project(session: Session, workspace_id: UUID, project_id: UUID) -> Project:
+    return _lock_project(session, workspace_id, project_id, reject_archived=True)
+
+
+def lock_project_for_cleanup(session: Session, workspace_id: UUID, project_id: UUID) -> Project:
+    """Lock a project for lease cleanup. Archived projects stay locked and are returned."""
+
+    return _lock_project(session, workspace_id, project_id, reject_archived=False)
+
+
+def _lock_content_idea(
+    session: Session,
+    workspace_id: UUID,
+    project_id: UUID,
+    idea_id: UUID,
+    *,
+    reject_archived: bool,
+) -> ContentIdea:
+    if _already_held(session, "content_idea", idea_id):
+        idea = _lock_idea_row(session, workspace_id, project_id, idea_id)
+        if reject_archived and idea.status == "archived":
+            raise WorkflowIdeaArchivedError
+        return idea
+    _prepare_single(session, "content_idea", idea_id)
+    idea = _lock_idea_row(session, workspace_id, project_id, idea_id)
+    _remember_single(session, "content_idea", idea_id)
+    if reject_archived and idea.status == "archived":
+        raise WorkflowIdeaArchivedError
+    return idea
 
 
 def lock_content_idea(
@@ -175,17 +212,22 @@ def lock_content_idea(
     project_id: UUID,
     idea_id: UUID,
 ) -> ContentIdea:
-    if _already_held(session, "content_idea", idea_id):
-        idea = _lock_idea_row(session, workspace_id, project_id, idea_id)
-        if idea.status == "archived":
-            raise WorkflowIdeaArchivedError
-        return idea
-    _prepare_single(session, "content_idea", idea_id)
-    idea = _lock_idea_row(session, workspace_id, project_id, idea_id)
-    _remember_single(session, "content_idea", idea_id)
-    if idea.status == "archived":
-        raise WorkflowIdeaArchivedError
-    return idea
+    return _lock_content_idea(
+        session, workspace_id, project_id, idea_id, reject_archived=True
+    )
+
+
+def lock_content_idea_for_cleanup(
+    session: Session,
+    workspace_id: UUID,
+    project_id: UUID,
+    idea_id: UUID,
+) -> ContentIdea:
+    """Lock an idea for lease cleanup. Archived ideas stay locked and are returned."""
+
+    return _lock_content_idea(
+        session, workspace_id, project_id, idea_id, reject_archived=False
+    )
 
 
 def lock_workflow_definition(
@@ -272,6 +314,41 @@ def lock_instance_chain(
         raise WorkflowInstanceNotFoundError
     project = lock_project(session, workspace_id, found.project_id)
     idea = lock_content_idea(
+        session,
+        workspace_id,
+        project.id,
+        found.content_idea_id,
+    )
+    instance = lock_workflow_instance(session, workspace_id, instance_id)
+    if instance.project_id != project.id or instance.content_idea_id != idea.id:
+        raise WorkflowInstanceNotFoundError
+    return project, idea, instance
+
+
+def lock_instance_chain_for_cleanup(
+    session: Session,
+    workspace_id: UUID,
+    instance_id: UUID,
+) -> tuple[Project, ContentIdea, WorkflowInstance]:
+    """Lock project, idea, then instance without rejecting archived rows.
+
+    The rank and row locks match ``lock_instance_chain``. Only the archive
+    rejection is skipped, and only for the cleanup path.
+    """
+
+    found = session.execute(
+        select(
+            WorkflowInstance.project_id,
+            WorkflowInstance.content_idea_id,
+        ).where(
+            WorkflowInstance.id == instance_id,
+            WorkflowInstance.workspace_id == workspace_id,
+        )
+    ).first()
+    if found is None:
+        raise WorkflowInstanceNotFoundError
+    project = lock_project_for_cleanup(session, workspace_id, found.project_id)
+    idea = lock_content_idea_for_cleanup(
         session,
         workspace_id,
         project.id,

@@ -1,5 +1,6 @@
 """Artifact version payloads. Version and parent are assigned by the service."""
 
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -11,6 +12,7 @@ ArtifactType = Literal[
     "script",
     "storyboard",
     "voiceover_script",
+    "shot_image",
 ]
 ContentFormat = Literal["markdown", "plain_text", "json"]
 
@@ -46,11 +48,37 @@ class ArtifactVersionResponse(BaseModel):
     title: str
     content_format: ContentFormat | None
     body: str | None
+    asset_id: UUID | None = None
     status: Literal["draft", "submitted", "accepted", "rejected"]
+    created_at: datetime
+    updated_at: datetime
 
 
 class ArtifactVersionListResponse(BaseModel):
     items: list[ArtifactVersionResponse]
+    total: int
+    page: int
+    page_size: int
+
+
+class ReviewQueueItem(BaseModel):
+    id: UUID
+    project_id: UUID
+    project_title: str
+    content_idea_id: UUID
+    idea_title: str
+    version: int
+    artifact_type: ArtifactType
+    artifact_key: str
+    title: str
+    asset_id: UUID | None = None
+    status: Literal["submitted"]
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReviewQueueListResponse(BaseModel):
+    items: list[ReviewQueueItem]
     total: int
     page: int
     page_size: int

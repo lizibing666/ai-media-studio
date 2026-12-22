@@ -1,96 +1,298 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue"
-import { RouterLink } from "vue-router"
+import { computed, onMounted, ref, watch } from "vue"
+import { RouterLink, useRouter } from "vue-router"
 import { ApiError } from "../api/client"
-import { archiveProject, createProject, listIdeas } from "../api/resources"
-import { listArtifacts, listWorkflowInstances, type ArtifactVersion, type WorkspaceInstanceItem } from "../api/workflows"
-import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
-import DataTable from "../components/ui/DataTable.vue"
+import { createProject, listAllProjects, listAssets, type Project } from "../api/resources"
+import {
+  listReviewQueue,
+  listWorkflowInstances,
+  type ReviewQueueItem,
+  type WorkspaceInstanceItem,
+} from "../api/workflows"
 import EmptyState from "../components/ui/EmptyState.vue"
 import ErrorState from "../components/ui/ErrorState.vue"
 import LoadingState from "../components/ui/LoadingState.vue"
+import Modal from "../components/ui/Modal.vue"
 import StatCard from "../components/ui/StatCard.vue"
 import StatusBadge from "../components/ui/StatusBadge.vue"
-import { artifactStatusLabel, instanceStatusLabel, projectStatusLabel } from "../labels"
+import { instanceStatusLabel } from "../labels"
 import { useProjects } from "../state/projects"
 import { createRequestGuard } from "../state/requestGuard"
 
-interface RecentArtifact extends ArtifactVersion {
-  ideaTitle: string
+type CardState = "ready" | "loading" | "error" | "empty"
+
+interface ActivityItem {
+  id: string
+  title: string
+  detail: string
+  at: string
+  status: string
+  statusLabel: string
+  to: string
 }
 
+const router = useRouter()
 const { projects, projectTotal, projectId, projectsError, ensure, choose } = useProjects()
-const loading = ref(true)
-const error = ref("")
-const notice = ref("")
-const instances = ref<WorkspaceInstanceItem[]>([])
-const instanceTotal = ref(0)
-const pendingCount = ref<number | null>(null)
-const pendingPartial = ref(false)
-const recentArtifacts = ref<RecentArtifact[]>([])
+
+const workflowCard = ref<{ state: CardState; value: string; detail: string; message: string }>({
+  state: "loading",
+  value: "",
+  detail: "口径：工作流实例 status=succeeded 的列表总数",
+  message: "",
+})
+const pendingCard = ref<{ state: CardState; value: string; detail: string; message: string }>({
+  state: "loading",
+  value: "",
+  detail: "口径：全工作区成果 status=submitted 的队列总数",
+  message: "",
+})
+const filmCard = ref<{ state: CardState; value: string; detail: string; message: string }>({
+  state: "loading",
+  value: "",
+  detail: "口径：各项目素材 kind=video 且 status=active 的登记总数",
+  message: "",
+})
+
+const queue = ref<ReviewQueueItem[]>([])
+const queueTotal = ref(0)
+const queueState = ref<CardState>("loading")
+const queueError = ref("")
+
+const activity = ref<ActivityItem[]>([])
+const activityState = ref<CardState>("loading")
+const activityError = ref("")
+
+const projectRows = ref<Project[]>([])
+const projectState = ref<CardState>("loading")
+const projectError = ref("")
+
+const createOpen = ref(false)
 const slug = ref("")
 const title = ref("")
 const summary = ref("")
+const notice = ref("")
 const busy = ref(false)
-const archiveTarget = ref("")
-const pageGuard = createRequestGuard()
 
-const recentInstances = () => instances.value.slice(0, 5)
+const workflowGuard = createRequestGuard()
+const pendingGuard = createRequestGuard()
+const filmGuard = createRequestGuard()
+const queueGuard = createRequestGuard()
+const activityGuard = createRequestGuard()
+const projectGuard = createRequestGuard()
+const createGuard = createRequestGuard()
+
+const currentProject = computed(() => projects.value.find((item) => item.id === projectId.value) || null)
 
 function explain(caught: unknown) {
-  if (caught instanceof ApiError) return `${caught.message} 已重新读取服务器数据。`
-  return "网络异常，已清除当前页面上的旧数据。"
+  if (caught instanceof ApiError) return caught.message
+  return "网络异常，没有得到服务器数据。"
 }
 
-async function scanProject(id: string) {
-  if (!id) return { pending: null as number | null, partial: false, recent: [] as RecentArtifact[] }
-  const ideas = await listIdeas(id, 1, 20)
-  const collected: RecentArtifact[] = []
-  let pending = 0
-  let partial = ideas.total > ideas.items.length
-  for (const idea of ideas.items) {
-    const page = await listArtifacts(idea.id)
-    if ((page.total ?? page.items.length) > page.items.length) partial = true
-    for (const item of page.items) {
-      if (item.status === "submitted") pending += 1
-      collected.push({ ...item, ideaTitle: idea.title })
+function instanceTime(item: WorkspaceInstanceItem) {
+  return item.finished_at || item.updated_at || item.started_at || item.created_at
+}
+
+function formatTime(value: string) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString("zh-CN", { hour12: false })
+}
+
+async function loadWorkflowCard() {
+  const token = workflowGuard.next()
+  workflowCard.value = { ...workflowCard.value, state: "loading", value: "", message: "" }
+  try {
+    const page = await listWorkflowInstances(1, 1, "succeeded")
+    if (!workflowGuard.active(token)) return
+    if (page.total === 0) {
+      workflowCard.value = {
+        state: "empty",
+        value: "",
+        detail: "口径：工作流实例 status=succeeded 的列表总数",
+        message: "暂无已完成工作流",
+      }
+      return
+    }
+    workflowCard.value = {
+      state: "ready",
+      value: String(page.total),
+      detail: "口径：工作流实例 status=succeeded 的列表总数",
+      message: "",
+    }
+  } catch (caught) {
+    if (!workflowGuard.active(token)) return
+    workflowCard.value = {
+      state: "error",
+      value: "",
+      detail: "口径：工作流实例 status=succeeded 的列表总数",
+      message: explain(caught),
     }
   }
-  return {
-    pending,
-    partial,
-    recent: collected.sort((left, right) => right.version - left.version).slice(0, 5),
+}
+
+async function loadPendingCard() {
+  const token = pendingGuard.next()
+  pendingCard.value = { ...pendingCard.value, state: "loading", value: "", message: "" }
+  try {
+    const page = await listReviewQueue(1, 1)
+    if (!pendingGuard.active(token)) return
+    if (page.total === 0) {
+      pendingCard.value = {
+        state: "empty",
+        value: "",
+        detail: "口径：全工作区成果 status=submitted 的队列总数",
+        message: "暂无待审核内容",
+      }
+      return
+    }
+    pendingCard.value = {
+      state: "ready",
+      value: String(page.total),
+      detail: "口径：全工作区成果 status=submitted 的队列总数",
+      message: "",
+    }
+  } catch (caught) {
+    if (!pendingGuard.active(token)) return
+    pendingCard.value = {
+      state: "error",
+      value: "",
+      detail: "口径：全工作区成果 status=submitted 的队列总数",
+      message: explain(caught),
+    }
   }
 }
 
-async function load() {
-  const token = pageGuard.next()
-  loading.value = true
-  error.value = ""
+async function loadFilmCard() {
+  const token = filmGuard.next()
+  filmCard.value = { ...filmCard.value, state: "loading", value: "", message: "" }
+  try {
+    const listed = await listAllProjects()
+    if (!filmGuard.active(token)) return
+    let total = 0
+    for (const project of listed) {
+      const assets = await listAssets(project.id, 1, 1, "video", "active")
+      if (!filmGuard.active(token)) return
+      total += assets.total
+    }
+    if (!filmGuard.active(token)) return
+    if (total === 0) {
+      filmCard.value = {
+        state: "empty",
+        value: "",
+        detail: "口径：各项目素材 kind=video 且 status=active 的登记总数",
+        message: "暂无已登记成片",
+      }
+      return
+    }
+    filmCard.value = {
+      state: "ready",
+      value: String(total),
+      detail: "口径：各项目素材 kind=video 且 status=active 的登记总数",
+      message: "",
+    }
+  } catch (caught) {
+    if (!filmGuard.active(token)) return
+    filmCard.value = {
+      state: "error",
+      value: "",
+      detail: "口径：各项目素材 kind=video 且 status=active 的登记总数",
+      message: caught instanceof Error && !(caught instanceof ApiError)
+        ? caught.message
+        : explain(caught),
+    }
+  }
+}
+
+async function loadQueue() {
+  const token = queueGuard.next()
+  queueState.value = "loading"
+  queueError.value = ""
+  try {
+    const page = await listReviewQueue(1, 8)
+    if (!queueGuard.active(token)) return
+    queue.value = page.items
+    queueTotal.value = page.total
+    queueState.value = page.items.length === 0 ? "empty" : "ready"
+  } catch (caught) {
+    if (!queueGuard.active(token)) return
+    queue.value = []
+    queueTotal.value = 0
+    queueState.value = "error"
+    queueError.value = explain(caught)
+  }
+}
+
+async function loadActivity() {
+  const token = activityGuard.next()
+  activityState.value = "loading"
+  activityError.value = ""
+  try {
+    const [instances, reviews] = await Promise.all([
+      listWorkflowInstances(1, 20),
+      listReviewQueue(1, 20),
+    ])
+    if (!activityGuard.active(token)) return
+    const merged: ActivityItem[] = [
+      ...instances.items.map((item) => ({
+        id: `wf-${item.id}`,
+        title: item.idea_title,
+        detail: `${item.project_title} · ${item.definition_title}`,
+        at: instanceTime(item),
+        status: item.status,
+        statusLabel: instanceStatusLabel[item.status] || item.status,
+        to: `/workflows/${item.id}`,
+      })),
+      ...reviews.items.map((item) => ({
+        id: `rv-${item.id}`,
+        title: `${item.title} · v${item.version}`,
+        detail: `${item.project_title} · ${item.idea_title}`,
+        at: item.updated_at || item.created_at,
+        status: item.status,
+        statusLabel: "待审核",
+        to: `/reviews?project=${item.project_id}&artifact=${item.id}`,
+      })),
+    ]
+    merged.sort((left, right) => new Date(right.at).getTime() - new Date(left.at).getTime())
+    activity.value = merged.slice(0, 8)
+    activityState.value = activity.value.length === 0 ? "empty" : "ready"
+  } catch (caught) {
+    if (!activityGuard.active(token)) return
+    activity.value = []
+    activityState.value = "error"
+    activityError.value = explain(caught)
+  }
+}
+
+async function loadProjects() {
+  const token = projectGuard.next()
+  projectState.value = "loading"
+  projectError.value = ""
   try {
     await ensure()
-    if (!pageGuard.active(token)) return
-    const page = await listWorkflowInstances()
-    if (!pageGuard.active(token)) return
-    const scopedProject = projectId.value
-    const scanned = await scanProject(scopedProject)
-    if (!pageGuard.active(token) || scopedProject !== projectId.value) return
-    instances.value = page.items
-    instanceTotal.value = page.total
-    pendingCount.value = scanned.pending
-    pendingPartial.value = scanned.partial
-    recentArtifacts.value = scanned.recent
+    if (!projectGuard.active(token)) return
+    projectRows.value = projects.value
+    projectState.value = projects.value.length === 0 ? "empty" : "ready"
   } catch (caught) {
-    if (!pageGuard.active(token)) return
-    instances.value = []
-    instanceTotal.value = 0
-    pendingCount.value = null
-    pendingPartial.value = false
-    recentArtifacts.value = []
-    error.value = explain(caught)
-  } finally {
-    if (pageGuard.active(token)) loading.value = false
+    if (!projectGuard.active(token)) return
+    projectRows.value = []
+    projectState.value = "error"
+    projectError.value = projectsError.value || explain(caught)
   }
+}
+
+function reloadAll() {
+  notice.value = ""
+  void loadWorkflowCard()
+  void loadPendingCard()
+  void loadFilmCard()
+  void loadQueue()
+  void loadActivity()
+  void loadProjects()
+}
+
+function openCreate() {
+  createOpen.value = true
+  notice.value = ""
 }
 
 async function addProject() {
@@ -98,6 +300,7 @@ async function addProject() {
     notice.value = "请填写项目标识和标题。"
     return
   }
+  const token = createGuard.next()
   busy.value = true
   notice.value = ""
   try {
@@ -106,136 +309,159 @@ async function addProject() {
       title: title.value.trim(),
       summary: summary.value.trim(),
     })
+    if (!createGuard.active(token)) return
     slug.value = ""
     title.value = ""
     summary.value = ""
+    createOpen.value = false
     choose(created.id)
-    if (!pageGuard.mounted) return
-    await load()
+    reloadAll()
   } catch (caught) {
-    if (!pageGuard.mounted) return
+    if (!createGuard.active(token)) return
     notice.value = explain(caught)
-    await load()
   } finally {
-    if (pageGuard.mounted) busy.value = false
+    if (createGuard.active(token)) busy.value = false
   }
 }
 
-async function confirmArchive() {
-  const id = archiveTarget.value
-  archiveTarget.value = ""
-  if (!id || !pageGuard.mounted) return
-  busy.value = true
-  try {
-    await archiveProject(id)
-    if (!pageGuard.mounted) return
-    await load()
-  } catch (caught) {
-    if (!pageGuard.mounted) return
-    notice.value = explain(caught)
-    await load()
-  } finally {
-    if (pageGuard.mounted) busy.value = false
-  }
+async function openReview(item: ReviewQueueItem) {
+  choose(item.project_id)
+  await router.push({ path: "/reviews", query: { project: item.project_id, artifact: item.id } })
 }
 
-onMounted(load)
-watch(projectId, () => {
-  void load()
+onMounted(reloadAll)
+watch(projectId, (next, previous) => {
+  if (!previous || next === previous) return
+  reloadAll()
 })
 </script>
 
 <template>
   <section class="home">
-    <LoadingState v-if="loading" />
-    <ErrorState v-else-if="error" :message="error" @retry="load" />
-    <template v-else>
-      <p v-if="notice || projectsError" class="notice" role="status">{{ notice || projectsError }}</p>
-      <div class="metrics">
-        <StatCard label="项目" :value="String(projectTotal)" detail="来自项目列表总数" />
-        <StatCard label="工作流实例" :value="String(instanceTotal)" detail="来自实例列表总数" />
-        <StatCard
-          label="待审核成果"
-          :value="pendingCount === null ? '暂无' : String(pendingCount)"
-          :detail="pendingCount === null ? '当前没有可选项目' : pendingPartial ? '只统计已加载的选题和成果，不是全库总数' : '统计当前项目已加载的成果'"
-        />
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">工作台</p>
+        <h2>生产总览</h2>
+        <p class="summary">
+          当前项目：{{ currentProject ? currentProject.title : "尚未选择项目" }}。统计按卡片口径独立读取，一项失败不会清空整页。
+        </p>
       </div>
-
-      <div class="split">
-        <section class="panel">
-          <header class="panel-head">
-            <h2>项目</h2>
-            <span v-if="projectTotal > projects.length">已显示 {{ projects.length }} / {{ projectTotal }}</span>
-          </header>
-          <EmptyState v-if="projects.length === 0" title="还没有项目" detail="创建一个项目后，才能建立选题、工作流和成果。" />
-          <DataTable v-else>
-            <template #head>
-              <th>标题</th>
-              <th>标识</th>
-              <th>状态</th>
-              <th></th>
-            </template>
-            <tr v-for="project in projects" :key="project.id">
-              <td>{{ project.title }}</td>
-              <td>{{ project.slug }}</td>
-              <td><StatusBadge :status="project.status" :label="projectStatusLabel[project.status] || project.status" /></td>
-              <td>
-                <button v-if="project.status !== 'archived'" type="button" :disabled="busy" @click="archiveTarget = project.id">归档</button>
-              </td>
-            </tr>
-          </DataTable>
-          <form class="stack-form" @submit.prevent="addProject">
-            <h3>新建项目</h3>
-            <label>标识<input v-model="slug" maxlength="80" placeholder="studio-notes" :disabled="busy" /></label>
-            <label>标题<input v-model="title" maxlength="200" :disabled="busy" /></label>
-            <label>简介<textarea v-model="summary" rows="2" :disabled="busy" /></label>
-            <button type="submit" class="primary" :disabled="busy">创建项目</button>
-          </form>
-        </section>
-
-        <section class="panel">
-          <header class="panel-head"><h2>最近生产任务</h2></header>
-          <EmptyState v-if="recentInstances().length === 0" title="暂无工作流实例" detail="实例来自工作流接口，这里不会补示例任务。" />
-          <ul v-else class="plain-list">
-            <li v-for="item in recentInstances()" :key="item.id">
-              <div>
-                <strong>{{ item.idea_title }}</strong>
-                <span>{{ item.project_title }} · {{ item.definition_title }}</span>
-              </div>
-              <StatusBadge :status="item.status" :label="instanceStatusLabel[item.status]" />
-            </li>
-          </ul>
-          <RouterLink class="text-button" to="/workflows">打开工作流中心</RouterLink>
-        </section>
+      <div class="page-actions">
+        <button type="button" class="primary" @click="openCreate">新建项目</button>
+        <RouterLink class="text-button" to="/workflows">工作流中心</RouterLink>
+        <RouterLink class="text-button" to="/reviews">审核中心</RouterLink>
       </div>
+    </div>
 
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+
+    <div class="metrics">
+      <StatCard
+        label="工作流完成数"
+        :state="workflowCard.state"
+        :value="workflowCard.value"
+        :detail="workflowCard.detail"
+        :message="workflowCard.message"
+      />
+      <StatCard
+        label="待审核数量"
+        :state="pendingCard.state"
+        :value="pendingCard.value"
+        :detail="pendingCard.detail"
+        :message="pendingCard.message"
+      />
+      <StatCard
+        label="实际成片数量"
+        :state="filmCard.state"
+        :value="filmCard.value"
+        :detail="filmCard.detail"
+        :message="filmCard.message"
+      />
+      <StatCard
+        label="视频生产数量"
+        state="empty"
+        message="未接入"
+        detail="视频任务成功数尚未接入。这里不会用工作流完成数代替。"
+      />
+    </div>
+
+    <div class="quick-actions">
+      <button type="button" class="primary" @click="openCreate">新建项目</button>
+      <RouterLink class="text-button" to="/ideas">选题中心</RouterLink>
+      <RouterLink class="text-button" to="/artifacts">内容成果</RouterLink>
+      <RouterLink class="text-button" to="/assets">素材管理</RouterLink>
+      <RouterLink class="text-button" to="/settings">项目归档在系统设置</RouterLink>
+    </div>
+
+    <div class="split">
       <section class="panel">
-          <header class="panel-head"><h2>已加载成果</h2></header>
-        <p class="fine-print">成果接口没有时间字段，这里按版本号排列，不能当作时间上的最近记录。</p>
-        <EmptyState v-if="recentArtifacts.length === 0" title="暂无成果" detail="当前项目已加载的选题下没有成果记录。" />
+        <header class="panel-head">
+          <h2>全工作区待审核</h2>
+          <span v-if="queueTotal > queue.length">已显示 {{ queue.length }} / {{ queueTotal }}</span>
+        </header>
+        <LoadingState v-if="queueState === 'loading'" />
+        <ErrorState v-else-if="queueState === 'error'" :message="queueError" @retry="loadQueue" />
+        <EmptyState v-else-if="queueState === 'empty'" title="没有待审核内容" detail="全工作区没有 status=submitted 的成果。" />
         <ul v-else class="plain-list">
-          <li v-for="item in recentArtifacts" :key="item.id">
-            <div>
+          <li v-for="item in queue" :key="item.id">
+            <button type="button" class="linkish" @click="openReview(item)">
               <strong>{{ item.title }} · v{{ item.version }}</strong>
-              <span>{{ item.ideaTitle }} · {{ item.artifact_key }}</span>
-            </div>
-            <StatusBadge :status="item.status" :label="artifactStatusLabel[item.status]" />
+              <span>{{ item.project_title }} · {{ item.idea_title }} · {{ formatTime(item.updated_at) }}</span>
+            </button>
+            <StatusBadge status="submitted" label="待审核" />
           </li>
         </ul>
-        <div class="shortcut-row">
-          <RouterLink class="text-button" to="/ideas">选题中心</RouterLink>
-          <RouterLink class="text-button" to="/artifacts">内容成果</RouterLink>
-          <RouterLink class="text-button" to="/reviews">审核中心</RouterLink>
-        </div>
       </section>
-    </template>
-    <ConfirmDialog
-      :open="archiveTarget !== ''"
-      title="归档项目"
-      message="归档后，这个项目不能再写入选题和成果。确定归档？"
-      confirm-label="归档"
-      @cancel="archiveTarget = ''"
-      @confirm="confirmArchive"
-    />
+
+      <section class="panel">
+        <header class="panel-head">
+          <h2>最近生产活动</h2>
+        </header>
+        <p class="fine-print">按工作流完成/更新时间和待审核成果更新时间排序，不使用版本号代替时间。</p>
+        <LoadingState v-if="activityState === 'loading'" />
+        <ErrorState v-else-if="activityState === 'error'" :message="activityError" @retry="loadActivity" />
+        <EmptyState v-else-if="activityState === 'empty'" title="暂无生产活动" detail="还没有工作流实例或待审核成果。" />
+        <ul v-else class="plain-list">
+          <li v-for="item in activity" :key="item.id">
+            <RouterLink class="text-button" :to="item.to">
+              <strong>{{ item.title }}</strong>
+              <span>{{ item.detail }} · {{ formatTime(item.at) }}</span>
+            </RouterLink>
+            <StatusBadge :status="item.status" :label="item.statusLabel" />
+          </li>
+        </ul>
+      </section>
+    </div>
+
+    <section class="panel">
+      <header class="panel-head">
+        <h2>项目情况</h2>
+        <span v-if="projectTotal > projectRows.length">已显示 {{ projectRows.length }} / {{ projectTotal }}</span>
+      </header>
+      <LoadingState v-if="projectState === 'loading'" />
+      <ErrorState v-else-if="projectState === 'error'" :message="projectError" @retry="loadProjects" />
+      <EmptyState v-else-if="projectState === 'empty'" title="还没有项目" detail="使用快捷操作新建项目后，才能建立选题、工作流和成果。" />
+      <ul v-else class="plain-list">
+        <li v-for="project in projectRows" :key="project.id">
+          <div>
+            <strong>{{ project.title }}</strong>
+            <span>{{ project.slug }}</span>
+          </div>
+          <StatusBadge :status="project.status" :label="project.status === 'active' ? '进行中' : project.status" />
+        </li>
+      </ul>
+    </section>
+
+    <Modal :open="createOpen" title="新建项目" size="md" @close="createOpen = false">
+      <form class="stack-form" @submit.prevent="addProject">
+        <label>标识<input v-model="slug" maxlength="80" placeholder="studio-notes" :disabled="busy" /></label>
+        <label>标题<input v-model="title" maxlength="200" :disabled="busy" /></label>
+        <label>简介<textarea v-model="summary" rows="2" :disabled="busy" /></label>
+      </form>
+      <template #actions>
+        <button type="button" :disabled="busy" @click="createOpen = false">取消</button>
+        <button type="button" class="primary" :disabled="busy" @click="addProject">创建项目</button>
+      </template>
+    </Modal>
   </section>
 </template>

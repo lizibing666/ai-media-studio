@@ -14,6 +14,8 @@ from app.schemas.artifact_version import (
     ArtifactVersionCreate,
     ArtifactVersionListResponse,
     ArtifactVersionResponse,
+    ReviewQueueItem,
+    ReviewQueueListResponse,
     StrictEmpty,
 )
 from app.schemas.review_record import ReviewCreate, ReviewListResponse, ReviewResponse
@@ -26,6 +28,7 @@ from app.services.artifact_versions import (
     create_idea_artifact_version,
     get_artifact_version,
     list_artifact_versions,
+    list_workspace_review_queue,
     submit_artifact_version,
 )
 from app.services.review_records import (
@@ -49,6 +52,7 @@ ArtifactTypeQuery = Literal[
     "script",
     "storyboard",
     "voiceover_script",
+    "shot_image",
 ]
 
 
@@ -163,6 +167,46 @@ def list_artifacts_route(
         raise _not_found("content_idea_not_found", "Content idea not found.") from None
     return ArtifactVersionListResponse(
         items=[ArtifactVersionResponse.model_validate(row) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.get("/artifact-versions", response_model=ReviewQueueListResponse)
+def list_review_queue_route(
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    status: Literal["submitted"] = Query(default="submitted"),
+) -> ReviewQueueListResponse:
+    del status
+    rows, total = list_workspace_review_queue(
+        session,
+        workspace.id,
+        page=page,
+        page_size=page_size,
+    )
+    return ReviewQueueListResponse(
+        items=[
+            ReviewQueueItem(
+                id=artifact.id,
+                project_id=artifact.project_id,
+                project_title=project_title,
+                content_idea_id=artifact.content_idea_id,
+                idea_title=idea_title,
+                version=artifact.version,
+                artifact_type=artifact.artifact_type,
+                artifact_key=artifact.artifact_key,
+                title=artifact.title,
+                asset_id=artifact.asset_id,
+                status="submitted",
+                created_at=artifact.created_at,
+                updated_at=artifact.updated_at,
+            )
+            for artifact, project_title, idea_title in rows
+        ],
         total=total,
         page=page,
         page_size=page_size,

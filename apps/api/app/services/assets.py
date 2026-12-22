@@ -8,8 +8,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models import Asset, Project, VideoTask
-from app.schemas.asset import ASSET_KINDS, AssetCreate
+from app.models import ArtifactVersion, Asset, ContentIdea, Project, VideoTask
+from app.schemas.asset import ASSET_KINDS, AssetCreate, AssetResponse
 from app.services.projects import ProjectNotFoundError, get_project, lock_project
 from app.services.video_tasks import (
     ProjectArchivedError,
@@ -70,6 +70,26 @@ class AssetPathConflictError(Exception):
 
 
 class AssetVersionConflictError(Exception):
+    pass
+
+
+class AssetIdeaInvalidError(Exception):
+    pass
+
+
+class AssetShotInvalidError(Exception):
+    pass
+
+
+class AssetReviewBlockedError(Exception):
+    pass
+
+
+class AssetScriptRequiredError(Exception):
+    pass
+
+
+class AssetFileRequiredError(Exception):
     pass
 
 
@@ -158,6 +178,9 @@ def create_asset(
         status="active",
         checksum_sha256=payload.checksum_sha256,
         duration_ms=payload.duration_ms,
+        content_idea_id=None,
+        shot_key=None,
+        mime_type=None,
     )
     session.add(asset)
     _flush_asset(session)
@@ -174,6 +197,7 @@ def list_project_assets(
     kind: str | None,
     status: str | None,
     video_task_id: UUID | None,
+    content_idea_id: UUID | None = None,
 ) -> tuple[list[Asset], int]:
     get_project(session, workspace_id, project_id)
     return _list_assets(
@@ -186,6 +210,7 @@ def list_project_assets(
         kind=kind,
         status=status,
         video_task_id=video_task_id,
+        content_idea_id=content_idea_id,
     )
 
 
@@ -307,6 +332,7 @@ def _list_assets(
     kind: str | None,
     status: str | None,
     video_task_id: UUID | None,
+    content_idea_id: UUID | None = None,
 ) -> tuple[list[Asset], int]:
     filters = [Asset.workspace_id == workspace_id]
     if project_id is not None:
@@ -315,6 +341,8 @@ def _list_assets(
         filters.append(Asset.video_task_id == task_id)
     if video_task_id is not None:
         filters.append(Asset.video_task_id == video_task_id)
+    if content_idea_id is not None:
+        filters.append(Asset.content_idea_id == content_idea_id)
     if kind is not None:
         filters.append(Asset.kind == kind)
     if status is None:
@@ -487,3 +515,174 @@ def _flush_asset(session: Session) -> None:
         if constraint_name in {_TASK_VERSION_CONSTRAINT, _PROJECT_VERSION_CONSTRAINT}:
             raise AssetVersionConflictError from exc
         raise
+
+
+def latest_review(session: Session, workspace_id: UUID, asset_id: UUID) -> ArtifactVersion | None:
+    return session.scalar(
+        select(ArtifactVersion)
+        .where(
+            ArtifactVersion.workspace_id == workspace_id,
+            ArtifactVersion.asset_id == asset_id,
+            ArtifactVersion.artifact_type == "shot_image",
+        )
+        .order_by(ArtifactVersion.version.desc(), ArtifactVersion.id.desc())
+        .limit(1)
+    )
+
+
+def present_asset(session: Session, asset: Asset) -> AssetResponse:
+    from app.services.asset_files import file_exists
+
+    review = latest_review(session, asset.workspace_id, asset.id)
+    payload = AssetResponse.model_validate(asset)
+    return payload.model_copy(
+        update={
+            "preview_available": file_exists(
+                asset.storage_path,
+                asset.workspace_id,
+                asset.project_id,
+            ),
+            "review_status": None if review is None else review.status,
+            "review_artifact_id": None if review is None else review.id,
+        }
+    )
+
+
+def _require_idea(
+    session: Session,
+    workspace_id: UUID,
+    project_id: UUID,
+    idea_id: UUID,
+) -> ContentIdea:
+    idea = session.scalar(
+        select(ContentIdea).where(
+            ContentIdea.id == idea_id,
+            ContentIdea.workspace_id == workspace_id,
+            ContentIdea.project_id == project_id,
+        )
+    )
+    if idea is None:
+        raise AssetIdeaInvalidError
+    if idea.status == "archived":
+        raise AssetIdeaInvalidError
+    return idea
+
+
+def _normalize_shot_key(shot_key: str | None) -> str | None:
+    if shot_key is None:
+        return None
+    value = shot_key.strip()
+    if value == "":
+        return None
+    if len(value) > 80 or not value[0].isalnum():
+        raise AssetShotInvalidError
+    allowed = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+    if any(char not in allowed for char in value):
+        raise AssetShotInvalidError
+    return value
+
+
+def link_asset_idea(
+    session: Session,
+    workspace_id: UUID,
+    asset_id: UUID,
+    content_idea_id: UUID,
+    shot_key: str | None,
+) -> Asset:
+    asset = _lock_asset_for_write(session, workspace_id, asset_id)
+    if asset.status == "archived":
+        raise AssetArchivedError
+    review = latest_review(session, workspace_id, asset.id)
+    if review is not None and review.status in {"submitted", "accepted"}:
+        raise AssetReviewBlockedError
+    _require_idea(session, workspace_id, asset.project_id, content_idea_id)
+    asset.content_idea_id = content_idea_id
+    asset.shot_key = _normalize_shot_key(shot_key)
+    _flush_asset(session)
+    return asset
+
+
+def create_uploaded_asset(
+    session: Session,
+    workspace_id: UUID,
+    project_id: UUID,
+    *,
+    asset_id: UUID,
+    kind: str,
+    logical_name: str,
+    storage_path: str,
+    byte_size: int,
+    image_format: str,
+    mime_type: str,
+    checksum_sha256: str,
+    content_idea_id: UUID | None,
+    shot_key: str | None,
+) -> Asset:
+    if kind not in ASSET_KINDS:
+        raise AssetKindInvalidError
+    ensure_storage_path(get_storage_root(), storage_path, workspace_id, project_id)
+    project = lock_project(session, workspace_id, project_id)
+    if project.status == "archived":
+        raise ProjectArchivedError
+    if content_idea_id is not None:
+        _require_idea(session, workspace_id, project.id, content_idea_id)
+    version = _next_version(
+        session,
+        workspace_id=workspace_id,
+        project_id=project.id,
+        kind=kind,
+        logical_name=logical_name,
+        video_task_id=None,
+    )
+    asset = Asset(
+        id=asset_id,
+        workspace_id=workspace_id,
+        project_id=project.id,
+        video_task_id=None,
+        task_execution_id=None,
+        kind=kind,
+        logical_name=logical_name,
+        version=version,
+        storage_path=storage_path,
+        byte_size=byte_size,
+        format=image_format,
+        origin="upload",
+        status="active",
+        checksum_sha256=checksum_sha256,
+        duration_ms=None,
+        content_idea_id=content_idea_id,
+        shot_key=_normalize_shot_key(shot_key),
+        mime_type=mime_type,
+    )
+    session.add(asset)
+    _flush_asset(session)
+    return asset
+
+
+def require_reviewable_asset(session: Session, workspace_id: UUID, asset_id: UUID) -> Asset:
+    from app.services.asset_files import AssetFileMissingError, resolve_asset_file
+
+    asset = _lock_asset_for_write(session, workspace_id, asset_id)
+    if asset.status == "archived":
+        raise AssetArchivedError
+    if asset.content_idea_id is None:
+        raise AssetIdeaInvalidError
+    _require_idea(session, workspace_id, asset.project_id, asset.content_idea_id)
+    accepted = session.scalar(
+        select(ArtifactVersion.id).where(
+            ArtifactVersion.workspace_id == workspace_id,
+            ArtifactVersion.content_idea_id == asset.content_idea_id,
+            ArtifactVersion.artifact_type == "script",
+            ArtifactVersion.status == "accepted",
+        )
+    )
+    if accepted is None:
+        raise AssetScriptRequiredError
+    try:
+        resolve_asset_file(asset.storage_path, asset.workspace_id, asset.project_id)
+    except AssetFileMissingError:
+        raise AssetFileRequiredError from None
+    review = latest_review(session, workspace_id, asset.id)
+    if review is not None and review.status in {"draft", "submitted", "accepted"}:
+        raise AssetReviewBlockedError
+    return asset

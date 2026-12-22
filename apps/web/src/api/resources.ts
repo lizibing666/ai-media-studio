@@ -1,4 +1,4 @@
-import { apiGet, apiSend } from "./client"
+import { apiFileUrl, apiGet, apiSend, apiUpload } from "./client"
 
 export interface Page<T> {
   items: T[]
@@ -44,6 +44,12 @@ export interface AssetRecord {
   status: string
   checksum_sha256: string | null
   duration_ms: number | null
+  content_idea_id: string | null
+  shot_key: string | null
+  mime_type: string | null
+  preview_available: boolean
+  review_status: "draft" | "submitted" | "accepted" | "rejected" | null
+  review_artifact_id: string | null
   created_at: string
   updated_at: string
 }
@@ -59,6 +65,51 @@ function query(params: Record<string, string | number | undefined>): string {
 
 export function listProjects(page = 1, pageSize = 100, status?: string) {
   return apiGet<Page<Project>>(`/api/v1/projects${query({ page, page_size: pageSize, status })}`)
+}
+
+export function getProject(projectId: string) {
+  return apiGet<Project>(`/api/v1/projects/${projectId}`)
+}
+
+function takeProjectPage(
+  page: Page<Project>,
+  pageNumber: number,
+  expectedTotal: number,
+  seen: Set<string>,
+  items: Project[],
+) {
+  if (page.page !== pageNumber) {
+    throw new Error("项目分页页码不一致，无法确认成片统计完整性。")
+  }
+  if ((page.total ?? 0) !== expectedTotal) {
+    throw new Error("项目总数在分页过程中发生变化，无法确认成片统计完整性。")
+  }
+  for (const item of page.items) {
+    if (seen.has(item.id)) {
+      throw new Error("项目分页出现重复项目，无法确认成片统计完整性。")
+    }
+    seen.add(item.id)
+    items.push(item)
+  }
+}
+
+export async function listAllProjects(status?: string): Promise<Project[]> {
+  const pageSize = 100
+  const first = await listProjects(1, pageSize, status)
+  const expectedTotal = first.total ?? first.items.length
+  const size = first.page_size || pageSize
+  const seen = new Set<string>()
+  const items: Project[] = []
+  takeProjectPage(first, 1, expectedTotal, seen, items)
+  const pages = Math.max(1, Math.ceil(expectedTotal / size))
+  for (let page = 2; page <= pages; page += 1) {
+    const next = await listProjects(page, pageSize, status)
+    takeProjectPage(next, page, expectedTotal, seen, items)
+  }
+  if (items.length !== expectedTotal || seen.size !== expectedTotal) {
+    throw new Error("项目列表不完整，没有得到全部未归档项目。")
+  }
+  return items
 }
 
 export function createProject(input: { slug: string; title: string; summary?: string }) {
@@ -103,10 +154,89 @@ export function archiveIdea(ideaId: string) {
   return apiSend<ContentIdea>(`/api/v1/content-ideas/${ideaId}/archive`, "POST", {})
 }
 
-export function listAssets(projectId: string, page = 1, pageSize = 20, kind?: string, status?: string) {
+export interface AiStatus {
+  configured: boolean
+  provider: string
+  model: string
+}
+
+export interface GeneratedScript {
+  id: string
+  content_idea_id: string
+  version: number
+  artifact_type: string
+  artifact_key: string
+  title: string
+  body: string | null
+  status: "draft" | "submitted" | "accepted" | "rejected"
+}
+
+export function readAiStatus() {
+  return apiGet<AiStatus>("/api/v1/ai/status")
+}
+
+export function generateScript(ideaId: string, instruction?: string) {
+  return apiSend<GeneratedScript>(`/api/v1/content-ideas/${ideaId}/scripts/generate`, "POST", {
+    ...(instruction?.trim() ? { instruction: instruction.trim() } : {}),
+  })
+}
+
+export function listAssets(
+  projectId: string,
+  page = 1,
+  pageSize = 20,
+  kind?: string,
+  status?: string,
+  contentIdeaId?: string,
+) {
   return apiGet<Page<AssetRecord>>(
-    `/api/v1/projects/${projectId}/assets${query({ page, page_size: pageSize, kind, status })}`,
+    `/api/v1/projects/${projectId}/assets${query({
+      page,
+      page_size: pageSize,
+      kind,
+      status,
+      content_idea_id: contentIdeaId,
+    })}`,
   )
+}
+
+export function assetFileUrl(assetId: string, stamp?: string) {
+  const suffix = stamp ? `?t=${encodeURIComponent(stamp)}` : ""
+  return apiFileUrl(`/api/v1/assets/${assetId}/file${suffix}`)
+}
+
+export function uploadAsset(
+  projectId: string,
+  input: {
+    file: File
+    logical_name: string
+    kind: string
+    content_idea_id?: string
+    shot_key?: string
+  },
+) {
+  const body = new FormData()
+  body.set("file", input.file)
+  body.set("logical_name", input.logical_name)
+  body.set("kind", input.kind)
+  if (input.content_idea_id) body.set("content_idea_id", input.content_idea_id)
+  if (input.shot_key?.trim()) body.set("shot_key", input.shot_key.trim())
+  return apiUpload<AssetRecord>(`/api/v1/projects/${projectId}/assets/upload`, body)
+}
+
+export function linkAssetIdea(assetId: string, contentIdeaId: string, shotKey?: string) {
+  return apiSend<AssetRecord>(`/api/v1/assets/${assetId}/idea`, "POST", {
+    content_idea_id: contentIdeaId,
+    shot_key: shotKey?.trim() || null,
+  })
+}
+
+export function submitAssetReview(assetId: string) {
+  return apiSend<AssetRecord>(`/api/v1/assets/${assetId}/submit-review`, "POST", {})
+}
+
+export function readImageStatus() {
+  return apiGet<{ configured: boolean; provider: string; model: string }>("/api/v1/ai/image-status")
 }
 
 export function createAsset(

@@ -18,8 +18,11 @@ from app.services.workflow_locks import (
     WorkflowStepRunNotFoundError,
     WorkflowTransactionError,
     lock_content_idea,
+    lock_content_idea_for_cleanup,
     lock_instance_chain,
+    lock_instance_chain_for_cleanup,
     lock_project,
+    lock_project_for_cleanup,
     lock_step_runs,
     lock_workflow_definition,
     lock_workflow_instance,
@@ -185,6 +188,43 @@ def test_archived_project_and_missing_project() -> None:
         replacement = SimpleNamespace(id=uuid4(), status="active")
         missing.values.append(replacement)
         assert lock_project(missing, workspace_id, replacement.id) is replacement
+
+
+def test_cleanup_locks_keep_archived_rows_without_rejecting() -> None:
+    workspace_id = uuid4()
+    project_id = uuid4()
+    idea_id = uuid4()
+    instance_id = uuid4()
+    project = SimpleNamespace(id=project_id, status="archived")
+    idea = SimpleNamespace(id=idea_id, status="archived")
+    instance = SimpleNamespace(
+        id=instance_id,
+        project_id=project_id,
+        content_idea_id=idea_id,
+    )
+    session = ScriptedSession(
+        [
+            None,
+            project,
+            idea,
+            SimpleNamespace(project_id=project_id, content_idea_id=idea_id),
+            project,
+            idea,
+            instance,
+        ]
+    )
+    with workflow_write(session):
+        assert lock_project_for_cleanup(session, workspace_id, project_id) is project
+        assert lock_content_idea_for_cleanup(session, workspace_id, project_id, idea_id) is idea
+        assert lock_instance_chain_for_cleanup(session, workspace_id, instance_id) == (
+            project,
+            idea,
+            instance,
+        )
+    ordinary = ScriptedSession([None, project])
+    with pytest.raises(WorkflowProjectArchivedError):
+        with workflow_write(ordinary):
+            lock_project(ordinary, workspace_id, project_id)
 
 
 def test_archived_idea_is_rejected_after_its_row_lock() -> None:

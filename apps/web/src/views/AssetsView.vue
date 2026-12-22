@@ -1,24 +1,38 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue"
+import { RouterLink } from "vue-router"
 import { ApiError } from "../api/client"
-import { archiveAsset, createAsset, listAssets, type AssetRecord } from "../api/resources"
+import {
+  archiveAsset,
+  assetFileUrl,
+  linkAssetIdea,
+  listAssets,
+  listIdeas,
+  readImageStatus,
+  submitAssetReview,
+  uploadAsset,
+  type AssetRecord,
+  type ContentIdea,
+} from "../api/resources"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
 import DataTable from "../components/ui/DataTable.vue"
 import EmptyState from "../components/ui/EmptyState.vue"
 import ErrorState from "../components/ui/ErrorState.vue"
 import LoadingState from "../components/ui/LoadingState.vue"
 import StatusBadge from "../components/ui/StatusBadge.vue"
-import { assetKindLabel, assetStatusLabel } from "../labels"
+import { assetKindLabel, assetReviewLabel, assetStatusLabel } from "../labels"
 import { useProjects } from "../state/projects"
 import { createRequestGuard } from "../state/requestGuard"
 
 const { projects, projectId, ensure, choose } = useProjects()
 const items = ref<AssetRecord[]>([])
+const ideas = ref<ContentIdea[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
 const kind = ref("")
 const status = ref("")
+const ideaFilter = ref("")
 const selected = ref<AssetRecord | null>(null)
 const loading = ref(true)
 const error = ref("")
@@ -26,24 +40,34 @@ const notice = ref("")
 const busy = ref(false)
 const archiveOpen = ref(false)
 const logicalName = ref("")
-const filename = ref("")
-const format = ref("txt")
-const byteSize = ref(0)
 const assetKind = ref("material")
+const ideaId = ref("")
+const shotKey = ref("")
+const file = ref<File | null>(null)
+const imageConfigured = ref(false)
 const pageGuard = createRequestGuard()
 const actionGuard = createRequestGuard()
 
 const currentProject = computed(() => projects.value.find((item) => item.id === projectId.value) || null)
-const storagePath = computed(() => {
-  const project = currentProject.value
-  if (!project || !filename.value.trim()) return ""
-  const root = assetKind.value === "audio" ? "audio" : assetKind.value === "video" ? "videos" : assetKind.value === "cover" ? "covers" : assetKind.value === "project_file" ? "projects" : "assets"
-  return `${root}/${project.workspace_id}/${project.id}/${filename.value.trim()}`
-})
 
 function explain(caught: unknown) {
   if (caught instanceof ApiError) return `${caught.message} 已重新读取服务器数据。`
   return "网络异常，已清除当前页面上的旧数据。"
+}
+
+function reviewLabel(item: AssetRecord) {
+  if (!item.review_status) return "未提交"
+  return assetReviewLabel[item.review_status] || item.review_status
+}
+
+function previewSrc(item: AssetRecord) {
+  return assetFileUrl(item.id, item.updated_at)
+}
+
+async function loadIdeas(project: string, token: number) {
+  const result = await listIdeas(project, 1, 100)
+  if (!pageGuard.active(token) || projectId.value !== project) return
+  ideas.value = result.items.filter((item) => item.status !== "archived")
 }
 
 async function load() {
@@ -53,18 +77,37 @@ async function load() {
   try {
     await ensure()
     if (!pageGuard.active(token)) return
+    try {
+      const image = await readImageStatus()
+      if (pageGuard.active(token)) imageConfigured.value = Boolean(image.configured)
+    } catch {
+      if (pageGuard.active(token)) imageConfigured.value = false
+    }
     if (!projectId.value) {
       items.value = []
+      ideas.value = []
       total.value = 0
       selected.value = null
       return
     }
     const scoped = projectId.value
-    const result = await listAssets(scoped, page.value, pageSize, kind.value || undefined, status.value || undefined)
+    const result = await listAssets(
+      scoped,
+      page.value,
+      pageSize,
+      kind.value || undefined,
+      status.value || undefined,
+      ideaFilter.value || undefined,
+    )
     if (!pageGuard.active(token) || scoped !== projectId.value) return
     items.value = result.items
     total.value = result.total
     selected.value = result.items.find((item) => item.id === selected.value?.id) || result.items[0] || null
+    if (selected.value) {
+      ideaId.value = selected.value.content_idea_id || ""
+      shotKey.value = selected.value.shot_key || ""
+    }
+    await loadIdeas(scoped, token)
   } catch (caught) {
     if (!pageGuard.active(token)) return
     items.value = []
@@ -89,32 +132,91 @@ function selectAsset(item: AssetRecord) {
   busy.value = false
   notice.value = ""
   selected.value = item
+  ideaId.value = item.content_idea_id || ""
+  shotKey.value = item.shot_key || ""
 }
 
-async function register() {
+function onFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  file.value = input.files?.[0] || null
+  if (file.value && !logicalName.value.trim()) {
+    logicalName.value = file.value.name.replace(/\.[^.]+$/, "")
+  }
+}
+
+async function upload() {
   const project = projectId.value
-  if (!project || !logicalName.value.trim() || !storagePath.value) {
-    notice.value = "请填写素材名称和文件名。"
+  if (!project || !file.value || !logicalName.value.trim()) {
+    notice.value = "请选择图片并填写素材名称。"
     return
   }
   const token = actionGuard.next()
   busy.value = true
   notice.value = ""
   try {
-    await createAsset(project, {
-      kind: assetKind.value,
+    await uploadAsset(project, {
+      file: file.value,
       logical_name: logicalName.value.trim(),
-      storage_path: storagePath.value,
-      byte_size: Number(byteSize.value) || 0,
-      format: format.value.trim(),
+      kind: assetKind.value,
+      content_idea_id: ideaId.value || undefined,
+      shot_key: shotKey.value,
     })
     if (!actionGuard.active(token) || projectId.value !== project) return
     logicalName.value = ""
-    filename.value = ""
+    file.value = null
     page.value = 1
     await load()
   } catch (caught) {
     if (!actionGuard.active(token) || projectId.value !== project) return
+    notice.value = explain(caught)
+    await load()
+  } finally {
+    if (actionGuard.active(token)) busy.value = false
+  }
+}
+
+async function saveLink() {
+  const asset = selected.value
+  const project = projectId.value
+  if (!asset || !ideaId.value) {
+    notice.value = "请选择要关联的选题。"
+    return
+  }
+  const token = actionGuard.next()
+  busy.value = true
+  notice.value = ""
+  try {
+    const updated = await linkAssetIdea(asset.id, ideaId.value, shotKey.value)
+    if (!sameAsset(token, project, asset.id)) return
+    selected.value = updated
+    await load()
+  } catch (caught) {
+    if (!sameAsset(token, project || "", asset.id)) return
+    notice.value = explain(caught)
+    await load()
+  } finally {
+    if (actionGuard.active(token)) busy.value = false
+  }
+}
+
+async function submitReview() {
+  const asset = selected.value
+  const project = projectId.value
+  if (!asset) return
+  const token = actionGuard.next()
+  busy.value = true
+  notice.value = ""
+  try {
+    if (ideaId.value && (asset.content_idea_id !== ideaId.value || (asset.shot_key || "") !== shotKey.value.trim())) {
+      await linkAssetIdea(asset.id, ideaId.value, shotKey.value)
+    }
+    const updated = await submitAssetReview(asset.id)
+    if (!sameAsset(token, project, asset.id)) return
+    selected.value = updated
+    notice.value = "已提交审核。请到审核中心处理。"
+    await load()
+  } catch (caught) {
+    if (!sameAsset(token, project || "", asset.id)) return
     notice.value = explain(caught)
     await load()
   } finally {
@@ -144,13 +246,15 @@ async function confirmArchive() {
 }
 
 onMounted(load)
-watch([projectId, kind, status], (current, previous) => {
+watch([projectId, kind, status, ideaFilter], (current, previous) => {
   page.value = 1
   if (!previous || current[0] !== previous[0]) {
     actionGuard.invalidate()
     busy.value = false
     archiveOpen.value = false
     selected.value = null
+    ideaId.value = ""
+    shotKey.value = ""
   }
   void load()
 })
@@ -162,7 +266,9 @@ watch([projectId, kind, status], (current, previous) => {
     <ErrorState v-else-if="error" :message="error" @retry="load" />
     <template v-else>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
-      <p class="fine-print">这里只显示服务器已登记的素材。没有上传接口，列表为空时不会编造记录。</p>
+      <p class="fine-print">
+        上传真实图片后写入本地存储并登记元数据。列表显示缩略图。AI 出图{{ imageConfigured ? "已配置，本批仍不自动调用" : "尚未配置，不能生成" }}。
+      </p>
       <div class="toolbar">
         <label>
           项目
@@ -186,27 +292,92 @@ watch([projectId, kind, status], (current, previous) => {
             <option value="archived">已归档</option>
           </select>
         </label>
+        <label>
+          选题
+          <select v-model="ideaFilter">
+            <option value="">全部</option>
+            <option v-for="idea in ideas" :key="idea.id" :value="idea.id">{{ idea.title }}</option>
+          </select>
+        </label>
       </div>
-      <EmptyState v-if="!projectId" title="还没有项目" detail="素材登记挂在项目上。请先创建项目。" />
-      <EmptyState v-else-if="total === 0" title="没有素材记录" detail="服务器没有返回素材。下面可以登记一条真实路径，失败会显示接口错误。" />
+      <EmptyState v-if="!projectId" title="还没有项目" detail="素材挂在项目上。请先创建项目。" />
+      <EmptyState v-else-if="total === 0" title="没有素材记录" detail="还没有已入库的图片。下面可以上传真实文件。" />
       <div v-else class="split">
         <DataTable>
           <template #head>
+            <th>预览</th>
             <th>名称</th>
             <th>类型</th>
+            <th>审核</th>
             <th>状态</th>
           </template>
-          <tr v-for="item in items" :key="item.id" @click="selectAsset(item)">
+          <tr v-for="item in items" :key="item.id" :class="{ selected: selected?.id === item.id }" @click="selectAsset(item)">
+            <td>
+              <img v-if="item.preview_available" class="asset-thumb" :src="previewSrc(item)" :alt="item.logical_name" />
+              <span v-else class="thumb-fallback">无图</span>
+            </td>
             <td>{{ item.logical_name }}</td>
             <td>{{ assetKindLabel[item.kind] || item.kind }}</td>
+            <td>
+              <StatusBadge
+                :status="item.review_status || 'draft'"
+                :label="reviewLabel(item)"
+              />
+            </td>
             <td><StatusBadge :status="item.status" :label="assetStatusLabel[item.status] || item.status" /></td>
           </tr>
         </DataTable>
         <article v-if="selected" class="panel">
           <h2>{{ selected.logical_name }}</h2>
+          <img
+            v-if="selected.preview_available"
+            class="asset-preview"
+            :src="previewSrc(selected)"
+            :alt="selected.logical_name"
+          />
           <p class="fine-print">路径 {{ selected.storage_path }}</p>
-          <p class="fine-print">{{ selected.format }} · {{ selected.byte_size }} 字节 · 版本 {{ selected.version }} · {{ selected.origin }}</p>
-          <button v-if="selected.status !== 'archived' && selected.project_id === projectId" type="button" :disabled="busy" @click="archiveOpen = true">归档素材</button>
+          <p class="fine-print">
+            {{ selected.format }} · {{ selected.byte_size }} 字节 · 版本 {{ selected.version }} · {{ selected.origin }}
+            <template v-if="selected.shot_key"> · 镜头 {{ selected.shot_key }}</template>
+          </p>
+          <p class="fine-print">审核 {{ reviewLabel(selected) }}</p>
+          <label>
+            关联选题
+            <select v-model="ideaId" :disabled="busy || selected.status === 'archived'">
+              <option value="">未关联</option>
+              <option v-for="idea in ideas" :key="idea.id" :value="idea.id">{{ idea.title }}</option>
+            </select>
+          </label>
+          <label>
+            镜头键
+            <input v-model="shotKey" maxlength="80" placeholder="shot-01" :disabled="busy || selected.status === 'archived'" />
+          </label>
+          <div class="dialog-actions">
+            <button type="button" :disabled="busy || selected.status === 'archived'" @click="saveLink">保存关联</button>
+            <button
+              type="button"
+              class="primary"
+              :disabled="busy || selected.status === 'archived' || selected.review_status === 'submitted' || selected.review_status === 'accepted'"
+              @click="submitReview"
+            >
+              提交审核
+            </button>
+            <RouterLink
+              v-if="selected.review_artifact_id"
+              class="text-button"
+              :to="{ path: '/reviews', query: { project: selected.project_id, artifact: selected.review_artifact_id } }"
+            >
+              打开审核
+            </RouterLink>
+            <button
+              v-if="selected.status !== 'archived' && selected.project_id === projectId"
+              type="button"
+              :disabled="busy"
+              @click="archiveOpen = true"
+            >
+              归档素材
+            </button>
+          </div>
         </article>
       </div>
       <div v-if="total > 0" class="pager">
@@ -214,21 +385,28 @@ watch([projectId, kind, status], (current, previous) => {
         <span>第 {{ page }} 页 · 共 {{ total }} 条</span>
         <button type="button" :disabled="page * pageSize >= total || busy" @click="page += 1; load()">下一页</button>
       </div>
-      <form v-if="projectId" class="stack-form panel" @submit.prevent="register">
-        <h3>登记素材记录</h3>
-        <p class="fine-print">这只向服务器登记路径，不会上传文件。路径必须落在该项目的存储目录内，否则接口会拒绝。</p>
+      <form v-if="projectId" class="stack-form panel" @submit.prevent="upload">
+        <h3>上传图片素材</h3>
+        <p class="fine-print">文件写入本机 storage/，数据库只保存元数据。支持 PNG、JPEG、WebP、GIF，最大 8 MiB。</p>
+        <p v-if="currentProject" class="fine-print">当前项目：{{ currentProject.title }}</p>
         <label>
           类型
           <select v-model="assetKind" :disabled="busy">
-            <option v-for="(label, value) in assetKindLabel" :key="value" :value="value">{{ label }}</option>
+            <option value="material">素材</option>
+            <option value="cover">封面</option>
           </select>
         </label>
         <label>名称<input v-model="logicalName" maxlength="200" :disabled="busy" /></label>
-        <label>文件名<input v-model="filename" placeholder="cover.png" :disabled="busy" /></label>
-        <label>格式<input v-model="format" maxlength="32" :disabled="busy" /></label>
-        <label>字节数<input v-model.number="byteSize" type="number" min="0" :disabled="busy" /></label>
-        <p v-if="storagePath" class="fine-print">将提交：{{ storagePath }}</p>
-        <button type="submit" class="primary" :disabled="busy">登记</button>
+        <label>图片<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" :disabled="busy" @change="onFile" /></label>
+        <label>
+          选题
+          <select v-model="ideaId" :disabled="busy">
+            <option value="">稍后关联</option>
+            <option v-for="idea in ideas" :key="idea.id" :value="idea.id">{{ idea.title }}</option>
+          </select>
+        </label>
+        <label>镜头键<input v-model="shotKey" maxlength="80" placeholder="shot-01" :disabled="busy" /></label>
+        <button type="submit" class="primary" :disabled="busy">上传</button>
       </form>
     </template>
     <ConfirmDialog

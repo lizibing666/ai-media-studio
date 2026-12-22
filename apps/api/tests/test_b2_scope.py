@@ -12,7 +12,9 @@ _SERVICE_FILES = (
 _MIGRATIONS = {
     "9c4e7b2a1d60_create_content_workflow_tables.py",
     "a2b4954af564_create_core_business_tables.py",
+    "b7e4c1a90d25_add_workflow_step_run_leases.py",
     "e6b14c9f2a73_add_asset_status.py",
+    "c8f2a91d4e70_add_asset_review_links.py",
 }
 
 

@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CHAR,
     CheckConstraint,
     DateTime,
@@ -21,7 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 from app.models.common import TimestampMixin, UUIDPrimaryKeyMixin
-from app.models.content_checks import PROMPT_KEY_CHECK, STEP_RUN_TIME_CHECK
+from app.models.content_checks import LEASE_STATE_CHECK, PROMPT_KEY_CHECK, STEP_RUN_TIME_CHECK
 
 
 class WorkflowStepRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -86,6 +87,12 @@ class WorkflowStepRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint(PROMPT_KEY_CHECK, name="ck_workflow_step_runs_prompt_key"),
         CheckConstraint(STEP_RUN_TIME_CHECK, name="ck_workflow_step_runs_times"),
+        CheckConstraint("lease_generation >= 0", name="ck_workflow_step_runs_lease_generation"),
+        CheckConstraint(
+            "lease_token_hash IS NULL OR lease_token_hash ~ '^[0-9a-f]{64}$'",
+            name="ck_workflow_step_runs_lease_token",
+        ),
+        CheckConstraint(LEASE_STATE_CHECK, name="ck_workflow_step_runs_lease_state"),
         Index(
             "uq_workflow_step_runs_one_active",
             "workspace_id",
@@ -106,6 +113,18 @@ class WorkflowStepRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "status",
             desc("started_at"),
         ),
+        Index(
+            "ix_workflow_step_runs_lease_expiry",
+            "lease_expires_at",
+            "id",
+            postgresql_where=text("status = 'running' AND lease_required"),
+        ),
+        Index(
+            "ix_workflow_step_runs_deadline",
+            "deadline_at",
+            "id",
+            postgresql_where=text("status = 'running' AND lease_required"),
+        ),
     )
 
     workspace_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
@@ -124,3 +143,13 @@ class WorkflowStepRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     prompt_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     prompt_sha256: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
     external_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lease_generation: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    lease_token_hash: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_required: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )

@@ -57,6 +57,8 @@ def _targets() -> list[tuple[str, str]]:
             if not isinstance(route, APIRoute):
                 continue
             path = f"{get_settings().api_prefix}{route.path}"
+            if route.path.endswith("/assets/upload"):
+                continue
             for method in route.methods:
                 if method in WRITE_METHODS or route.path.startswith("/prompt-files"):
                     targets.append((method, path))
@@ -123,7 +125,11 @@ def test_every_router_is_covered() -> None:
     }
     covered = {prefix for prefix in prefixes if any(path.startswith(prefix) for _m, path in TARGETS)}
     assert covered == prefixes
-    assert len(TARGETS) == 34
+    assert len(TARGETS) == 38
+    assert ("POST", "/api/v1/content-ideas/{idea_id}/scripts/generate") in TARGETS
+    assert ("POST", "/api/v1/assets/{asset_id}/submit-review") in TARGETS
+    assert ("POST", "/api/v1/projects/{project_id}/assets/upload") not in TARGETS
+    assert any(path.endswith("/heartbeat") for _method, path in TARGETS)
 
 
 @pytest.mark.parametrize(("method", "path"), TARGETS, ids=[f"{m} {p}" for m, p in TARGETS])

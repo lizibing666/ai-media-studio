@@ -10,11 +10,24 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_local_workspace
 from app.db.session import get_db
 from app.models import Workspace
+from app.core.config import get_settings
+from app.schemas.artifact_version import ArtifactVersionResponse
 from app.schemas.content_idea import (
     ContentIdeaCreate,
     ContentIdeaListResponse,
     ContentIdeaResponse,
     ContentIdeaUpdate,
+)
+from app.schemas.script_generation import ScriptGenerateRequest
+from app.services.ai_adapter import (
+    AiNotConfiguredError,
+    AiProviderError,
+    AiResponseInvalidError,
+)
+from app.services.artifact_versions import (
+    ArtifactChecksumError,
+    ArtifactLockTimeoutError,
+    ArtifactVersionConflictError,
 )
 from app.services.content_ideas import (
     ContentIdeaLockTimeoutError,
@@ -26,6 +39,17 @@ from app.services.content_ideas import (
     list_content_ideas,
     update_content_idea,
 )
+from app.services.prompt_files import (
+    PromptAccessError,
+    PromptEncodingError,
+    PromptFileTypeError,
+    PromptNotFoundError,
+    PromptPathInvalidError,
+    PromptRootError,
+    PromptSymlinkError,
+    PromptTooLargeError,
+)
+from app.services.script_generation import ScriptTooLongError, generate_script
 from app.services.projects import ProjectNotFoundError
 from app.services.workflow_locks import (
     WorkflowIdeaArchivedError,
@@ -220,6 +244,94 @@ def update_content_idea_route(
     except ContentIdeaLockTimeoutError:
         raise _lock_timeout() from None
     return ContentIdeaResponse.model_validate(idea)
+
+
+@router.post(
+    "/content-ideas/{idea_id}/scripts/generate",
+    response_model=ArtifactVersionResponse,
+    status_code=201,
+)
+def generate_script_route(
+    idea_id: UUID,
+    request: Request,
+    payload: ScriptGenerateRequest | None = None,
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+    _: None = Depends(reject_body_workspace_id),
+) -> ArtifactVersionResponse:
+    body = payload or ScriptGenerateRequest()
+    root_fd = getattr(request.app.state, "prompt_root_fd", None)
+    if not isinstance(root_fd, int) or isinstance(root_fd, bool) or root_fd < 0:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "prompt_root_unavailable", "message": "Prompt root is unavailable."},
+        )
+    try:
+        artifact = generate_script(
+            session,
+            workspace.id,
+            idea_id,
+            body,
+            settings=get_settings(),
+            prompt_root_fd=root_fd,
+        )
+    except WorkflowIdeaNotFoundError:
+        raise _idea_not_found() from None
+    except (ProjectNotFoundError, WorkflowProjectNotFoundError):
+        raise _project_not_found() from None
+    except WorkflowProjectArchivedError:
+        raise _project_archived() from None
+    except WorkflowIdeaArchivedError:
+        raise _idea_archived() from None
+    except AiNotConfiguredError:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ai_not_configured",
+                "message": "AI adapter is not configured.",
+            },
+        ) from None
+    except (AiProviderError, AiResponseInvalidError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={"code": exc.code, "message": "The model provider did not return a script."},
+        ) from None
+    except ScriptTooLongError:
+        raise HTTPException(
+            status_code=502,
+            detail={"code": "script_too_long", "message": "The generated script exceeds the body limit."},
+        ) from None
+    except PromptNotFoundError:
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "prompt_not_found", "message": "Script prompt file was not found."},
+        ) from None
+    except (
+        PromptPathInvalidError,
+        PromptSymlinkError,
+        PromptFileTypeError,
+        PromptEncodingError,
+        PromptTooLargeError,
+        PromptRootError,
+        PromptAccessError,
+    ):
+        raise HTTPException(
+            status_code=503,
+            detail={"code": "prompt_unavailable", "message": "Script prompt file is unavailable."},
+        ) from None
+    except ArtifactChecksumError:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "artifact_checksum_mismatch", "message": "Artifact checksum does not match the body."},
+        ) from None
+    except ArtifactVersionConflictError:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "artifact_version_conflict", "message": "Artifact version conflict."},
+        ) from None
+    except (ArtifactLockTimeoutError, ContentIdeaLockTimeoutError):
+        raise _lock_timeout() from None
+    return ArtifactVersionResponse.model_validate(artifact)
 
 
 @router.post("/content-ideas/{idea_id}/archive", response_model=ContentIdeaResponse)

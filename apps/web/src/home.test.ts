@@ -48,13 +48,19 @@ describe("studio console", () => {
           page_size: 100,
         })
       }
+      if (url.includes("/workflow-instances") && url.includes("status=succeeded")) {
+        return json({ items: [], total: 4, page: 1, page_size: 1 })
+      }
       if (url.includes("/workflow-instances")) return json({ items: [], total: 4, page: 1, page_size: 100 })
+      if (url.includes("/artifact-versions")) return json({ items: [], total: 0, page: 1, page_size: 20 })
+      if (url.includes("/assets")) return json({ items: [], total: 0, page: 1, page_size: 1 })
       if (url.includes("/content-ideas")) return json({ items: [], total: 0, page: 1, page_size: 20 })
       return json({ items: [], total: 0, page: 1, page_size: 100 })
     }))
     const wrapper = await open("/")
     expect(wrapper.text()).toContain("真实项目")
     expect(wrapper.text()).toContain("4")
+    expect(wrapper.text()).toContain("未接入")
     expect(wrapper.text()).not.toContain("模拟数据")
     expect(wrapper.text()).not.toContain("SAMPLE-01")
     expect(wrapper.text()).toContain("个人工作室")
@@ -96,6 +102,7 @@ describe("studio console", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ items: [], total: 0, page: 1, page_size: 100 })))
     const wrapper = await open("/settings")
     expect(wrapper.text()).toContain("尚未建设")
+    expect(wrapper.text()).toContain("项目归档")
     expect(wrapper.text()).toContain("模型供应商")
     expect(wrapper.text()).not.toContain("已连接")
     vi.unstubAllGlobals()

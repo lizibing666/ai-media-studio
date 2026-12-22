@@ -27,9 +27,14 @@ onMounted(() => {
         <strong>个人工作室</strong>
         <small>由服务端固定，不能切换</small>
       </label>
-      <label>
+      <label class="project-select">
         当前项目
-        <select :value="projectId" :disabled="projects.length === 0" @change="choose(($event.target as HTMLSelectElement).value)">
+        <select
+          :value="projectId"
+          :disabled="projects.length === 0"
+          aria-label="当前项目"
+          @change="choose(($event.target as HTMLSelectElement).value)"
+        >
           <option v-if="projects.length === 0" value="">暂无项目</option>
           <option v-for="project in projects" :key="project.id" :value="project.id">
             {{ project.title }}

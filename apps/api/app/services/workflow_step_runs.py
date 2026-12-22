@@ -1,7 +1,7 @@
 """Manual step claims, starts, results, cancel, recover, and execution reads.
 
-Steps advance in ``position`` order. This module does not recover timeouts,
-detect worker loss, or call a model. Cancel closes a draft or running instance.
+Steps advance in ``position`` order. Lease reclaim lives in this module and the
+reaper. This module does not call a model. Cancel closes a draft or running instance.
 Manual recovery abandons one running attempt and opens the next with a new key.
 A manual retry still replays the direct successor for an existing key, and
 otherwise inserts the next attempt only when the latest row is the failed parent.
@@ -9,7 +9,7 @@ otherwise inserts the next attempt only when the latest row is the failed parent
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import NoReturn
 from uuid import UUID
 
@@ -33,17 +33,38 @@ from app.schemas.workflow_step_run import (
     StepRunRetry,
     StepRunSucceed,
 )
+from app.core.config import get_settings
 from app.services.artifact_versions import create_artifact_version
 from app.services.workflow_definitions import list_workflow_steps
+from app.services.workflow_leases import (
+    LEASE_CLEAR,
+    DeadlineExceededError,
+    LeaseExpiredError,
+    LeaseGrant,
+    LeaseLostError,
+    LeaseNotRequiredError,
+    LeaseProof,
+    LeaseRequiredError,
+    database_now,
+    lease_required_for,
+    new_lease_token,
+    record_lease_event,
+    step_actor,
+    token_matches,
+)
 from app.services.workflow_locks import (
     WorkflowIdeaArchivedError,
     WorkflowInstanceNotFoundError,
     WorkflowProjectArchivedError,
     lock_content_idea,
+    lock_content_idea_for_cleanup,
     lock_instance_chain,
+    lock_instance_chain_for_cleanup,
     lock_project,
+    lock_project_for_cleanup,
     lock_step_runs,
     lock_workflow_definition,
+    lock_workflow_instance,
     workflow_write,
 )
 
@@ -60,6 +81,10 @@ _SECRET = re.compile(r"(?i)(api[_-]?key|secret|bearer\s+|sk-|begin )")
 _MANUAL_RECOVERY_MESSAGE = "manual recovery abandoned this running attempt"
 _USER_CANCEL = "user_cancel"
 _MANUAL_RECOVERY = "manual_recovery"
+_WORKER_LOST = "worker_lost"
+_EXECUTION_TIMEOUT = "execution_timeout"
+_WORKER_LOST_MESSAGE = "lease expired before the executor reported a result"
+_EXECUTION_TIMEOUT_MESSAGE = "execution exceeded its deadline"
 
 
 class StepRunNotFoundError(Exception):
@@ -153,6 +178,13 @@ class RetryResult:
 class RecoverResult:
     run: WorkflowStepRun
     created: bool
+    lease: LeaseGrant | None = None
+
+
+@dataclass(frozen=True)
+class StartResult:
+    run: WorkflowStepRun
+    lease: LeaseGrant | None
 
 
 @dataclass(frozen=True)
@@ -320,6 +352,62 @@ def _lock_execution(
     return project, idea, definition, instance, steps
 
 
+def _lock_execution_for_cleanup(
+    session: Session,
+    workspace_id: UUID,
+    instance_id: UUID,
+) -> tuple[Project, ContentIdea, WorkflowDefinition, WorkflowInstance, list[WorkflowStep]]:
+    """Same lock order as execution, but archived projects and ideas stay locked."""
+
+    found = session.execute(
+        select(
+            WorkflowInstance.project_id,
+            WorkflowInstance.content_idea_id,
+            WorkflowInstance.workflow_definition_id,
+        ).where(
+            WorkflowInstance.id == instance_id,
+            WorkflowInstance.workspace_id == workspace_id,
+        )
+    ).first()
+    if found is None:
+        raise WorkflowInstanceNotFoundError
+    project = lock_project_for_cleanup(session, workspace_id, found.project_id)
+    idea = lock_content_idea_for_cleanup(
+        session,
+        workspace_id,
+        project.id,
+        found.content_idea_id,
+    )
+    definition = lock_workflow_definition(
+        session,
+        workspace_id,
+        found.workflow_definition_id,
+    )
+    project, idea, instance = lock_instance_chain_for_cleanup(
+        session, workspace_id, instance_id
+    )
+    if (
+        instance.project_id != project.id
+        or instance.content_idea_id != idea.id
+        or instance.workflow_definition_id != definition.id
+    ):
+        raise WorkflowInstanceNotFoundError
+    steps = list_workflow_steps(session, workspace_id, definition.id)
+    run_ids = list(
+        session.scalars(
+            select(WorkflowStepRun.id)
+            .where(
+                WorkflowStepRun.workspace_id == workspace_id,
+                WorkflowStepRun.workflow_instance_id == instance.id,
+            )
+            .order_by(WorkflowStepRun.id.asc())
+        ).all()
+    )
+    if run_ids:
+        lock_step_runs(session, workspace_id, instance.id, run_ids)
+    return project, idea, definition, instance, steps
+
+
 def _duration_ms(started: datetime, finished: datetime) -> int:
     millis = int((finished - started).total_seconds() * 1000)
     return max(millis, 0)
@@ -339,6 +427,51 @@ def _mark_instance_running(session: Session, instance: WorkflowInstance, when: d
     if result.rowcount != 1:
         raise WorkflowInstanceClosedError
     session.refresh(instance)
+
+
+def _aggregate_at_db_clock(
+    session: Session,
+    instance: WorkflowInstance,
+    steps: list[WorkflowStep],
+) -> None:
+    finished = case(
+        (WorkflowInstance.started_at.is_(None), func.clock_timestamp()),
+        else_=func.greatest(func.clock_timestamp(), WorkflowInstance.started_at),
+    )
+    if instance.status in _CLOSED_INSTANCE:
+        return
+    latest = _latest_map(_runs(session, instance.workspace_id, instance.id))
+    if any(run.status in _ACTIVE for run in latest.values()):
+        return
+    if any(run.status == "failed" for run in latest.values()):
+        if instance.status != "running":
+            return
+        result = session.execute(
+            update(WorkflowInstance)
+            .where(
+                WorkflowInstance.id == instance.id,
+                WorkflowInstance.status == "running",
+            )
+            .values(status="failed", finished_at=finished, updated_at=func.now())
+        )
+        if result.rowcount == 1:
+            session.refresh(instance)
+        return
+    if steps and all(
+        (found := latest.get(step.id)) is not None and found.status == "succeeded" for step in steps
+    ):
+        if instance.status != "running":
+            return
+        result = session.execute(
+            update(WorkflowInstance)
+            .where(
+                WorkflowInstance.id == instance.id,
+                WorkflowInstance.status == "running",
+            )
+            .values(status="succeeded", finished_at=finished, updated_at=func.now())
+        )
+        if result.rowcount == 1:
+            session.refresh(instance)
 
 
 def _aggregate(
@@ -423,6 +556,7 @@ def claim_step_run(
             idempotency_key=payload.idempotency_key,
             status="pending",
             trigger="manual",
+            lease_required=lease_required_for(current),
         )
         session.add(run)
         session.flush()
@@ -432,32 +566,165 @@ def claim_step_run(
     return _write(session, _action)
 
 
-def start_step_run(session: Session, workspace_id: UUID, run_id: UUID) -> WorkflowStepRun:
-    instance_id = _instance_id(session, workspace_id, run_id)
+def start_step_run(session: Session, workspace_id: UUID, run_id: UUID) -> StartResult:
+    """Start a pending attempt and commit before returning a lease token."""
 
-    def _action() -> WorkflowStepRun:
+    _require_read_committed(session)
+    instance_id = _instance_id(session, workspace_id, run_id)
+    token: str | None = None
+    token_hash: str | None = None
+
+    def _action() -> tuple[WorkflowStepRun, LeaseGrant | None]:
+        nonlocal token, token_hash
         _project, _idea, _definition, instance, _steps = _lock_execution(
             session, workspace_id, instance_id
         )
         if instance.status in _CLOSED_INSTANCE:
             raise WorkflowInstanceClosedError
         run = _locked_run(session, workspace_id, instance.id, run_id)
-        when = datetime.now(UTC)
+        if not run.lease_required:
+            when = datetime.now(UTC)
+            result = session.execute(
+                update(WorkflowStepRun)
+                .where(
+                    WorkflowStepRun.id == run.id,
+                    WorkflowStepRun.workspace_id == workspace_id,
+                    WorkflowStepRun.status == "pending",
+                )
+                .values(status="running", started_at=when, updated_at=func.now())
+            )
+            if result.rowcount != 1:
+                raise StepRunTransitionError
+            session.refresh(run)
+            return run, None
+        token, token_hash = new_lease_token()
+        settings = get_settings()
+        started = database_now(session)
+        deadline = started + timedelta(seconds=settings.workflow_execution_limit_seconds)
+        lease_span = min(
+            settings.workflow_lease_ttl_seconds,
+            settings.workflow_execution_limit_seconds,
+        )
         result = session.execute(
             update(WorkflowStepRun)
             .where(
                 WorkflowStepRun.id == run.id,
                 WorkflowStepRun.workspace_id == workspace_id,
                 WorkflowStepRun.status == "pending",
+                WorkflowStepRun.lease_required.is_(True),
+                WorkflowStepRun.lease_generation == 0,
             )
-            .values(status="running", started_at=when, updated_at=func.now())
+            .values(
+                status="running",
+                started_at=started,
+                lease_generation=WorkflowStepRun.lease_generation + 1,
+                lease_token_hash=token_hash,
+                heartbeat_at=started,
+                deadline_at=deadline,
+                lease_expires_at=started + timedelta(seconds=lease_span),
+                updated_at=func.now(),
+            )
         )
         if result.rowcount != 1:
             raise StepRunTransitionError
         session.refresh(run)
-        return run
+        record_lease_event(
+            session,
+            run,
+            event="issued",
+            actor=step_actor(session, workspace_id, run.workflow_step_id),
+            detail={"instance_id": str(instance.id)},
+        )
+        if run.lease_expires_at is None or run.deadline_at is None:
+            raise StepRunTransitionError
+        return run, LeaseGrant(
+            generation=run.lease_generation,
+            token=token,
+            expires_at=run.lease_expires_at,
+            deadline_at=run.deadline_at,
+            heartbeat_interval_seconds=settings.workflow_heartbeat_interval_seconds,
+        )
 
-    return _write(session, _action)
+    try:
+        _write(session, _action)
+    except OperationalError as exc:
+        if _sqlstate(exc) == "40001":
+            if not _rollback_confirmed(session):
+                raise UncertainCommitError from exc
+            raise SerializationConflictError from exc
+        raise
+    try:
+        _commit_write(session)
+    except _SerializationFailure:
+        if not _rollback_confirmed(session):
+            raise UncertainCommitError from None
+        raise SerializationConflictError from None
+    run = _reload_after_commit(session, workspace_id, run_id)
+    if token is None or run.lease_expires_at is None or run.deadline_at is None:
+        return StartResult(run, None)
+    settings = get_settings()
+    return StartResult(
+        run,
+        LeaseGrant(
+            generation=run.lease_generation,
+            token=token,
+            expires_at=run.lease_expires_at,
+            deadline_at=run.deadline_at,
+            heartbeat_interval_seconds=settings.workflow_heartbeat_interval_seconds,
+        ),
+    )
+
+
+def _lease_write_guard(run: WorkflowStepRun, lease: LeaseProof | None) -> None:
+    if not run.lease_required:
+        return
+    if lease is None:
+        raise LeaseRequiredError
+    if lease.generation != run.lease_generation or not token_matches(run.lease_token_hash, lease.token):
+        raise LeaseLostError
+
+
+def _lease_conditions(run: WorkflowStepRun, lease: LeaseProof | None):
+    conditions = [
+        WorkflowStepRun.id == run.id,
+        WorkflowStepRun.status == "running",
+    ]
+    if run.lease_required:
+        if lease is None:
+            raise LeaseRequiredError
+        conditions.extend(
+            [
+                WorkflowStepRun.lease_required.is_(True),
+                WorkflowStepRun.lease_generation == lease.generation,
+                WorkflowStepRun.lease_token_hash == hash_for(lease),
+                WorkflowStepRun.lease_expires_at > func.clock_timestamp(),
+                WorkflowStepRun.deadline_at > func.clock_timestamp(),
+            ]
+        )
+    return conditions
+
+
+def hash_for(lease: LeaseProof) -> str:
+    from app.services.workflow_leases import hash_lease_token
+
+    return hash_lease_token(lease.token)
+
+
+def _raise_lease_write_miss(session: Session, run: WorkflowStepRun, lease: LeaseProof | None) -> None:
+    session.refresh(run)
+    if run.status != "running":
+        raise StepRunTransitionError
+    if run.lease_required:
+        if lease is None:
+            raise LeaseRequiredError
+        if lease.generation != run.lease_generation or not token_matches(run.lease_token_hash, lease.token):
+            raise LeaseLostError
+        now = database_now(session)
+        if run.deadline_at is not None and run.deadline_at <= now:
+            raise DeadlineExceededError
+        if run.lease_expires_at is not None and run.lease_expires_at <= now:
+            raise LeaseExpiredError
+    raise LeaseLostError
 
 
 def succeed_step_run(
@@ -465,6 +732,7 @@ def succeed_step_run(
     workspace_id: UUID,
     run_id: UUID,
     payload: StepRunSucceed,
+    lease: LeaseProof | None = None,
 ) -> WorkflowStepRun:
     instance_id = _instance_id(session, workspace_id, run_id)
 
@@ -477,26 +745,38 @@ def succeed_step_run(
         run = _locked_run(session, workspace_id, instance.id, run_id)
         if run.status != "running" or run.started_at is None:
             raise StepRunTransitionError
+        _lease_write_guard(run, lease)
+        finished = _finish_at_expr(WorkflowStepRun.started_at) if run.lease_required else None
         when = datetime.now(UTC)
         if when < run.started_at:
             when = run.started_at
+        values = {
+            "status": "succeeded",
+            "updated_at": func.now(),
+            **LEASE_CLEAR,
+        }
+        if run.lease_required:
+            values["finished_at"] = finished
+            values["duration_ms"] = _duration_ms_expr(WorkflowStepRun.started_at, finished)
+        else:
+            values["finished_at"] = when
+            values["duration_ms"] = _duration_ms(run.started_at, when)
         result = session.execute(
             update(WorkflowStepRun)
-            .where(
-                WorkflowStepRun.id == run.id,
-                WorkflowStepRun.workspace_id == workspace_id,
-                WorkflowStepRun.status == "running",
-            )
-            .values(
-                status="succeeded",
-                finished_at=when,
-                duration_ms=_duration_ms(run.started_at, when),
-                updated_at=func.now(),
-            )
+            .where(*_lease_conditions(run, lease), WorkflowStepRun.workspace_id == workspace_id)
+            .values(**values)
         )
         if result.rowcount != 1:
-            raise StepRunTransitionError
+            _raise_lease_write_miss(session, run, lease)
         session.refresh(run)
+        if run.lease_required and run.lease_generation >= 1:
+            record_lease_event(
+                session,
+                run,
+                event="released",
+                actor=step_actor(session, workspace_id, run.workflow_step_id),
+                detail={"instance_id": str(instance.id)},
+            )
         if payload.artifact is not None:
             create_artifact_version(
                 session,
@@ -507,7 +787,7 @@ def succeed_step_run(
                 producing_step_run_id=run.id,
                 payload=payload.artifact,
             )
-        _aggregate(session, instance, steps, when)
+        _aggregate(session, instance, steps, when if not run.lease_required else run.finished_at or when)
         return run
 
     return _write(session, _action)
@@ -518,6 +798,7 @@ def fail_step_run(
     workspace_id: UUID,
     run_id: UUID,
     payload: StepRunFail,
+    lease: LeaseProof | None = None,
 ) -> WorkflowStepRun:
     _reject_secret(payload.error_message)
     instance_id = _instance_id(session, workspace_id, run_id)
@@ -531,29 +812,41 @@ def fail_step_run(
         run = _locked_run(session, workspace_id, instance.id, run_id)
         if run.status != "running" or run.started_at is None:
             raise StepRunTransitionError
+        _lease_write_guard(run, lease)
         when = datetime.now(UTC)
         if when < run.started_at:
             when = run.started_at
+        finished = _finish_at_expr(WorkflowStepRun.started_at)
+        values = {
+            "status": "failed",
+            "error_code": payload.error_code,
+            "error_message": payload.error_message,
+            "updated_at": func.now(),
+            **LEASE_CLEAR,
+        }
+        if run.lease_required:
+            values["finished_at"] = finished
+            values["duration_ms"] = _duration_ms_expr(WorkflowStepRun.started_at, finished)
+        else:
+            values["finished_at"] = when
+            values["duration_ms"] = _duration_ms(run.started_at, when)
         result = session.execute(
             update(WorkflowStepRun)
-            .where(
-                WorkflowStepRun.id == run.id,
-                WorkflowStepRun.workspace_id == workspace_id,
-                WorkflowStepRun.status == "running",
-            )
-            .values(
-                status="failed",
-                finished_at=when,
-                duration_ms=_duration_ms(run.started_at, when),
-                error_code=payload.error_code,
-                error_message=payload.error_message,
-                updated_at=func.now(),
-            )
+            .where(*_lease_conditions(run, lease), WorkflowStepRun.workspace_id == workspace_id)
+            .values(**values)
         )
         if result.rowcount != 1:
-            raise StepRunTransitionError
+            _raise_lease_write_miss(session, run, lease)
         session.refresh(run)
-        _aggregate(session, instance, steps, when)
+        if run.lease_required and run.lease_generation >= 1:
+            record_lease_event(
+                session,
+                run,
+                event="released",
+                actor=step_actor(session, workspace_id, run.workflow_step_id),
+                detail={"instance_id": str(instance.id)},
+            )
+        _aggregate(session, instance, steps, when if not run.lease_required else run.finished_at or when)
         return run
 
     return _write(session, _action)
@@ -792,6 +1085,7 @@ def _retry_locked(
         idempotency_key=key,
         status="pending",
         trigger="retry",
+        lease_required=lease_required_for(open_step),
     )
     session.add(created)
     session.flush()
@@ -971,6 +1265,17 @@ def _cancel_locked(
         if instance.status not in _CANCELABLE_INSTANCE:
             raise WorkflowInstanceClosedError
         finished = _finish_at_expr(WorkflowStepRun.started_at)
+        leased = list(
+            session.scalars(
+                select(WorkflowStepRun).where(
+                    WorkflowStepRun.workspace_id == workspace_id,
+                    WorkflowStepRun.workflow_instance_id == instance.id,
+                    WorkflowStepRun.status == "running",
+                    WorkflowStepRun.lease_required.is_(True),
+                    WorkflowStepRun.lease_generation >= 1,
+                )
+            ).all()
+        )
         session.execute(
             update(WorkflowStepRun)
             .where(
@@ -984,8 +1289,18 @@ def _cancel_locked(
                 duration_ms=_duration_ms_expr(WorkflowStepRun.started_at, finished),
                 error_code=_USER_CANCEL,
                 updated_at=func.now(),
+                **LEASE_CLEAR,
             )
         )
+        for row in leased:
+            session.refresh(row)
+            record_lease_event(
+                session,
+                row,
+                event="released",
+                actor=step_actor(session, workspace_id, row.workflow_step_id),
+                detail={"instance_id": str(instance.id), "error_code": _USER_CANCEL},
+            )
         instance_finished = _finish_at_expr(WorkflowInstance.started_at)
         result = session.execute(
             update(WorkflowInstance)
@@ -1064,10 +1379,26 @@ def _recover_locked(
             error_code=_MANUAL_RECOVERY,
             error_message=_MANUAL_RECOVERY_MESSAGE,
             updated_at=func.now(),
+            **LEASE_CLEAR,
         )
     )
     if closed.rowcount != 1:
         raise StepRunTransitionError
+    session.refresh(run)
+    if run.lease_required and run.lease_generation >= 1:
+        record_lease_event(
+            session,
+            run,
+            event="released",
+            actor=step_actor(session, workspace_id, run.workflow_step_id),
+            detail={"instance_id": str(instance.id), "error_code": _MANUAL_RECOVERY},
+        )
+    step = next(item for item in steps if item.id == run.workflow_step_id)
+    required = lease_required_for(step)
+    token = None
+    token_hash = None
+    settings = get_settings()
+    started = database_now(session)
     created = WorkflowStepRun(
         workspace_id=workspace_id,
         workflow_instance_id=instance.id,
@@ -1077,14 +1408,46 @@ def _recover_locked(
         idempotency_key=key,
         status="running",
         trigger="retry",
-        started_at=func.clock_timestamp(),
+        started_at=started,
+        lease_required=required,
     )
+    if required:
+        token, token_hash = new_lease_token()
+        created.lease_generation = 1
+        created.lease_token_hash = token_hash
+        created.heartbeat_at = started
+        created.deadline_at = started + timedelta(seconds=settings.workflow_execution_limit_seconds)
+        created.lease_expires_at = started + timedelta(
+            seconds=min(
+                settings.workflow_lease_ttl_seconds,
+                settings.workflow_execution_limit_seconds,
+            )
+        )
     session.add(created)
     session.flush()
+    grant = None
+    if required and token is not None:
+        session.refresh(created)
+        record_lease_event(
+            session,
+            created,
+            event="issued",
+            actor=step_actor(session, workspace_id, created.workflow_step_id),
+            detail={"instance_id": str(instance.id)},
+        )
+        if created.lease_expires_at is None or created.deadline_at is None:
+            raise StepRunTransitionError
+        grant = LeaseGrant(
+            generation=created.lease_generation,
+            token=token,
+            expires_at=created.lease_expires_at,
+            deadline_at=created.deadline_at,
+            heartbeat_interval_seconds=settings.workflow_heartbeat_interval_seconds,
+        )
     _aggregate(session, instance, steps, datetime.now(UTC))
     if instance.status != "running":
         raise StepRunTransitionError
-    return RecoverResult(created, created=True)
+    return RecoverResult(created, created=True, lease=grant)
 
 
 def _recover_write_once(
@@ -1113,11 +1476,22 @@ def _recover_write_once(
         raise UncertainCommitError from exc
     run_id_created = result.run.id
     created = result.created
+    lease = result.lease
     _commit_write(session)
-    return RecoverResult(
-        _reload_after_commit(session, workspace_id, run_id_created),
-        created=created,
-    )
+    reloaded = _reload_after_commit(session, workspace_id, run_id_created)
+    if lease is not None and (
+        reloaded.lease_expires_at is None or reloaded.deadline_at is None
+    ):
+        raise UncertainCommitError
+    if lease is not None:
+        lease = LeaseGrant(
+            generation=reloaded.lease_generation,
+            token=lease.token,
+            expires_at=reloaded.lease_expires_at,
+            deadline_at=reloaded.deadline_at,
+            heartbeat_interval_seconds=lease.heartbeat_interval_seconds,
+        )
+    return RecoverResult(reloaded, created=created, lease=lease)
 
 
 def recover_step_run(
@@ -1145,7 +1519,7 @@ def recover_step_run(
     )
     if existing is not None:
         if _matches_successor(existing, parent, key):
-            return RecoverResult(_commit_read(session, existing), created=False)
+            return RecoverResult(_commit_read(session, existing), created=False, lease=None)
         raise StepRunConflictError
     serialized = False
     while True:
@@ -1160,6 +1534,151 @@ def recover_step_run(
             if serialized:
                 raise SerializationConflictError
             serialized = True
+
+
+def heartbeat_step_run(
+    session: Session,
+    workspace_id: UUID,
+    run_id: UUID,
+    lease: LeaseProof | None,
+) -> WorkflowStepRun:
+    """Renew a live lease. The write commits before this function returns."""
+
+    _require_read_committed(session)
+    instance_id = _instance_id(session, workspace_id, run_id)
+
+    def _action() -> WorkflowStepRun:
+        _project, _idea, _definition, instance, _steps = _lock_execution(
+            session, workspace_id, instance_id
+        )
+        if instance.status in _CLOSED_INSTANCE:
+            raise WorkflowInstanceClosedError
+        run = _locked_run(session, workspace_id, instance.id, run_id)
+        if run.status != "running":
+            raise StepRunTransitionError
+        if not run.lease_required:
+            raise LeaseNotRequiredError
+        _lease_write_guard(run, lease)
+        settings = get_settings()
+        renewed = func.least(
+            func.clock_timestamp()
+            + func.make_interval(0, 0, 0, 0, 0, 0, settings.workflow_lease_ttl_seconds),
+            WorkflowStepRun.deadline_at,
+        )
+        result = session.execute(
+            update(WorkflowStepRun)
+            .where(*_lease_conditions(run, lease), WorkflowStepRun.workspace_id == workspace_id)
+            .values(
+                lease_expires_at=renewed,
+                heartbeat_at=func.clock_timestamp(),
+                updated_at=func.now(),
+            )
+        )
+        if result.rowcount != 1:
+            _raise_lease_write_miss(session, run, lease)
+        session.refresh(run)
+        return run
+
+    try:
+        _write(session, _action)
+    except OperationalError as exc:
+        if _sqlstate(exc) == "40001":
+            if not _rollback_confirmed(session):
+                raise UncertainCommitError from exc
+            raise SerializationConflictError from exc
+        raise
+    try:
+        _commit_write(session)
+    except _SerializationFailure:
+        if not _rollback_confirmed(session):
+            raise UncertainCommitError from None
+        raise SerializationConflictError from None
+    return _reload_after_commit(session, workspace_id, run_id)
+
+
+def reclaim_expired_run(session: Session, workspace_id: UUID, run_id: UUID) -> str:
+    """Fail one expired lease. Returns reclaimed, skipped, or missing."""
+
+    _require_read_committed(session)
+    instance_id = session.scalar(
+        select(WorkflowStepRun.workflow_instance_id).where(
+            WorkflowStepRun.id == run_id,
+            WorkflowStepRun.workspace_id == workspace_id,
+        )
+    )
+    if instance_id is None:
+        return "missing"
+
+    def _action() -> str:
+        _project, _idea, _definition, instance, steps = _lock_execution_for_cleanup(
+            session, workspace_id, instance_id
+        )
+        run = _locked_run(session, workspace_id, instance.id, run_id)
+        now = database_now(session)
+        expired = run.lease_expires_at is not None and run.lease_expires_at <= now
+        overdue = run.deadline_at is not None and run.deadline_at <= now
+        if run.status != "running" or not run.lease_required or not (expired or overdue):
+            return "skipped"
+        finished = _finish_at_expr(WorkflowStepRun.started_at)
+        reason = _EXECUTION_TIMEOUT if overdue else _WORKER_LOST
+        message = _EXECUTION_TIMEOUT_MESSAGE if overdue else _WORKER_LOST_MESSAGE
+        event = "deadline_exceeded" if overdue else "expired"
+        previous_expiry = run.lease_expires_at
+        previous_deadline = run.deadline_at
+        generation = run.lease_generation
+        result = session.execute(
+            update(WorkflowStepRun)
+            .where(
+                WorkflowStepRun.id == run.id,
+                WorkflowStepRun.workspace_id == workspace_id,
+                WorkflowStepRun.status == "running",
+                WorkflowStepRun.lease_required.is_(True),
+                (WorkflowStepRun.lease_expires_at <= func.clock_timestamp())
+                | (WorkflowStepRun.deadline_at <= func.clock_timestamp()),
+            )
+            .values(
+                status="failed",
+                finished_at=finished,
+                duration_ms=_duration_ms_expr(WorkflowStepRun.started_at, finished),
+                error_code=reason,
+                error_message=message,
+                updated_at=func.now(),
+                **LEASE_CLEAR,
+            )
+        )
+        if result.rowcount != 1:
+            return "skipped"
+        session.refresh(run)
+        if instance.status == "running":
+            _aggregate_at_db_clock(session, instance, steps)
+        record_lease_event(
+            session,
+            run,
+            event=event,
+            actor="reaper",
+            detail={
+                "error_code": reason,
+                "lease_expires_at": None if previous_expiry is None else previous_expiry.isoformat(),
+                "deadline_at": None if previous_deadline is None else previous_deadline.isoformat(),
+                "instance_id": str(instance.id),
+            },
+        )
+        run.lease_generation = generation
+        return "reclaimed"
+
+    try:
+        outcome = _write(session, _action)
+    except OperationalError as exc:
+        if _sqlstate(exc) == _LOCK_TIMEOUT:
+            raise StepRunLockTimeoutError from exc
+        raise
+    try:
+        _commit_write(session)
+    except _SerializationFailure:
+        if not _rollback_confirmed(session):
+            raise UncertainCommitError from None
+        raise SerializationConflictError from None
+    return outcome
 
 
 def get_execution(session: Session, workspace_id: UUID, instance_id: UUID) -> ExecutionView:

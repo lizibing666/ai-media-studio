@@ -14,6 +14,48 @@ OR (
 
 STEP_KEY_CHECK = "step_key <> '' AND step_key !~ '[/\\\\]'"
 
+LEASE_STATE_CHECK = """
+(
+    status = 'running'
+    AND lease_required
+    AND lease_generation >= 1
+    AND lease_token_hash IS NOT NULL
+    AND lease_expires_at IS NOT NULL
+    AND heartbeat_at IS NOT NULL
+    AND deadline_at IS NOT NULL
+    AND lease_expires_at <= deadline_at
+)
+OR (
+    status = 'running'
+    AND NOT lease_required
+    AND lease_generation = 0
+    AND lease_token_hash IS NULL
+    AND lease_expires_at IS NULL
+    AND heartbeat_at IS NULL
+    AND deadline_at IS NULL
+)
+OR (
+    status = 'pending'
+    AND lease_generation = 0
+    AND lease_token_hash IS NULL
+    AND lease_expires_at IS NULL
+    AND heartbeat_at IS NULL
+    AND deadline_at IS NULL
+)
+OR (
+    status IN ('succeeded', 'failed', 'cancelled')
+    AND lease_token_hash IS NULL
+    AND lease_expires_at IS NULL
+    AND heartbeat_at IS NULL
+    AND deadline_at IS NULL
+    AND (
+        (NOT lease_required AND lease_generation = 0)
+        OR (lease_required AND lease_generation = 0 AND status = 'cancelled')
+        OR (lease_required AND lease_generation >= 1)
+    )
+)
+"""
+
 ARTIFACT_KEY_CHECK = "artifact_key <> '' AND artifact_key !~ '[/\\\\]'"
 
 INSTANCE_TIME_CHECK = """

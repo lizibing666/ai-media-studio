@@ -31,13 +31,13 @@ n8n --> 调用本机 API 或接收工作流结果
 
 | 组件 | 位置 | 职责 |
 | --- | --- | --- |
-| Web | `apps/web` | 工作室界面 |
+| Web | `apps/web` | 工作室界面；蓝黑科技设计规范与外壳见 `docs/architecture/UI-01_DESIGN_SYSTEM.md`；工作台首页口径见 `docs/architecture/UI-02_WORKBENCH.md` |
 | API | `apps/api` | 业务接口、校验、持久化和媒体任务入口 |
 | 共享约定 | `packages/shared` | 前后端共用的稳定约定，当前为空 |
 | 职责目录 | `agents/research`、`planner`、`writer`、`reviewer` | 存放对应职责的说明和提示，不引入编排框架 |
 | 工作流 | `workflows/n8n` | 可版本化的 n8n 流程定义 |
 | 提示词 | `prompts` | 可审查的提示词模板 |
-| 媒体存储 | `storage/` | 本地项目与音视频产物 |
+| 媒体存储 | `storage/` | 本地项目与音视频产物。P-02 图片文件写入 `storage/assets/`，经鉴权接口读取，不把该目录挂成公开静态树 |
 | 容器定义 | 根目录 `docker-compose.yml` | PostgreSQL 与 n8n |
 | 镜像定义 | `infrastructure/docker` | 以后的 Dockerfile，当前为空 |
 
@@ -49,18 +49,36 @@ n8n --> 调用本机 API 或接收工作流结果
 - 不设置 Redis、消息队列或独立缓存服务。
 - 提示词读取只面向本机上的单一本地工作区。进程启动时从服务端配置的绝对路径逐段打开根目录并持有该目录描述符；请求不能改根目录、路径或项目。默认根是仓库 `prompts/`。合同见 `docs/architecture/6D-4_RELIABILITY_IMPLEMENTATION_PLAN.md` 第 3 节。
 - 手动重试在返回响应前提交自己的事务。同一把幂等键回放已有的直接后继；提交结果不确定时不自动再写。隔离级别保持 PostgreSQL 默认的 `READ COMMITTED`。合同见同一计划第 1 节。
-- 人工取消与人工恢复见同一计划第 2 节。取消关闭整个实例的活动 attempt；恢复在同一事务里终态化旧 `running` 并插入新 attempt。人工取消与人工恢复已于 2026-12-21 正式验收。自动超时、租约和心跳仍待单独架构决策，本阶段不实现。
+- 人工取消与人工恢复见同一计划第 2 节。取消关闭整个实例的活动 attempt；恢复在同一事务里终态化旧 `running` 并插入新 attempt。人工取消与人工恢复已于 2026-12-21 正式验收。执行租约、心跳和回收器已实现，默认关闭；OI-05 在人工验收前保持部分解决。
 
 ## AI 适配层
 
-业务代码不直接依赖某一家模型厂商的 SDK。后续在 API 内设置一个适配层，由环境变量选择提供方、基址和模型名：
+业务代码不直接依赖某一家模型厂商的 SDK。API 内的适配层由环境变量选择提供方、基址和模型名：
 
 - `AI_PROVIDER`
 - `AI_API_BASE_URL`
 - `AI_API_KEY`
 - `AI_MODEL`
+- `AI_DEEPSEEK_THINKING`：仅当 `AI_PROVIDER=deepseek` 时生效，默认 `disabled`，允许 `disabled` 或 `enabled`
 
-适配层尚未实现。项目不部署 Ollama，也不在本机加载大模型。
+适配层不使用供应商 SDK。它用标准库向 OpenAI 兼容的 `POST {AI_API_BASE_URL}/chat/completions` 发送 JSON：`model`、`temperature=0.4`、system/user 两条 messages。只有 DeepSeek 请求额外发送官方参数 `thinking.type`。其他 provider 即使设置了 `AI_DEEPSEEK_THINKING` 也不会收到该字段。占位配置或非法思考模式取值视为未配置，返回 503，不写成果。HTTPS 基址可用；HTTP 只允许 `127.0.0.1` 或 `localhost`，供隔离测试桩使用。超时 60 秒，失败不自动重试。密钥不进入响应、错误信息和日志。
+
+P-01 用该适配层从选题生成脚本草稿：`POST /api/v1/content-ideas/{idea_id}/scripts/generate`。正文来自模型返回，保存为 `artifact_type=script`、`artifact_key=generated-script`、`status=draft`。提交和人工审核仍走既有成果接口。`GET /api/v1/ai/status` 只报告是否已配置、提供方和模型名。提示词是 `prompts/writer/script.md`。本批不建 `ai_invocations`，不新增迁移。2026-12-22 已用本机 DeepSeek 配置完成一次真实生成验收，记录见 `docs/architecture/P-01_REAL_GENERATION_ACCEPTANCE.md`。
+
+图片生成与文本模型分开配置，避免把 chat completions 当成出图接口：
+
+- `IMAGE_PROVIDER`
+- `IMAGE_API_BASE_URL`
+- `IMAGE_API_KEY`
+- `IMAGE_MODEL`
+
+`GET /api/v1/ai/image-status` 只报告是否已配置、提供方和模型名，不返回密钥和基址。P-02 第一批只探测配置，不调用真实出图 API，也不用占位图冒充生成结果。人工上传是本批完整素材来源。合同见 `docs/architecture/P-02_IMAGE_ASSET_PLAN.md`。
+
+项目不部署 Ollama，也不在本机加载大模型。
+
+## 本地图片上传
+
+P-02 增加 `python-multipart`，供 FastAPI 接收 multipart 上传。上传只接受 PNG、JPEG、WebP、GIF，核对扩展名、Content-Type 和文件魔数，单文件不超过 8 MiB。文件落在 `storage/assets/{workspace_id}/{project_id}/{asset_id}.{ext}`，数据库只保存元数据。读取接口在打开前重新校验路径。图片审核复用 `artifact_versions` 与 `review_records`，新增成果类型 `shot_image`。迁移 `c8f2a91d4e70` 可回滚，不清空既有数据。
 
 ## 容器
 

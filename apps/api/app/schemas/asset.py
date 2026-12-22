@@ -118,6 +118,22 @@ class AssetTaskLink(BaseModel):
     video_task_id: UUID
 
 
+class AssetIdeaLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content_idea_id: UUID
+    shot_key: str | None = Field(default=None, max_length=80)
+
+    @field_validator("shot_key")
+    @classmethod
+    def shot_key_token(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", value) is None:
+            raise ValueError("shot_key is invalid")
+        return value
+
+
 class AssetResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -136,6 +152,12 @@ class AssetResponse(BaseModel):
     status: str
     checksum_sha256: str | None
     duration_ms: int | None
+    content_idea_id: UUID | None = None
+    shot_key: str | None = None
+    mime_type: str | None = None
+    preview_available: bool = False
+    review_status: str | None = None
+    review_artifact_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
 

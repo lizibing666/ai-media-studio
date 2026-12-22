@@ -12,6 +12,9 @@ export interface WorkspaceInstanceItem {
   definition_slug: string
   definition_version: number
   created_at: string
+  started_at: string | null
+  finished_at: string | null
+  updated_at: string
 }
 
 export interface WorkspaceInstanceList {
@@ -31,7 +34,26 @@ export interface AttemptView {
   duration_ms: number | null
   error_code: string | null
   error_message: string | null
+  lease_required?: boolean
+  lease_generation?: number
+  lease_expires_at?: string | null
+  heartbeat_at?: string | null
+  deadline_at?: string | null
   result: { body: string | null; title: string; version: number } | null
+}
+
+export interface LeaseGrant {
+  generation: number
+  token: string
+  expires_at: string
+  deadline_at: string
+  heartbeat_interval_seconds: number
+}
+
+export interface StepRunStart {
+  id: string
+  status: string
+  lease: LeaseGrant | null
 }
 
 export interface StepExecution {
@@ -47,15 +69,35 @@ export interface StepExecution {
 
 export interface ArtifactVersion {
   id: string
+  project_id?: string
+  content_idea_id?: string
   version: number
   artifact_type: string
   artifact_key: string
   title: string
   content_format: string | null
   body: string | null
+  asset_id?: string | null
   status: "draft" | "submitted" | "accepted" | "rejected"
   parent_version_id: string | null
   producing_step_run_id: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+export interface ReviewQueueItem {
+  id: string
+  project_id: string
+  project_title: string
+  content_idea_id: string
+  idea_title: string
+  version: number
+  artifact_type: string
+  artifact_key: string
+  title: string
+  status: "submitted"
+  created_at: string
+  updated_at: string
 }
 
 export interface ReviewRecord {
@@ -102,10 +144,17 @@ export function claimStep(instanceId: string, idempotencyKey: string, stepId: st
 }
 
 export function startStep(runId: string) {
-  return apiSend(`/api/v1/workflow-step-runs/${runId}/start`, "POST", {})
+  return apiSend<StepRunStart>(`/api/v1/workflow-step-runs/${runId}/start`, "POST", {})
 }
 
-export function succeedStep(runId: string, body: string) {
+export function heartbeatStep(runId: string, lease: Pick<LeaseGrant, "generation" | "token">) {
+  return apiSend(`/api/v1/workflow-step-runs/${runId}/heartbeat`, "POST", {
+    generation: lease.generation,
+    token: lease.token,
+  })
+}
+
+export function succeedStep(runId: string, body: string, lease?: Pick<LeaseGrant, "generation" | "token"> | null) {
   const artifact = body.trim()
     ? {
         artifact_type: "script",
@@ -115,13 +164,17 @@ export function succeedStep(runId: string, body: string) {
         body: body.trim(),
       }
     : null
-  return apiSend(`/api/v1/workflow-step-runs/${runId}/succeed`, "POST", { artifact })
+  return apiSend(`/api/v1/workflow-step-runs/${runId}/succeed`, "POST", {
+    artifact,
+    ...(lease ? { lease: { generation: lease.generation, token: lease.token } } : {}),
+  })
 }
 
-export function failStep(runId: string, message: string) {
+export function failStep(runId: string, message: string, lease?: Pick<LeaseGrant, "generation" | "token"> | null) {
   return apiSend(`/api/v1/workflow-step-runs/${runId}/fail`, "POST", {
     error_code: "manual_fail",
     error_message: message,
+    ...(lease ? { lease: { generation: lease.generation, token: lease.token } } : {}),
   })
 }
 
@@ -136,16 +189,41 @@ export function cancelInstance(instanceId: string) {
 }
 
 export function recoverStep(runId: string, idempotencyKey: string) {
-  return apiSend(`/api/v1/workflow-step-runs/${runId}/recover`, "POST", {
+  return apiSend<StepRunStart>(`/api/v1/workflow-step-runs/${runId}/recover`, "POST", {
     idempotency_key: idempotencyKey,
     confirm_not_running: true,
   })
+}
+
+export function readReaperStatus() {
+  return apiGet<{
+    state: string
+    alert: boolean
+    last_success_at: string | null
+    last_error: string | null
+    last_reclaimed_count: number
+  }>("/api/v1/workflow-reaper")
+}
+
+export function listReviewQueue(page = 1, pageSize = 20) {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+    status: "submitted",
+  })
+  return apiGet<{ items: ReviewQueueItem[]; total: number; page: number; page_size: number }>(
+    `/api/v1/artifact-versions?${params}`,
+  )
 }
 
 export function listArtifacts(ideaId: string, page = 1) {
   return apiGet<{ items: ArtifactVersion[]; total: number; page: number; page_size: number }>(
     `/api/v1/content-ideas/${ideaId}/artifact-versions?page=${page}&page_size=100`,
   )
+}
+
+export function getArtifact(artifactId: string) {
+  return apiGet<ArtifactVersion>(`/api/v1/artifact-versions/${artifactId}`)
 }
 
 export async function listAllArtifacts(ideaId: string): Promise<ArtifactVersion[]> {

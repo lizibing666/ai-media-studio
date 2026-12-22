@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { ApiError } from "../api/client"
-import { listIdeas, type ContentIdea } from "../api/resources"
+import { assetFileUrl, listIdeas, type ContentIdea } from "../api/resources"
 import {
   listArtifacts,
   listReviews,
@@ -266,6 +266,7 @@ watch(projectId, () => {
             <option value="script">文稿</option>
             <option value="storyboard">分镜</option>
             <option value="voiceover_script">口播</option>
+            <option value="shot_image">镜头图片</option>
           </select>
         </label>
         <label>成果键<input v-model="keyFilter" placeholder="当前页筛选" /></label>
@@ -294,7 +295,13 @@ watch(projectId, () => {
             <h2>{{ selected.title }} · v{{ selected.version }}</h2>
             <StatusBadge :status="selected.status" :label="artifactStatusLabel[selected.status]" />
           </header>
-          <p class="body-text">{{ selected.body || "这条成果没有正文。" }}</p>
+          <img
+            v-if="selected.asset_id"
+            class="asset-preview"
+            :src="assetFileUrl(selected.asset_id, selected.updated_at)"
+            :alt="selected.title"
+          />
+          <p v-else class="body-text">{{ selected.body || "这条成果没有正文。" }}</p>
           <button v-if="selected.status === 'draft' && selected.id === shownId" type="button" class="primary" :disabled="busy" @click="submit">提交审核</button>
           <h3>版本历史</h3>
           <ul class="plain-list">

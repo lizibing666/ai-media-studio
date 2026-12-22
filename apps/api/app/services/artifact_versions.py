@@ -12,7 +12,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from app.models import ArtifactVersion, ContentIdea
+from app.models import ArtifactVersion, ContentIdea, Project
 from app.schemas.artifact_version import ArtifactVersionCreate
 from app.services.workflow_locks import (
     WorkflowIdeaNotFoundError,
@@ -147,6 +147,70 @@ def create_artifact_version(
         raise
 
 
+def create_shot_image_artifact(
+    session: Session,
+    workspace_id: UUID,
+    *,
+    project_id: UUID,
+    content_idea_id: UUID,
+    asset_id: UUID,
+    title: str,
+) -> ArtifactVersion:
+    """Insert the next shot-image version bound to one stored asset."""
+
+    artifact_key = f"asset-{asset_id}"
+
+    def _action() -> ArtifactVersion:
+        lock_project(session, workspace_id, project_id)
+        lock_content_idea(session, workspace_id, project_id, content_idea_id)
+        current = session.execute(
+            select(ArtifactVersion.id, ArtifactVersion.version)
+            .where(
+                ArtifactVersion.workspace_id == workspace_id,
+                ArtifactVersion.content_idea_id == content_idea_id,
+                ArtifactVersion.artifact_type == "shot_image",
+                ArtifactVersion.artifact_key == artifact_key,
+            )
+            .order_by(ArtifactVersion.version.desc())
+            .limit(1)
+        ).first()
+        version = 1 if current is None else int(current.version) + 1
+        parent_id = None if current is None else current.id
+        artifact = ArtifactVersion(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            content_idea_id=content_idea_id,
+            workflow_instance_id=None,
+            producing_step_run_id=None,
+            artifact_type="shot_image",
+            artifact_key=artifact_key,
+            version=version,
+            title=title,
+            content_format=None,
+            body=None,
+            content_sha256=None,
+            asset_id=asset_id,
+            parent_version_id=parent_id,
+            status="draft",
+        )
+        session.add(artifact)
+        try:
+            session.flush()
+        except IntegrityError as exc:
+            if _constraint_name(exc) == _LOGICAL:
+                raise ArtifactVersionConflictError from exc
+            raise
+        return artifact
+
+    try:
+        with workflow_write(session):
+            return _action()
+    except OperationalError as exc:
+        if _sqlstate(exc) == _LOCK_TIMEOUT:
+            raise ArtifactLockTimeoutError from exc
+        raise
+
+
 def create_idea_artifact_version(
     session: Session,
     workspace_id: UUID,
@@ -233,6 +297,40 @@ def list_artifact_versions(
         ).all()
     )
     return rows, int(total)
+
+
+def list_workspace_review_queue(
+    session: Session,
+    workspace_id: UUID,
+    *,
+    page: int,
+    page_size: int,
+) -> tuple[list[tuple[ArtifactVersion, str, str]], int]:
+    """Submitted artifacts across the local workspace, newest submission first."""
+
+    filters = [
+        ArtifactVersion.workspace_id == workspace_id,
+        ArtifactVersion.status == "submitted",
+    ]
+    total = session.scalar(select(func.count()).select_from(ArtifactVersion).where(*filters)) or 0
+    rows = session.execute(
+        select(ArtifactVersion, Project.title, ContentIdea.title)
+        .join(
+            Project,
+            (Project.id == ArtifactVersion.project_id)
+            & (Project.workspace_id == ArtifactVersion.workspace_id),
+        )
+        .join(
+            ContentIdea,
+            (ContentIdea.id == ArtifactVersion.content_idea_id)
+            & (ContentIdea.workspace_id == ArtifactVersion.workspace_id),
+        )
+        .where(*filters)
+        .order_by(ArtifactVersion.updated_at.desc(), ArtifactVersion.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return [(row[0], row[1], row[2]) for row in rows], int(total)
 
 
 def submit_artifact_version(
