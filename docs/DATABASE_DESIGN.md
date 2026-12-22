@@ -1,6 +1,6 @@
 # 数据设计
 
-状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。
+状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。
 
 本文档是表结构的依据。技术选型仍以 `docs/TECHNICAL_ARCHITECTURE.md` 为准。
 
@@ -246,6 +246,9 @@ CHECK (
 | status | text | 非空，默认 `active` | `active` 或 `archived`。已有行迁移后为 `active` |
 | checksum_sha256 | char(64) | 可空 | 文件指纹 |
 | duration_ms | bigint | 可空，大于等于 0 | 音视频时长，由以后的 ffprobe 流程填写 |
+| content_idea_id | uuid | 可空 | 关联选题。有值时必须属于同一项目和工作区 |
+| shot_key | text | 可空 | 镜头键，如 `shot-01`。只允许字母、数字、点、下划线和短横线 |
+| mime_type | text | 可空 | 上传文件的 MIME。图片上传后填写 |
 | created_at | timestamptz | 非空 | 创建时间 |
 | updated_at | timestamptz | 非空 | 更新时间 |
 
@@ -260,6 +263,7 @@ CHECK (
 约束与索引：
 
 - 外键 `(project_id, workspace_id)` 指向 `projects(id, workspace_id)`
+- `content_idea_id` 有值时，外键 `(content_idea_id, project_id, workspace_id)` 指向 `content_ideas(id, project_id, workspace_id)`
 - `video_task_id` 有值时，外键 `(video_task_id, project_id, workspace_id)` 指向 `video_tasks(id, project_id, workspace_id)`
 - `task_execution_id` 有值时，外键 `(task_execution_id, video_task_id, workspace_id)` 指向 `task_executions(id, video_task_id, workspace_id)`
 - 以上两处使用 PostgreSQL 默认的 `MATCH SIMPLE`。任一引用列为空时不检查该外键，项目级素材和未关联执行的任务素材因此可以写入。不能改成 `MATCH FULL`，否则会要求任务和外键列同时为空或同时有值，这两种素材会被拒绝。
