@@ -52,7 +52,7 @@ PostgreSQL 与 n8n 已在本机启动。后端已能读取项目根目录 `.env`
 
 ## 阶段 5：媒体与自动化
 
-状态：部分完成。P-02 第一批已实现本地图片上传、校验、存储、预览和素材审核。P-02 第二批已实现已审核脚本拆镜头、镜头管理和素材关联，等待人工验收。FFmpeg 成片和 n8n 流程仍未开始。合同见 `docs/architecture/P-02_IMAGE_ASSET_PLAN.md` 和 `docs/architecture/P-02_SHOT_BREAKDOWN_PLAN.md`。
+状态：部分完成。P-02 第一批已实现本地图片上传、校验、存储、预览和素材审核。P-02 第二批已实现已审核脚本拆镜头、镜头管理和素材关联。P-02 第三批已实现镜头图片生成任务、校验落盘和自动关联，等待人工验收。真实付费出图尚未执行。FFmpeg 成片和 n8n 流程仍未开始。合同见 `docs/architecture/P-02_IMAGE_ASSET_PLAN.md`、`docs/architecture/P-02_SHOT_BREAKDOWN_PLAN.md` 和 `docs/architecture/P-02_IMAGE_GENERATION_PLAN.md`。
 
 ## 阶段 6A：本地工作区初始化
 
@@ -105,11 +105,11 @@ PostgreSQL 与 n8n 已在本机启动。后端已能读取项目根目录 `.env`
 - 6D-4B 人工取消与人工恢复：已正式验收（2026-12-21）。依据 `docs/architecture/6D-4B_INDEPENDENT_REVIEW_R2.md`，实施记录见 `docs/architecture/6D-4B_IMPLEMENTATION_REPORT.md`。
 - OI-51、OI-52、OI-53（非法 UTF-8 请求体、取消 409 文案、提交冲突文案）：已正式验收关闭（2026-12-21）。依据 `docs/architecture/OI-51-53_INDEPENDENT_REVIEW_R2.md`，记录见 `docs/architecture/OI-51-53_IMPLEMENTATION_REPORT.md`。
 - 自动超时、租约、心跳和 worker 失联：已实现迁移 `b7e4c1a90d25`、清理锁、凭证、心跳、回收器和控制台接入。工作室库已升级。本地独立实现审查通过，整改已复测。等待人工验收，OI-05 保持部分解决，不关闭。
-- 真实模型接入：P-01 已实现适配层和脚本草稿生成。2026-12-22 已完成一次真实 DeepSeek 生成验收，脚本已人工审核通过。P-02 第一批已实现图片上传和审核，真实出图尚未接入。P-02 第二批已实现已审核脚本拆镜头、镜头管理和素材需求关联，等待人工验收。
+- 真实模型接入：P-01 已实现适配层和脚本草稿生成。2026-12-22 已完成一次真实 DeepSeek 生成验收，脚本已人工审核通过。P-02 第一批已实现图片上传和审核。P-02 第二批已实现已审核脚本拆镜头、镜头管理和素材需求关联。P-02 第三批已实现图片生成任务和镜头页入口，真实付费出图尚未验收。
 
 ## 阶段 6：模型接入
 
-状态：部分完成。P-01 已实现统一适配层和「选题 → 脚本草稿」接口与选题中心入口。DeepSeek 请求默认关闭思考模式。2026-12-22 已完成一次真实 DeepSeek 脚本生成，脚本已人工审核通过。P-02 第一批已实现图片上传、存储、预览和审核。P-02 第二批已实现已审核脚本拆镜头、镜头管理、素材需求清单和素材关联，合同见 `docs/architecture/P-02_SHOT_BREAKDOWN_PLAN.md`。真实出图、FFmpeg 成片、n8n 编排和发布仍未开始。密钥继续只存在于本地 `.env`。合同见 `docs/architecture/P-01_SCRIPT_GENERATION_PLAN.md`、`docs/architecture/P-01_REAL_GENERATION_ACCEPTANCE.md` 和 `docs/architecture/P-02_IMAGE_ASSET_PLAN.md`。
+状态：部分完成。P-01 已实现统一适配层和「选题 → 脚本草稿」接口与选题中心入口。DeepSeek 请求默认关闭思考模式。2026-12-22 已完成一次真实 DeepSeek 脚本生成，脚本已人工审核通过。P-02 第一批已实现图片上传、存储、预览和审核。P-02 第二批已实现已审核脚本拆镜头、镜头管理、素材需求清单和素材关联。P-02 第三批已实现图片生成适配层、任务表和镜头页生成入口，测试使用本地桩。合同见 `docs/architecture/P-02_SHOT_BREAKDOWN_PLAN.md` 和 `docs/architecture/P-02_IMAGE_GENERATION_PLAN.md`。真实付费出图、FFmpeg 成片、n8n 编排和发布仍未开始。密钥继续只存在于本地 `.env`。合同见 `docs/architecture/P-01_SCRIPT_GENERATION_PLAN.md`、`docs/architecture/P-01_REAL_GENERATION_ACCEPTANCE.md` 和 `docs/architecture/P-02_IMAGE_ASSET_PLAN.md`。
 
 ## 验收标准
 
