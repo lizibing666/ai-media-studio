@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from app.api.v1.ai import router as ai_router
 from app.api.v1.artifact_versions import router as artifact_versions_router
 from app.api.v1.assets import router as assets_router
 from app.api.v1.content_ideas import router as content_ideas_router
@@ -14,6 +15,7 @@ from app.api.v1.workflow_reaper import router as workflow_reaper_router
 from app.api.v1.workflow_step_runs import router as workflow_step_runs_router
 
 router = APIRouter()
+router.include_router(ai_router)
 router.include_router(projects_router)
 router.include_router(prompt_files_router)
 router.include_router(tasks_router)

@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     workflow_reaper_interval_seconds: int = 15
     workflow_lease_margin_seconds: int = 10
     workflow_execution_limit_seconds: int = 3600
+    ai_provider: str = ""
+    ai_api_base_url: str = ""
+    ai_api_key: str = ""
+    ai_model: str = ""
+    ai_deepseek_thinking: str = "disabled"
 
     model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore")
 

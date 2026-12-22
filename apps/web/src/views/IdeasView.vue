@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue"
-import { useRoute, useRouter } from "vue-router"
+import { RouterLink, useRoute, useRouter } from "vue-router"
 import { ApiError } from "../api/client"
 import {
   archiveIdea,
   createIdea,
+  generateScript,
   getIdea,
   listIdeas,
+  readAiStatus,
   updateIdea,
+  type AiStatus,
   type ContentIdea,
 } from "../api/resources"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
@@ -40,6 +43,9 @@ const newTitle = ref("")
 const newBrief = ref("")
 const newStatus = ref<"draft" | "active">("draft")
 const archiveOpen = ref(false)
+const instruction = ref("")
+const generatedId = ref("")
+const aiStatus = ref<AiStatus | null>(null)
 const detailId = ref("")
 const listGuard = createRequestGuard()
 const detailGuard = createRequestGuard()
@@ -83,6 +89,8 @@ async function openIdea(id: string) {
     selected.value = idea
     title.value = idea.title
     brief.value = idea.brief || ""
+    generatedId.value = ""
+    instruction.value = ""
     await router.replace({ query: { ...route.query, idea: id } })
   } catch (caught) {
     if (!detailGuard.active(token) || detailId.value !== id) return
@@ -99,6 +107,12 @@ async function load() {
   try {
     await ensure()
     if (!listGuard.active(token)) return
+    try {
+      const status = await readAiStatus()
+      if (listGuard.active(token)) aiStatus.value = status
+    } catch {
+      if (listGuard.active(token)) aiStatus.value = { configured: false, provider: "", model: "" }
+    }
     if (!projectId.value) {
       items.value = []
       total.value = 0
@@ -184,6 +198,31 @@ async function saveIdea() {
     if (!sameIdea(token, project, idea.id)) return
     notice.value = explain(caught)
     await load()
+  } finally {
+    if (actionGuard.active(token)) busy.value = false
+  }
+}
+
+async function createScript() {
+  const idea = actionableIdea()
+  const project = projectId.value
+  if (!idea) {
+    notice.value = "当前选题已经变化，请重新选择。"
+    return
+  }
+  const token = actionGuard.next()
+  busy.value = true
+  notice.value = ""
+  generatedId.value = ""
+  try {
+    const artifact = await generateScript(idea.id, instruction.value)
+    if (!sameIdea(token, project, idea.id)) return
+    generatedId.value = artifact.id
+    notice.value = `已保存脚本草稿 v${artifact.version}。提交审核前仍是草稿，不会自动通过。`
+  } catch (caught) {
+    if (!sameIdea(token, project, idea.id)) return
+    generatedId.value = ""
+    notice.value = explain(caught)
   } finally {
     if (actionGuard.active(token)) busy.value = false
   }
@@ -290,6 +329,22 @@ watch(status, () => {
             <button type="button" :disabled="busy" @click="archiveOpen = true">归档选题</button>
           </form>
           <p v-else class="fine-print">已归档选题不能再修改。</p>
+          <form v-if="selected.status !== 'archived'" class="stack-form" @submit.prevent="createScript">
+            <h3>生成脚本</h3>
+            <p class="fine-print">
+              调用服务端模型适配层，把返回正文保存为脚本草稿。未配置模型时不会写入成果，也不会用本地假文稿代替。
+            </p>
+            <p v-if="aiStatus && !aiStatus.configured" class="fine-print">模型适配层尚未配置。请在本机 `.env` 填写真实提供方后再生成。</p>
+            <p v-else-if="aiStatus?.configured" class="fine-print">当前模型：{{ aiStatus.provider }} / {{ aiStatus.model }}</p>
+            <label>补充说明<textarea v-model="instruction" rows="3" maxlength="2000" :disabled="busy" /></label>
+            <button type="submit" class="primary" :disabled="busy || aiStatus?.configured === false">生成脚本草稿</button>
+            <RouterLink
+              v-if="generatedId"
+              :to="{ path: '/artifacts', query: { idea: selected.id, artifact: generatedId } }"
+            >
+              查看刚生成的脚本
+            </RouterLink>
+          </form>
         </section>
       </div>
       <form v-if="projectId" class="stack-form panel" @submit.prevent="addIdea">

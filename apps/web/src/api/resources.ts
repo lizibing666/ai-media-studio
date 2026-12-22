@@ -148,6 +148,33 @@ export function archiveIdea(ideaId: string) {
   return apiSend<ContentIdea>(`/api/v1/content-ideas/${ideaId}/archive`, "POST", {})
 }
 
+export interface AiStatus {
+  configured: boolean
+  provider: string
+  model: string
+}
+
+export interface GeneratedScript {
+  id: string
+  content_idea_id: string
+  version: number
+  artifact_type: string
+  artifact_key: string
+  title: string
+  body: string | null
+  status: "draft" | "submitted" | "accepted" | "rejected"
+}
+
+export function readAiStatus() {
+  return apiGet<AiStatus>("/api/v1/ai/status")
+}
+
+export function generateScript(ideaId: string, instruction?: string) {
+  return apiSend<GeneratedScript>(`/api/v1/content-ideas/${ideaId}/scripts/generate`, "POST", {
+    ...(instruction?.trim() ? { instruction: instruction.trim() } : {}),
+  })
+}
+
 export function listAssets(projectId: string, page = 1, pageSize = 20, kind?: string, status?: string) {
   return apiGet<Page<AssetRecord>>(
     `/api/v1/projects/${projectId}/assets${query({ page, page_size: pageSize, kind, status })}`,

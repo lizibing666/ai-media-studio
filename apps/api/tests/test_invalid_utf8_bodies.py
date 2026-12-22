@@ -123,7 +123,8 @@ def test_every_router_is_covered() -> None:
     }
     covered = {prefix for prefix in prefixes if any(path.startswith(prefix) for _m, path in TARGETS)}
     assert covered == prefixes
-    assert len(TARGETS) == 35
+    assert len(TARGETS) == 36
+    assert ("POST", "/api/v1/content-ideas/{idea_id}/scripts/generate") in TARGETS
     assert any(path.endswith("/heartbeat") for _method, path in TARGETS)
 
 
