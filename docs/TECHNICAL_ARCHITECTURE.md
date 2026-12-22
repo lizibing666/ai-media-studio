@@ -45,7 +45,7 @@ n8n --> 调用本机 API 或接收工作流结果
 
 - ORM 使用 SQLAlchemy 2，迁移使用 Alembic，请求和响应使用 Pydantic 2。
 - 数据库只有 PostgreSQL。连接串来自 `DATABASE_URL`。
-- 表结构以 `docs/DATABASE_DESIGN.md` 为准。该设计尚未建表，也尚未生成迁移。
+- 表结构以 `docs/DATABASE_DESIGN.md` 为准。迁移按 Alembic 链执行，当前 head 为 `d4a91c70e2b8`。
 - 不设置 Redis、消息队列或独立缓存服务。
 - 提示词读取只面向本机上的单一本地工作区。进程启动时从服务端配置的绝对路径逐段打开根目录并持有该目录描述符；请求不能改根目录、路径或项目。默认根是仓库 `prompts/`。合同见 `docs/architecture/6D-4_RELIABILITY_IMPLEMENTATION_PLAN.md` 第 3 节。
 - 手动重试在返回响应前提交自己的事务。同一把幂等键回放已有的直接后继；提交结果不确定时不自动再写。隔离级别保持 PostgreSQL 默认的 `READ COMMITTED`。合同见同一计划第 1 节。
@@ -79,6 +79,10 @@ P-01 用该适配层从选题生成脚本草稿：`POST /api/v1/content-ideas/{i
 ## 本地图片上传
 
 P-02 增加 `python-multipart`，供 FastAPI 接收 multipart 上传。上传只接受 PNG、JPEG、WebP、GIF，核对扩展名、Content-Type 和文件魔数，单文件不超过 8 MiB。文件落在 `storage/assets/{workspace_id}/{project_id}/{asset_id}.{ext}`，数据库只保存元数据。读取接口在打开前重新校验路径。图片审核复用 `artifact_versions` 与 `review_records`，新增成果类型 `shot_image`。迁移 `c8f2a91d4e70` 可回滚，不清空既有数据。
+
+## 脚本拆镜头
+
+P-02 第二批只对 `accepted` 脚本拆镜头。文本模型继续走既有 `AI_*` 适配层，提示词是 `prompts/director/shot-breakdown.md`。模型输出必须是 JSON，经 Pydantic 校验后才写入 `shot_breakdowns`、`script_shots` 和 `shot_material_requirements`。超时、空内容和格式错误不写镜头。重复提交返回已有结果。存在人工修改或已关联素材时，重新拆分必须 `confirm_replace=true`。镜头可编辑、调序、增删。素材关联复用第一批上传文件，并校验项目、脚本、镜头归属。迁移 `d4a91c70e2b8` 可回滚。本批不调用真实出图 API，不进入 FFmpeg。页面入口是 `/shots`。
 
 ## 容器
 

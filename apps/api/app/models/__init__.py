@@ -6,6 +6,10 @@ from app.models.asset import Asset
 from app.models.content_idea import ContentIdea
 from app.models.project import Project
 from app.models.review_record import ReviewRecord
+from app.models.script_shot import ScriptShot
+from app.models.shot_asset_link import ShotAssetLink
+from app.models.shot_breakdown import ShotBreakdown
+from app.models.shot_material_requirement import ShotMaterialRequirement
 from app.models.task_execution import TaskExecution
 from app.models.video_task import VideoTask
 from app.models.workflow_definition import WorkflowDefinition
@@ -22,6 +26,10 @@ __all__ = [
     "ContentIdea",
     "Project",
     "ReviewRecord",
+    "ScriptShot",
+    "ShotAssetLink",
+    "ShotBreakdown",
+    "ShotMaterialRequirement",
     "TaskExecution",
     "VideoTask",
     "WorkflowDefinition",

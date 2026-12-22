@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue"
-import { useRoute, useRouter } from "vue-router"
+import { RouterLink, useRoute, useRouter } from "vue-router"
 import { ApiError } from "../api/client"
 import { assetFileUrl, listIdeas, type ContentIdea } from "../api/resources"
 import {
@@ -295,6 +295,13 @@ watch(projectId, () => {
             <h2>{{ selected.title }} · v{{ selected.version }}</h2>
             <StatusBadge :status="selected.status" :label="artifactStatusLabel[selected.status]" />
           </header>
+          <RouterLink
+            v-if="selected.artifact_type === 'script' && selected.status === 'accepted' && selected.id === shownId"
+            class="text-button"
+            :to="{ path: '/shots', query: { idea: ideaId, script: selected.id } }"
+          >
+            进入镜头管理
+          </RouterLink>
           <img
             v-if="selected.asset_id"
             class="asset-preview"

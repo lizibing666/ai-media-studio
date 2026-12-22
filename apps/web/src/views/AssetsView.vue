@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue"
-import { RouterLink } from "vue-router"
+import { RouterLink, useRoute } from "vue-router"
+import { listAssetShots, type AssetShotLink } from "../api/shots"
 import { ApiError } from "../api/client"
 import {
   archiveAsset,
@@ -24,8 +25,10 @@ import { assetKindLabel, assetReviewLabel, assetStatusLabel } from "../labels"
 import { useProjects } from "../state/projects"
 import { createRequestGuard } from "../state/requestGuard"
 
+const route = useRoute()
 const { projects, projectId, ensure, choose } = useProjects()
 const items = ref<AssetRecord[]>([])
+const linkedShots = ref<AssetShotLink[]>([])
 const ideas = ref<ContentIdea[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -102,10 +105,17 @@ async function load() {
     if (!pageGuard.active(token) || scoped !== projectId.value) return
     items.value = result.items
     total.value = result.total
-    selected.value = result.items.find((item) => item.id === selected.value?.id) || result.items[0] || null
+    const wanted = typeof route.query.asset === "string" ? route.query.asset : ""
+    selected.value = result.items.find((item) => item.id === wanted)
+      || result.items.find((item) => item.id === selected.value?.id)
+      || result.items[0]
+      || null
     if (selected.value) {
       ideaId.value = selected.value.content_idea_id || ""
       shotKey.value = selected.value.shot_key || ""
+      await loadLinkedShots(selected.value.id, token)
+    } else {
+      linkedShots.value = []
     }
     await loadIdeas(scoped, token)
   } catch (caught) {
@@ -126,6 +136,18 @@ function sameAsset(token: number, project: string, assetId: string) {
     && selected.value.project_id === project
 }
 
+async function loadLinkedShots(assetId: string, token?: number) {
+  try {
+    const result = await listAssetShots(assetId)
+    if (token !== undefined && !pageGuard.active(token)) return
+    if (selected.value?.id !== assetId) return
+    linkedShots.value = Array.isArray(result) ? result : []
+  } catch {
+    if (token !== undefined && !pageGuard.active(token)) return
+    linkedShots.value = []
+  }
+}
+
 function selectAsset(item: AssetRecord) {
   if (selected.value?.id === item.id) return
   actionGuard.invalidate()
@@ -134,6 +156,8 @@ function selectAsset(item: AssetRecord) {
   selected.value = item
   ideaId.value = item.content_idea_id || ""
   shotKey.value = item.shot_key || ""
+  linkedShots.value = []
+  void loadLinkedShots(item.id)
 }
 
 function onFile(event: Event) {
@@ -341,6 +365,18 @@ watch([projectId, kind, status, ideaFilter], (current, previous) => {
             <template v-if="selected.shot_key"> · 镜头 {{ selected.shot_key }}</template>
           </p>
           <p class="fine-print">审核 {{ reviewLabel(selected) }}</p>
+          <p v-if="linkedShots.length" class="fine-print">
+            已关联镜头：
+            <RouterLink
+              v-for="link in linkedShots"
+              :key="link.shot_id"
+              class="text-button"
+              :to="{ path: '/shots', query: { idea: link.content_idea_id, script: link.script_artifact_id, shot: link.shot_id } }"
+            >
+              {{ link.shot_key }}
+            </RouterLink>
+          </p>
+          <p v-else class="fine-print">尚未关联到正式镜头。</p>
           <label>
             关联选题
             <select v-model="ideaId" :disabled="busy || selected.status === 'archived'">

@@ -17,6 +17,7 @@ from app.api.v1 import (
     executions,
     projects,
     prompt_files,
+    shots,
     tasks,
     workflow_definitions,
     workflow_instances,
@@ -43,6 +44,7 @@ MODULES = (
     executions,
     projects,
     prompt_files,
+    shots,
     tasks,
     workflow_definitions,
     workflow_instances,
@@ -118,6 +120,8 @@ def test_every_router_is_covered() -> None:
         "/api/v1/executions",
         "/api/v1/projects",
         "/api/v1/prompt-files",
+        "/api/v1/shot-breakdowns",
+        "/api/v1/shots",
         "/api/v1/tasks",
         "/api/v1/workflow-definitions",
         "/api/v1/workflow-instances",
@@ -125,9 +129,10 @@ def test_every_router_is_covered() -> None:
     }
     covered = {prefix for prefix in prefixes if any(path.startswith(prefix) for _m, path in TARGETS)}
     assert covered == prefixes
-    assert len(TARGETS) == 38
+    assert len(TARGETS) == 45
     assert ("POST", "/api/v1/content-ideas/{idea_id}/scripts/generate") in TARGETS
     assert ("POST", "/api/v1/assets/{asset_id}/submit-review") in TARGETS
+    assert ("POST", "/api/v1/artifact-versions/{artifact_id}/shot-breakdown") in TARGETS
     assert ("POST", "/api/v1/projects/{project_id}/assets/upload") not in TARGETS
     assert any(path.endswith("/heartbeat") for _method, path in TARGETS)
 

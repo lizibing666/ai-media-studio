@@ -27,7 +27,7 @@
 | 部分 | 文件 | 说明 |
 | --- | --- | --- |
 | 外壳 | `components/StudioFrame.vue` | 左侧导航 + 右侧工作区（顶栏 + 主内容） |
-| 侧栏 | `components/shell/Sidebar.vue` | 品牌标识、生产/运营分组导航，路由不变 |
+| 侧栏 | `components/shell/Sidebar.vue` | 品牌标识、生产/运营分组导航。生产组包含工作台、选题中心、工作流中心、内容成果、镜头管理 |
 | 顶栏 | `components/shell/Header.vue` | 面包屑与页标题；项目选择器固定在顶栏右侧 |
 | 主内容 | `.canvas` + 各页 `.home` | 最大宽度 1280px，统一间距 |
 
