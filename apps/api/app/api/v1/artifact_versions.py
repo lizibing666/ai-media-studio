@@ -52,6 +52,7 @@ ArtifactTypeQuery = Literal[
     "script",
     "storyboard",
     "voiceover_script",
+    "shot_image",
 ]
 
 
@@ -199,6 +200,7 @@ def list_review_queue_route(
                 artifact_type=artifact.artifact_type,
                 artifact_key=artifact.artifact_key,
                 title=artifact.title,
+                asset_id=artifact.asset_id,
                 status="submitted",
                 created_at=artifact.created_at,
                 updated_at=artifact.updated_at,

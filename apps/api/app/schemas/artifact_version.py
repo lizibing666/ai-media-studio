@@ -12,6 +12,7 @@ ArtifactType = Literal[
     "script",
     "storyboard",
     "voiceover_script",
+    "shot_image",
 ]
 ContentFormat = Literal["markdown", "plain_text", "json"]
 
@@ -47,6 +48,7 @@ class ArtifactVersionResponse(BaseModel):
     title: str
     content_format: ContentFormat | None
     body: str | None
+    asset_id: UUID | None = None
     status: Literal["draft", "submitted", "accepted", "rejected"]
     created_at: datetime
     updated_at: datetime
@@ -69,6 +71,7 @@ class ReviewQueueItem(BaseModel):
     artifact_type: ArtifactType
     artifact_key: str
     title: str
+    asset_id: UUID | None = None
     status: Literal["submitted"]
     created_at: datetime
     updated_at: datetime

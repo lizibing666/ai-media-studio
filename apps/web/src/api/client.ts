@@ -61,3 +61,15 @@ export async function apiSend<T>(path: string, method: string, body?: unknown): 
   })
   return read<T>(response)
 }
+
+export async function apiUpload<T>(path: string, body: FormData): Promise<T> {
+  const response = await fetch(`${apiBaseUrl()}${path}`, {
+    method: "POST",
+    body,
+  })
+  return read<T>(response)
+}
+
+export function apiFileUrl(path: string): string {
+  return `${apiBaseUrl()}${path}`
+}

@@ -77,6 +77,7 @@ export interface ArtifactVersion {
   title: string
   content_format: string | null
   body: string | null
+  asset_id?: string | null
   status: "draft" | "submitted" | "accepted" | "rejected"
   parent_version_id: string | null
   producing_step_run_id: string | null

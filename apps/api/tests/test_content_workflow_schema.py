@@ -156,7 +156,7 @@ def workflow_url(request: pytest.FixtureRequest) -> Iterator[str]:
     temporary = TemporaryDatabase(monkeypatch)
     temporary.create()
     try:
-        _upgrade(temporary.url, "b7e4c1a90d25", monkeypatch)
+        _upgrade(temporary.url, "c8f2a91d4e70", monkeypatch)
         yield temporary.url
     finally:
         temporary.drop()
@@ -949,7 +949,7 @@ def test_upgrade_downgrade_preserves_existing_business_tables(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     official_revision = _official_revision()
-    assert official_revision in {PREVIOUS_REVISION, REVISION, "b7e4c1a90d25"}
+    assert official_revision in {PREVIOUS_REVISION, REVISION, "b7e4c1a90d25", "c8f2a91d4e70"}
     temporary = TemporaryDatabase(monkeypatch)
     temporary.create()
     engine = create_engine(temporary.url, poolclass=NullPool)

@@ -429,6 +429,32 @@ textarea { resize: vertical; min-height: 72px; }
   grid-template-columns: 1.2fr 0.8fr;
   gap: var(--space-4);
 }
+.asset-thumb, .asset-preview {
+  display: block;
+  width: 72px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-raise);
+}
+.asset-preview {
+  width: 100%;
+  height: auto;
+  max-height: 360px;
+  object-fit: contain;
+  margin: 12px 0;
+}
+.thumb-fallback {
+  width: 72px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line);
+  border-radius: 6px;
+  color: var(--text-faint);
+  font-size: var(--fs-xs);
+}
 .stack-form { display: grid; gap: 10px; margin-top: var(--space-4); }
 .toolbar, .pager, .shortcut-row, .dialog-actions, .page-actions, .modal-actions {
   display: flex;

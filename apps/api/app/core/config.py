@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     ai_api_key: str = ""
     ai_model: str = ""
     ai_deepseek_thinking: str = "disabled"
+    image_provider: str = ""
+    image_api_base_url: str = ""
+    image_api_key: str = ""
+    image_model: str = ""
+    asset_upload_max_bytes: int = 8 * 1024 * 1024
 
     model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore")
 

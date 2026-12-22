@@ -46,6 +46,13 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             match="SIMPLE",
         ),
         ForeignKeyConstraint(
+            ["content_idea_id", "project_id", "workspace_id"],
+            ["content_ideas.id", "content_ideas.project_id", "content_ideas.workspace_id"],
+            name="fk_assets_idea_project_workspace",
+            ondelete="RESTRICT",
+            match="SIMPLE",
+        ),
+        ForeignKeyConstraint(
             ["video_task_id", "project_id", "workspace_id"],
             ["video_tasks.id", "video_tasks.project_id", "video_tasks.workspace_id"],
             name="fk_assets_video_task_project_workspace",
@@ -95,6 +102,15 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "duration_ms IS NULL OR duration_ms >= 0",
             name="ck_assets_duration_ms",
         ),
+        CheckConstraint(
+            "shot_key IS NULL OR shot_key ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$'",
+            name="ck_assets_shot_key",
+        ),
+        CheckConstraint(
+            "mime_type IS NULL OR mime_type IN "
+            "('image/png', 'image/jpeg', 'image/webp', 'image/gif')",
+            name="ck_assets_mime_type",
+        ),
         Index(
             "uq_assets_task_logical_version",
             "video_task_id",
@@ -118,6 +134,12 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "workspace_id",
             "project_id",
             desc("created_at"),
+        ),
+        Index(
+            "ix_assets_workspace_project_idea",
+            "workspace_id",
+            "project_id",
+            "content_idea_id",
         ),
     )
 
@@ -143,6 +165,9 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     checksum_sha256: Mapped[str | None] = mapped_column(CHAR(64), nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    content_idea_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    shot_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mime_type: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     project: Mapped[Project] = relationship(
         back_populates="assets",

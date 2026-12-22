@@ -2,7 +2,7 @@
 import { nextTick, onMounted, ref, watch } from "vue"
 import { RouterLink, useRoute, useRouter, type LocationQueryRaw } from "vue-router"
 import { ApiError } from "../api/client"
-import { getIdea, getProject, listIdeas, type ContentIdea } from "../api/resources"
+import { assetFileUrl, getIdea, getProject, listIdeas, type ContentIdea } from "../api/resources"
 import {
   getArtifact,
   listAllArtifacts,
@@ -455,7 +455,13 @@ watch(
             <h2>{{ selected.title }}</h2>
             <StatusBadge :status="selected.status" :label="artifactStatusLabel[selected.status]" />
           </header>
-          <p class="body-text">{{ selected.body || "这条成果没有正文。" }}</p>
+          <img
+            v-if="selected.asset_id"
+            class="asset-preview"
+            :src="assetFileUrl(selected.asset_id, selected.updated_at)"
+            :alt="selected.title"
+          />
+          <p v-else class="body-text">{{ selected.body || "这条成果没有正文。" }}</p>
           <label>
             审核意见
             <textarea v-model="comment" rows="4" :disabled="busy" />

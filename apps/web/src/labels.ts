@@ -32,6 +32,13 @@ export const assetStatusLabel: Record<string, string> = {
   archived: "已归档",
 }
 
+export const assetReviewLabel: Record<string, string> = {
+  draft: "草稿",
+  submitted: "待审核",
+  accepted: "已通过",
+  rejected: "需修改",
+}
+
 export function statusTone(status: string): "ok" | "warn" | "danger" | "info" | "neutral" {
   if (status === "active" || status === "succeeded" || status === "accepted") return "ok"
   if (status === "running" || status === "submitted") return "info"

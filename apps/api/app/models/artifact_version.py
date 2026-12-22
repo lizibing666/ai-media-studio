@@ -123,7 +123,8 @@ class ArtifactVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint(
             "artifact_type IN ("
-            "'topic_brief', 'research_report', 'script', 'storyboard', 'voiceover_script'"
+            "'topic_brief', 'research_report', 'script', 'storyboard', "
+            "'voiceover_script', 'shot_image'"
             ")",
             name="ck_artifact_versions_type",
         ),
