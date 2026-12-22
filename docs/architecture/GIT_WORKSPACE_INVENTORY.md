@@ -35,8 +35,9 @@ OI-05 租约提交已在本地 HEAD。工作区未提交内容属于其后的 UI
 | P-01 | `feat: P-01 script generation adapter and idea workflow` | `720dd5841e063da50ecfb903f1be05501f72ae07` |
 | P-02 第一批 | `feat: P-02 local image upload, preview, and review` | `a4cb9c67dd76211eae4a47ef01b60c7ca8682dbc` |
 | 架构与台账 | `docs: update architecture notes and production loop ledger` | `4f31d3924afabe97c94b9046ef48b4200362b31c` |
+| Git 盘点 | `docs: record Git workspace inventory and push blocker` | `4c062711fa5bfffa670781ea7b2523b1c893acf0` |
 
-本盘点报告和台账修订会再形成一次文档提交，SHA 以随后 `git log` 为准。
+本表写入盘点提交 SHA 后，若再补一行记录，以最终 `git log` 为准。
 
 ## 4. 测试
 
