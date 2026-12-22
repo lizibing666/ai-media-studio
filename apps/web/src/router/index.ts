@@ -5,6 +5,7 @@ import DashboardView from "../views/DashboardView.vue"
 import IdeasView from "../views/IdeasView.vue"
 import ReviewsView from "../views/ReviewsView.vue"
 import SettingsView from "../views/SettingsView.vue"
+import ShotsView from "../views/ShotsView.vue"
 import WorkflowConsoleView from "../views/WorkflowConsoleView.vue"
 import WorkflowListView from "../views/WorkflowListView.vue"
 
@@ -19,6 +20,7 @@ export const routes = [
     meta: { title: "执行控制台", section: "工作流中心" },
   },
   { path: "/artifacts", name: "artifacts", component: ArtifactsView, meta: { title: "内容成果", section: "内容成果" } },
+  { path: "/shots", name: "shots", component: ShotsView, meta: { title: "镜头管理", section: "镜头管理" } },
   { path: "/reviews", name: "reviews", component: ReviewsView, meta: { title: "审核中心", section: "审核中心" } },
   { path: "/assets", name: "assets", component: AssetsView, meta: { title: "素材管理", section: "素材管理" } },
   { path: "/settings", name: "settings", component: SettingsView, meta: { title: "系统设置", section: "系统设置" } },

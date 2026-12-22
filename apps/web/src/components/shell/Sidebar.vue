@@ -8,6 +8,7 @@ const production = [
   { to: "/ideas", label: "选题中心" },
   { to: "/workflows", label: "工作流中心" },
   { to: "/artifacts", label: "内容成果" },
+  { to: "/shots", label: "镜头管理" },
 ]
 
 const operations = [

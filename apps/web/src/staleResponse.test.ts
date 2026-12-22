@@ -675,7 +675,7 @@ describe("stale responses", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.includes("/api/v1/projects") && !url.includes("/assets")) return projects()
-      if (url.includes("/assets") && (init?.method || "GET") === "GET") {
+      if (url.includes("/assets") && !url.includes("/shots") && (init?.method || "GET") === "GET") {
         lists += 1
         if (lists === 1) {
           return json({

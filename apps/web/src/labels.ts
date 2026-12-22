@@ -39,6 +39,14 @@ export const assetReviewLabel: Record<string, string> = {
   rejected: "需修改",
 }
 
+export const requirementStatusLabel: Record<string, string> = {
+  missing: "待关联",
+  linked: "已关联",
+  submitted: "审核中",
+  accepted: "已通过",
+  rejected: "需修改",
+}
+
 export function statusTone(status: string): "ok" | "warn" | "danger" | "info" | "neutral" {
   if (status === "active" || status === "succeeded" || status === "accepted") return "ok"
   if (status === "running" || status === "submitted") return "info"

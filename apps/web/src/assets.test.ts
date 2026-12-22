@@ -87,6 +87,9 @@ describe("asset library", () => {
       if (url.includes("/content-ideas")) {
         return json({ items: [idea], total: 1, page: 1, page_size: 100 })
       }
+      if (url.includes("/assets/asset-1/shots")) {
+        return json([])
+      }
       if (url.includes("/projects/project-1/assets")) {
         return json({ items: [asset()], total: 1, page: 1, page_size: 20 })
       }
