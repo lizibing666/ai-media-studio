@@ -1,6 +1,6 @@
 # 数据设计
 
-状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。
+状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。P-02 第二批迁移 `d4a91c70e2b8` 增加镜头拆分、镜头、素材需求和镜头素材关联表。
 
 本文档是表结构的依据。技术选型仍以 `docs/TECHNICAL_ARCHITECTURE.md` 为准。
 
@@ -276,6 +276,19 @@ CHECK (
 - 索引 `(workspace_id, project_id, created_at desc)`
 
 文件读写不信任库里的字符串本身。打开或写入前，应用把 `storage/` 根目录与 `storage_path` 做规范化；若结果仍含 `..`、变成绝对路径逃逸，或规范化后的真实路径不在 `storage/` 根目录内，则拒绝访问。符号链接也按规范化后的最终路径判断。
+
+## 镜头拆分
+
+P-02 第二批增加四张表。迁移 `d4a91c70e2b8` 可回滚，降级按相反顺序删表，不清理既有验收数据。
+
+| 表 | 作用 |
+| --- | --- |
+| `shot_breakdowns` | 一份已通过脚本对应一次当前拆镜头结果。`unique (workspace_id, script_artifact_id)` |
+| `script_shots` | 镜头序号、旁白、画面、场景、时长、景别、提示词、是否人工改过 |
+| `shot_material_requirements` | 每个镜头一份图片素材需求 |
+| `shot_asset_links` | 镜头与已有素材的关联。同一素材同时只能挂一个镜头 |
+
+素材需求状态不入库，按关联素材和审核结果计算：`missing`、`linked`、`submitted`、`accepted`、`rejected`。关联时素材必须属于同一工作区和项目，选题为空或与镜头一致。正式关联以 `shot_asset_links` 为准，同时回写 `assets.content_idea_id` 和 `assets.shot_key`，兼容第一批字段。
 
 ## 状态机
 
