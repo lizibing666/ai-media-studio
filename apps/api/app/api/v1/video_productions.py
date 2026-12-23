@@ -20,6 +20,7 @@ from app.services.video_production import (
     ScriptNotAcceptedError,
     ShotBreakdownRequiredError,
     VideoProductionCancelledError,
+    VideoProductionLockTimeoutError,
     VideoProductionNotFoundError,
     VideoProductionTitleInvalidError,
     cancel_production_job,
@@ -84,6 +85,7 @@ def _raise(exc: Exception) -> None:
             "task_status_transition_invalid",
             "Task cannot move from its current status to cancelled.",
         ),
+        VideoProductionLockTimeoutError: (409, "lock_timeout", "The row lock timed out."),
     }
     for error_type, (status, code, message) in mapping.items():
         if isinstance(exc, error_type):

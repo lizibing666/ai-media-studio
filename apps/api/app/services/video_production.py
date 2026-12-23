@@ -5,7 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -30,13 +30,15 @@ from app.services.assets import present_asset
 from app.services.projects import get_project
 from app.services.video_tasks import archive_task, create_task
 from app.services.workflow_locks import (
-    WorkflowIdeaArchivedError,
     WorkflowIdeaNotFoundError,
-    WorkflowProjectArchivedError,
     WorkflowProjectNotFoundError,
+    lock_content_idea,
+    lock_project,
+    workflow_write,
 )
 
 _ACTIVE = frozenset({"blocked", "ready"})
+_LOCK_TIMEOUT = "55P03"
 
 
 class VideoProductionNotFoundError(Exception):
@@ -59,21 +61,62 @@ class VideoProductionTitleInvalidError(Exception):
     code = "video_production_title_invalid"
 
 
+class VideoProductionLockTimeoutError(Exception):
+    code = "lock_timeout"
+
+
+def _sqlstate(exc: BaseException) -> str | None:
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        origin = getattr(current, "orig", None)
+        if isinstance(origin, BaseException):
+            state = getattr(origin, "sqlstate", None)
+            if isinstance(state, str):
+                return state
+            current = origin
+            continue
+        state = getattr(current, "sqlstate", None)
+        if isinstance(state, str):
+            return state
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _write(session: Session, action):
+    try:
+        with workflow_write(session):
+            return action()
+    except OperationalError as exc:
+        if _sqlstate(exc) == _LOCK_TIMEOUT:
+            raise VideoProductionLockTimeoutError from exc
+        raise
+
+
 def inspect_readiness(
     session: Session,
     workspace_id: UUID,
     idea_id: UUID,
 ) -> VideoProductionReadinessResponse:
-    idea = _require_idea(session, workspace_id, idea_id, writable=False)
+    idea, project = _load_idea(session, workspace_id, idea_id)
     snapshot = _snapshot(session, workspace_id, idea)
+    blockers = list(snapshot.blockers)
+    can_create = snapshot.can_create
+    if project.status == "archived":
+        blockers.append("project_archived")
+        can_create = False
+    if idea.status == "archived":
+        blockers.append("content_idea_archived")
+        can_create = False
     return VideoProductionReadinessResponse(
         content_idea_id=idea.id,
         project_id=idea.project_id,
         script_artifact_id=snapshot.script_id,
         breakdown_id=snapshot.breakdown_id,
-        can_create=snapshot.can_create,
-        status="ready" if snapshot.can_create and snapshot.missing_required == 0 else "blocked",
-        blockers=snapshot.blockers,
+        can_create=can_create,
+        status="ready" if can_create and snapshot.missing_required == 0 else "blocked",
+        blockers=blockers,
         shot_count=snapshot.shot_count,
         required_shot_count=snapshot.required_shot_count,
         accepted_shot_count=snapshot.accepted_shot_count,
@@ -87,45 +130,47 @@ def create_production_job(
     idea_id: UUID,
     payload: VideoProductionCreate,
 ) -> VideoProductionJobResponse:
-    idea = _require_idea(session, workspace_id, idea_id, writable=True)
-    existing = _active_job(session, workspace_id, idea.id)
-    if existing is not None:
-        return present_job(session, existing)
-    snapshot = _snapshot(session, workspace_id, idea)
-    if snapshot.script_id is None:
-        raise ScriptNotAcceptedError
-    if snapshot.breakdown_id is None or snapshot.shot_count < 1:
-        raise ShotBreakdownRequiredError
-    title = _title(payload.title, idea.title)
-    task = create_task(
-        session,
-        workspace_id,
-        idea.project_id,
-        VideoTaskCreate(title=title, assignee_role="media", status="draft"),
-    )
-    job = VideoProductionJob(
-        workspace_id=workspace_id,
-        project_id=idea.project_id,
-        content_idea_id=idea.id,
-        video_task_id=task.id,
-        script_artifact_id=snapshot.script_id,
-        breakdown_id=snapshot.breakdown_id,
-        title=title,
-        status="ready" if snapshot.missing_required == 0 else "blocked",
-        shot_count=snapshot.shot_count,
-        required_shot_count=snapshot.required_shot_count,
-        accepted_shot_count=snapshot.accepted_shot_count,
-    )
-    session.add(job)
-    try:
+    def _action() -> VideoProductionJobResponse:
+        idea = _lock_writable_idea(session, workspace_id, idea_id)
+        existing = _active_job(session, workspace_id, idea.id)
+        if existing is not None:
+            return present_job(session, existing)
+        snapshot = _snapshot(session, workspace_id, idea)
+        if snapshot.script_id is None:
+            raise ScriptNotAcceptedError
+        if snapshot.breakdown_id is None or snapshot.shot_count < 1:
+            raise ShotBreakdownRequiredError
+        title = _title(payload.title, idea.title)
+        task = create_task(
+            session,
+            workspace_id,
+            idea.project_id,
+            VideoTaskCreate(title=title, assignee_role="media", status="draft"),
+        )
+        job = VideoProductionJob(
+            workspace_id=workspace_id,
+            project_id=idea.project_id,
+            content_idea_id=idea.id,
+            video_task_id=task.id,
+            script_artifact_id=snapshot.script_id,
+            breakdown_id=snapshot.breakdown_id,
+            title=title,
+            status="ready" if snapshot.missing_required == 0 else "blocked",
+            shot_count=snapshot.shot_count,
+            required_shot_count=snapshot.required_shot_count,
+            accepted_shot_count=snapshot.accepted_shot_count,
+        )
+        session.add(job)
         session.flush()
+        return present_job(session, job)
+
+    try:
+        return _write(session, _action)
     except IntegrityError:
-        session.rollback()
-        replay = _active_job(session, workspace_id, idea.id)
+        replay = _active_job(session, workspace_id, idea_id)
         if replay is None:
             raise
         return present_job(session, replay)
-    return present_job(session, job)
 
 
 def list_production_jobs(
@@ -145,21 +190,21 @@ def list_production_jobs(
     ]
     if content_idea_id is not None:
         filters.append(VideoProductionJob.content_idea_id == content_idea_id)
+    if status is None:
+        filters.append(VideoProductionJob.status != "cancelled")
+    else:
+        filters.append(VideoProductionJob.status == status)
+    total = session.scalar(select(func.count()).select_from(VideoProductionJob).where(*filters)) or 0
     rows = list(
         session.scalars(
             select(VideoProductionJob)
             .where(*filters)
             .order_by(VideoProductionJob.created_at.desc(), VideoProductionJob.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
         ).all()
     )
-    presented = [present_job(session, row) for row in rows]
-    if status is None:
-        presented = [item for item in presented if item.status != "cancelled"]
-    else:
-        presented = [item for item in presented if item.status == status]
-    total = len(presented)
-    start = (page - 1) * page_size
-    return presented[start : start + page_size], total
+    return [present_job(session, row) for row in rows], total
 
 
 def get_production_job(
@@ -175,19 +220,22 @@ def refresh_production_job(
     workspace_id: UUID,
     job_id: UUID,
 ) -> VideoProductionJobResponse:
-    current = _require_job(session, workspace_id, job_id)
-    idea = _require_idea(session, workspace_id, current.content_idea_id, writable=True)
-    job = _lock_job(session, workspace_id, job_id)
-    if job.status == "cancelled":
-        raise VideoProductionCancelledError
-    snapshot = _snapshot(session, workspace_id, idea, script_id=job.script_artifact_id)
-    if snapshot.script_id is None:
-        raise ScriptNotAcceptedError
-    if snapshot.breakdown_id is None:
-        raise ShotBreakdownRequiredError
-    _store_snapshot(job, snapshot)
-    session.flush()
-    return present_job(session, job)
+    def _action() -> VideoProductionJobResponse:
+        current = _require_job(session, workspace_id, job_id)
+        idea = _lock_writable_idea(session, workspace_id, current.content_idea_id)
+        job = _lock_job(session, workspace_id, job_id)
+        if job.status == "cancelled":
+            raise VideoProductionCancelledError
+        snapshot = _snapshot(session, workspace_id, idea, script_id=job.script_artifact_id)
+        if snapshot.script_id is None:
+            raise ScriptNotAcceptedError
+        if snapshot.breakdown_id is None or snapshot.shot_count < 1:
+            raise ShotBreakdownRequiredError
+        _store_snapshot(job, snapshot)
+        session.flush()
+        return present_job(session, job)
+
+    return _write(session, _action)
 
 
 def cancel_production_job(
@@ -195,15 +243,18 @@ def cancel_production_job(
     workspace_id: UUID,
     job_id: UUID,
 ) -> VideoProductionJobResponse:
-    current = _require_job(session, workspace_id, job_id)
-    _require_idea(session, workspace_id, current.content_idea_id, writable=True)
-    job = _lock_job(session, workspace_id, job_id)
-    if job.status == "cancelled":
+    def _action() -> VideoProductionJobResponse:
+        current = _require_job(session, workspace_id, job_id)
+        _lock_writable_idea(session, workspace_id, current.content_idea_id)
+        job = _lock_job(session, workspace_id, job_id)
+        if job.status == "cancelled":
+            return present_job(session, job)
+        job.status = "cancelled"
+        archive_task(session, workspace_id, job.video_task_id)
+        session.flush()
         return present_job(session, job)
-    job.status = "cancelled"
-    archive_task(session, workspace_id, job.video_task_id)
-    session.flush()
-    return present_job(session, job)
+
+    return _write(session, _action)
 
 
 def present_job(session: Session, job: VideoProductionJob) -> VideoProductionJobResponse:
@@ -330,8 +381,11 @@ def _snapshot(
         blockers.append("shot_breakdown_required")
         return _Snapshot(script_id=script.id, breakdown_id=None, shots=[], blockers=blockers)
     shots = _shots_for_breakdown(session, workspace_id, breakdown.id)
+    if not shots:
+        blockers.append("shot_breakdown_required")
+        return _Snapshot(script_id=script.id, breakdown_id=breakdown.id, shots=[], blockers=blockers)
     required = [item for item in shots if item.required]
-    if not shots or any(item.requirement_status != "accepted" for item in required):
+    if any(item.requirement_status != "accepted" for item in required):
         blockers.append("shot_images_incomplete")
     return _Snapshot(
         script_id=script.id,
@@ -432,40 +486,31 @@ def _accepted_script(
     )
 
 
-def _require_idea(
+def _load_idea(
     session: Session,
     workspace_id: UUID,
     idea_id: UUID,
-    *,
-    writable: bool,
-) -> ContentIdea:
+) -> tuple[ContentIdea, Project]:
     idea = session.scalar(
         select(ContentIdea).where(ContentIdea.id == idea_id, ContentIdea.workspace_id == workspace_id)
     )
     if idea is None:
         raise WorkflowIdeaNotFoundError
-    project_query = select(Project).where(
-        Project.id == idea.project_id,
-        Project.workspace_id == workspace_id,
+    project = session.scalar(
+        select(Project).where(
+            Project.id == idea.project_id,
+            Project.workspace_id == workspace_id,
+        )
     )
-    idea_query = select(ContentIdea).where(
-        ContentIdea.id == idea_id,
-        ContentIdea.workspace_id == workspace_id,
-    )
-    if writable:
-        project_query = project_query.with_for_update().execution_options(populate_existing=True)
-        idea_query = idea_query.with_for_update().execution_options(populate_existing=True)
-    project = session.scalar(project_query)
     if project is None:
         raise WorkflowProjectNotFoundError
-    locked = session.scalar(idea_query)
-    if locked is None:
-        raise WorkflowIdeaNotFoundError
-    if writable and project.status == "archived":
-        raise WorkflowProjectArchivedError
-    if writable and locked.status == "archived":
-        raise WorkflowIdeaArchivedError
-    return locked
+    return idea, project
+
+
+def _lock_writable_idea(session: Session, workspace_id: UUID, idea_id: UUID) -> ContentIdea:
+    idea, _project = _load_idea(session, workspace_id, idea_id)
+    lock_project(session, workspace_id, idea.project_id)
+    return lock_content_idea(session, workspace_id, idea.project_id, idea.id)
 
 
 def _active_job(session: Session, workspace_id: UUID, idea_id: UUID) -> VideoProductionJob | None:

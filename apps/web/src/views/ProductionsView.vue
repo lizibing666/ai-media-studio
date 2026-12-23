@@ -36,6 +36,7 @@ const busy = ref(false)
 const cancelOpen = ref(false)
 const pageGuard = createRequestGuard()
 const actionGuard = createRequestGuard()
+let queryIdeaApplied = false
 
 const selected = computed(() => jobs.value.find((item) => item.id === selectedId.value) || jobs.value[0] || null)
 const blockerText = computed(() => {
@@ -43,6 +44,8 @@ const blockerText = computed(() => {
     script_not_accepted: "还没有已通过脚本",
     shot_breakdown_required: "还没有拆镜头",
     shot_images_incomplete: "仍有镜头缺少已通过图片",
+    project_archived: "项目已归档",
+    content_idea_archived: "选题已归档",
   }
   return (readiness.value?.blockers || []).map((item) => mapped[item] || item).join("；")
 })
@@ -58,6 +61,8 @@ function explain(caught: unknown) {
       script_not_accepted: "只有已通过脚本才能建立生产任务。",
       shot_breakdown_required: "请先把已通过脚本拆成镜头。",
       video_production_cancelled: "已取消的任务不能刷新。",
+      project_archived: "已归档项目不能建立生产任务。",
+      content_idea_archived: "已归档选题不能建立生产任务。",
     }
     return `${mapped[caught.code] || caught.message} 已重新读取服务器数据。`
   }
@@ -68,9 +73,12 @@ async function loadIdeas(project: string, token: number) {
   const result = await listIdeas(project, 1, 100)
   if (!pageGuard.active(token) || projectId.value !== project) return
   ideas.value = result.items.filter((item) => item.status !== "archived")
-  const wanted = queryText("idea")
-  if (wanted && ideas.value.some((item) => item.id === wanted)) ideaId.value = wanted
-  else if (!ideas.value.some((item) => item.id === ideaId.value)) ideaId.value = ideas.value[0]?.id || ""
+  if (!queryIdeaApplied) {
+    queryIdeaApplied = true
+    const wanted = queryText("idea")
+    if (wanted && ideas.value.some((item) => item.id === wanted)) ideaId.value = wanted
+  }
+  if (!ideas.value.some((item) => item.id === ideaId.value)) ideaId.value = ideas.value[0]?.id || ""
 }
 
 async function loadReadiness(token: number) {
@@ -110,12 +118,12 @@ async function load() {
   }
 }
 
-async function runAction(action: () => Promise<void>) {
+async function runAction(action: (token: number) => Promise<void>) {
   const token = actionGuard.next()
   busy.value = true
   notice.value = ""
   try {
-    await action()
+    await action(token)
     if (!actionGuard.active(token)) return
     await load()
   } catch (caught) {
@@ -129,8 +137,9 @@ async function runAction(action: () => Promise<void>) {
 
 async function createJob() {
   if (!ideaId.value || busy.value) return
-  await runAction(async () => {
+  await runAction(async (token) => {
     const job = await createProductionJob(ideaId.value)
+    if (!actionGuard.active(token)) return
     selectedId.value = job.id
     notice.value =
       job.status === "ready"
@@ -142,8 +151,9 @@ async function createJob() {
 async function refreshJob() {
   if (!selected.value || busy.value) return
   const jobId = selected.value.id
-  await runAction(async () => {
+  await runAction(async (token) => {
     const job = await refreshProductionJob(jobId)
+    if (!actionGuard.active(token)) return
     selectedId.value = job.id
     notice.value =
       job.status === "ready"
@@ -156,8 +166,9 @@ async function confirmCancel() {
   if (!selected.value || busy.value) return
   const jobId = selected.value.id
   cancelOpen.value = false
-  await runAction(async () => {
+  await runAction(async (token) => {
     await cancelProductionJob(jobId)
+    if (!actionGuard.active(token)) return
     selectedId.value = ""
     notice.value = "生产任务已取消。没有生成视频文件。"
   })
@@ -167,12 +178,16 @@ onMounted(load)
 watch(projectId, () => {
   actionGuard.invalidate()
   busy.value = false
+  notice.value = ""
   ideaId.value = ""
   selectedId.value = ""
   void load()
 })
 watch(ideaId, (current, previous) => {
   if (!previous || current === previous) return
+  actionGuard.invalidate()
+  busy.value = false
+  notice.value = ""
   selectedId.value = ""
   void load()
 })

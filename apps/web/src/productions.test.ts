@@ -143,4 +143,102 @@ describe("video production jobs", () => {
     expect(wrapper.text()).toContain("验收选题 成片任务")
     expect(wrapper.text()).toContain("阻塞")
   })
+
+  it("applies the idea query once and keeps a later idea selection", async () => {
+    const ideaTwo = { ...idea, id: "idea-2", title: "第二个选题" }
+    stub((url) => {
+      if (url.includes("/content-ideas/idea-2/video-production-readiness")) {
+        return json({ ...blockedReadiness, content_idea_id: "idea-2" })
+      }
+      if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/video-productions")) return json({ items: [], total: 0, page: 1, page_size: 100 })
+      if (url.includes("/content-ideas")) return json({ items: [idea, ideaTwo], total: 2, page: 1, page_size: 100 })
+      if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
+      return json({ items: [], total: 0, page: 1, page_size: 20 })
+    })
+    const wrapper = await open("/productions?idea=idea-2")
+    const ideaSelect = wrapper.findAll("label").find((item) => item.text().includes("选题"))!.find("select")
+    expect((ideaSelect.element as HTMLSelectElement).value).toBe("idea-2")
+    await ideaSelect.setValue("idea-1")
+    await flushPromises()
+    for (let i = 0; i < 16; i += 1) await flushPromises()
+    expect(
+      (wrapper.findAll("label").find((item) => item.text().includes("选题"))!.find("select").element as HTMLSelectElement)
+        .value,
+    ).toBe("idea-1")
+  })
+
+  it("clears the previous action notice after switching idea or project", async () => {
+    const ideaTwo = { ...idea, id: "idea-2", title: "第二个选题" }
+    const projectTwo = { ...project, id: "project-2", slug: "notes-2", title: "第二个项目" }
+    let jobs: unknown[] = []
+    stub((url, init) => {
+      const method = init?.method || "GET"
+      if (url.includes("/content-ideas/idea-1/video-productions") && method === "POST") {
+        jobs = [blockedJob]
+        return json(blockedJob)
+      }
+      if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/projects/project-1/video-productions")) {
+        return json({ items: jobs, total: jobs.length, page: 1, page_size: 100 })
+      }
+      if (url.includes("/video-productions")) return json({ items: [], total: 0, page: 1, page_size: 100 })
+      if (url.includes("/projects/project-2/content-ideas")) {
+        return json({ items: [{ ...ideaTwo, project_id: "project-2" }], total: 1, page: 1, page_size: 100 })
+      }
+      if (url.includes("/content-ideas")) return json({ items: [idea, ideaTwo], total: 2, page: 1, page_size: 100 })
+      if (url.includes("/projects")) return json({ items: [project, projectTwo], total: 2, page: 1, page_size: 100 })
+      return json({ items: [], total: 0, page: 1, page_size: 20 })
+    })
+    const wrapper = await open()
+    const button = wrapper.findAll("button").find((item) => item.text() === "建立生产任务")
+    await button!.trigger("click")
+    await flushPromises()
+    for (let i = 0; i < 16; i += 1) await flushPromises()
+    expect(wrapper.text()).toContain("生产任务已建立")
+    await wrapper.findAll("label").find((item) => item.text().includes("选题"))!.find("select").setValue("idea-2")
+    await flushPromises()
+    for (let i = 0; i < 16; i += 1) await flushPromises()
+    expect(wrapper.text()).not.toContain("生产任务已建立")
+    await wrapper.findAll("button").find((item) => item.text() === "建立生产任务")!.trigger("click")
+    await flushPromises()
+    for (let i = 0; i < 16; i += 1) await flushPromises()
+    await wrapper.findAll("label").find((item) => item.text().includes("项目"))!.find("select").setValue("project-2")
+    await flushPromises()
+    for (let i = 0; i < 16; i += 1) await flushPromises()
+    expect(wrapper.text()).not.toContain("生产任务已建立")
+  })
+
+  it("does not restore an old action notice after switching idea mid-request", async () => {
+    const ideaTwo = { ...idea, id: "idea-2", title: "第二个选题" }
+    let release: (() => void) | undefined
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    stub(async (url, init) => {
+      const method = init?.method || "GET"
+      if (url.includes("/content-ideas/idea-1/video-productions") && method === "POST") {
+        await pending
+        return json(blockedJob)
+      }
+      if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/video-productions")) return json({ items: [], total: 0, page: 1, page_size: 100 })
+      if (url.includes("/content-ideas")) return json({ items: [idea, ideaTwo], total: 2, page: 1, page_size: 100 })
+      if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
+      return json({ items: [], total: 0, page: 1, page_size: 20 })
+    })
+    const wrapper = await open()
+    await wrapper.findAll("button").find((item) => item.text() === "建立生产任务")!.trigger("click")
+    await flushPromises()
+    await wrapper.findAll("label").find((item) => item.text().includes("选题"))!.find("select").setValue("idea-2")
+    await flushPromises()
+    release?.()
+    await flushPromises()
+    for (let i = 0; i < 16; i += 1) await flushPromises()
+    expect(wrapper.text()).not.toContain("生产任务已建立")
+    expect(
+      (wrapper.findAll("label").find((item) => item.text().includes("选题"))!.find("select").element as HTMLSelectElement)
+        .value,
+    ).toBe("idea-2")
+  })
 })
