@@ -199,7 +199,7 @@ async function generateVoiceovers() {
 }
 
 function requestRetry(taskId: string, needsConfirm: boolean) {
-  if (busy.value) return
+  if (busy.value || selected.value?.status === "cancelled") return
   if (needsConfirm) {
     pendingRetryTaskId.value = taskId
     unknownRetryOpen.value = true
@@ -222,7 +222,7 @@ async function confirmUnknownRetry() {
 }
 
 async function retryVoice(taskId: string, confirmUnknown: boolean) {
-  if (busy.value) return
+  if (busy.value || selected.value?.status === "cancelled") return
   await runAction(async (token) => {
     await retryVoiceGeneration(taskId, confirmUnknown)
     if (!actionGuard.active(token)) return
@@ -350,6 +350,7 @@ watch(ideaId, (current, previous) => {
             <p v-else-if="voiceovers" class="fine-print">
               已配音 {{ voiceovers.ready_count }} / {{ voiceovers.shot_count }}。配音完成不等于成片成功。真实 TTS 供应商尚未验收。
             </p>
+            <p v-if="selected.status === 'cancelled'" class="fine-print">已取消的生产任务不能继续生成或重试配音。</p>
             <DataTable v-if="voiceovers && voiceovers.shots?.length">
               <template #head>
                 <th>镜头</th>
@@ -366,7 +367,7 @@ watch(ideaId, (current, previous) => {
                   <button
                     v-if="shot.can_retry && shot.task_id"
                     type="button"
-                    :disabled="busy"
+                    :disabled="busy || selected.status === 'cancelled'"
                     @click="requestRetry(shot.task_id, shot.retry_requires_confirmation)"
                   >
                     {{ shot.retry_requires_confirmation ? "确认后重试" : "重试配音" }}

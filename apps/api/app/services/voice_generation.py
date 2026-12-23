@@ -95,6 +95,10 @@ class VoiceGenerationLockTimeoutError(Exception):
     code = "lock_timeout"
 
 
+class VoiceHoldStoreError(Exception):
+    code = "voice_provider_result_unknown"
+
+
 def _sqlstate(exc: BaseException) -> str | None:
     current: BaseException | None = exc
     seen: set[int] = set()
@@ -163,9 +167,18 @@ def start_shot_voice(
             job = _require_job(session, workspace_id, production_job_id)
             if job.breakdown_id != locked.breakdown_id:
                 raise ShotNotFoundError
+        _reject_cancelled_production(
+            session,
+            workspace_id,
+            content_idea_id=locked.content_idea_id,
+            breakdown_id=locked.breakdown_id,
+            production_job_id=None if job is None else job.id,
+        )
         _recover_stale(session, locked.id)
         active = _active_task(session, locked.id)
         if active is not None:
+            if active.status == "queued":
+                return "resume", active.id
             return "reuse", present_task(active)
         if payload.idempotency_key:
             existing = session.scalar(
@@ -175,9 +188,17 @@ def start_shot_voice(
                 )
             )
             if existing is not None:
+                if existing.status == "queued" and existing.shot_id == locked.id:
+                    return "resume", existing.id
+                if existing.shot_id == locked.id and _queue_invalid_recovery(existing, settings):
+                    session.flush()
+                    return "run", existing.id
                 return "reuse", present_task(existing)
         latest = _latest_task(session, locked.id)
         if latest is not None and latest.status == "failed":
+            if _queue_invalid_recovery(latest, settings):
+                session.flush()
+                return "run", latest.id
             return "reuse", present_task(latest)
         if latest is not None and latest.status == "succeeded" and not payload.confirm_regenerate:
             if _asset_ready(session, latest.asset_id):
@@ -224,6 +245,14 @@ def start_shot_voice(
         )
         if replay is None:
             raise
+        if replay.status == "queued":
+            return _run_task(
+                session,
+                workspace_id,
+                replay.id,
+                settings=settings,
+                allow_provider=True,
+            )
         return present_task(replay)
     session.commit()
     if kind == "reuse":
@@ -307,15 +336,29 @@ def retry_voice(
         )
         if locked is None:
             raise VoiceGenerationNotFoundError
+        shot = _lock_shot(session, workspace_id, locked.shot_id)
+        _reject_cancelled_production(
+            session,
+            workspace_id,
+            content_idea_id=locked.content_idea_id,
+            breakdown_id=shot.breakdown_id,
+            production_job_id=locked.production_job_id,
+        )
         _recover_stale(session, locked.shot_id)
         session.refresh(locked)
-        if locked.status in {"queued", "running"}:
+        if locked.status == "queued":
+            return "resume", True
+        if locked.status == "running":
             return "reuse", present_task(locked)
         if locked.status == "succeeded":
             return "reuse", present_task(locked)
         if locked.retry_count >= _MAX_RETRY:
             raise VoiceGenerationRetryLimitError
-        save_only = _has_recoverable_result(locked) and locked.error_code in {_SAVE, _INVALID}
+        hold_state = _hold_audio_state(locked)
+        if hold_state == "invalid" or locked.error_code == _INVALID:
+            _delete_hold(locked)
+            hold_state = "missing"
+        save_only = hold_state == "valid" and locked.error_code == _SAVE
         unknown = locked.error_code == _UNKNOWN
         if unknown and not payload.confirm_unknown_result:
             raise VoiceGenerationRetryBlockedError
@@ -333,6 +376,14 @@ def retry_voice(
     session.commit()
     if kind == "reuse":
         return value  # type: ignore[return-value]
+    if kind == "resume":
+        return _run_task(
+            session,
+            workspace_id,
+            task.id,
+            settings=settings,
+            allow_provider=True,
+        )
     return _run_task(
         session,
         workspace_id,
@@ -360,6 +411,8 @@ def list_job_voiceovers(
 
     items = _write(session, _action)
     session.commit()
+    if job.status == "cancelled":
+        items = [item.model_copy(update={"can_retry": False}) for item in items]
     ready = sum(1 for item in items if item.status == "succeeded" and item.asset_id is not None)
     return ProductionVoiceoverResponse(
         job_id=job.id,
@@ -475,6 +528,14 @@ def _run_task(
             raise VoiceGenerationNotFoundError
         if task.status in {"succeeded", "failed"}:
             return "done", task
+        shot = _lock_shot(session, workspace_id, task.shot_id)
+        _reject_cancelled_production(
+            session,
+            workspace_id,
+            content_idea_id=task.content_idea_id,
+            breakdown_id=shot.breakdown_id,
+            production_job_id=task.production_job_id,
+        )
         if task.status == "running" and task.started_at is not None:
             started = task.started_at
             if started.tzinfo is None:
@@ -484,8 +545,11 @@ def _run_task(
         now = datetime.now(timezone.utc)
         task.status = "running"
         task.started_at = now
-        held = _read_hold(task)
-        if held is None and allow_provider:
+        hold_state = _hold_audio_state(task)
+        if hold_state == "invalid":
+            _delete_hold(task)
+            hold_state = "missing"
+        if hold_state != "valid" and allow_provider:
             task.provider_call_count += 1
         session.flush()
         return "run", task
@@ -498,6 +562,12 @@ def _run_task(
         if failed is None:
             raise
         return _fail(session, failed, "voice_generation_failed", "项目或选题已归档，未调用供应商。")
+    except VideoProductionCancelledError:
+        session.rollback()
+        failed = session.get(VoiceGenerationTask, task_id)
+        if failed is not None and failed.status in {"queued", "running"}:
+            _fail(session, failed, "voice_generation_failed", "生产任务已取消，未调用供应商。")
+        raise
     session.commit()
     if phase == "done":
         return present_task(task)
@@ -505,9 +575,12 @@ def _run_task(
     payload: bytes | None = None
     stored = None
     try:
-        held = _read_hold(task)
-        if held is not None:
-            payload = held
+        hold_state = _hold_audio_state(task)
+        if hold_state == "valid":
+            payload = _read_hold(task)
+        elif hold_state == "invalid":
+            _delete_hold(task)
+            raise AssetFileInvalidError
         elif allow_provider:
             payload = synthesize_speech(settings, text=task.narration)
             _write_hold(task, payload)
@@ -573,11 +646,14 @@ def _run_task(
         return _fail(session, task, _UNKNOWN, "供应商结果不明确，未确认前不会再次调用。")
     except VoiceProviderError:
         return _fail(session, task, "voice_provider_error", "语音合成供应商请求失败。")
+    except VoiceHoldStoreError:
+        return _fail(session, task, _UNKNOWN, "供应商结果不明确，未确认前不会再次调用。")
     except VoiceResponseInvalidError:
         return _fail(session, task, "voice_response_invalid", "语音合成响应无法使用。")
     except (AssetFileInvalidError, AssetFileTooLargeError):
         if stored is not None:
             delete_image_file(stored)
+        _delete_hold(task)
         return _fail(session, task, _INVALID, "生成结果不是可保存的音频。")
     except VoiceGenerationLockTimeoutError:
         if stored is not None:
@@ -654,6 +730,39 @@ def _lock_shot(session: Session, workspace_id: UUID, shot_id: UUID) -> ScriptSho
     if shot is None:
         raise ShotNotFoundError
     return shot
+
+
+def _reject_cancelled_production(
+    session: Session,
+    workspace_id: UUID,
+    *,
+    content_idea_id: UUID,
+    breakdown_id: UUID,
+    production_job_id: UUID | None,
+) -> None:
+    if production_job_id is not None:
+        job = session.scalar(
+            select(VideoProductionJob).where(
+                VideoProductionJob.id == production_job_id,
+                VideoProductionJob.workspace_id == workspace_id,
+            )
+        )
+        if job is None:
+            raise VideoProductionNotFoundError
+        if job.status == "cancelled":
+            raise VideoProductionCancelledError
+        return
+    jobs = list(
+        session.scalars(
+            select(VideoProductionJob).where(
+                VideoProductionJob.workspace_id == workspace_id,
+                VideoProductionJob.content_idea_id == content_idea_id,
+                VideoProductionJob.breakdown_id == breakdown_id,
+            )
+        ).all()
+    )
+    if jobs and all(job.status == "cancelled" for job in jobs):
+        raise VideoProductionCancelledError
 
 
 def _require_job(
@@ -759,11 +868,38 @@ def _hold_path(task: VoiceGenerationTask) -> Path:
 
 
 def _has_recoverable_result(task: VoiceGenerationTask) -> bool:
+    return _hold_audio_state(task) == "valid"
+
+
+def _queue_invalid_recovery(task: VoiceGenerationTask, settings: Settings) -> bool:
+    if task.status != "failed" or task.error_code != _INVALID or task.retry_count >= _MAX_RETRY:
+        return False
+    _delete_hold(task)
+    if not describe_voice(settings).configured:
+        raise VoiceNotConfiguredError
+    task.retry_count += 1
+    task.status = "queued"
+    task.error_code = None
+    task.error_message = None
+    task.finished_at = None
+    return True
+
+
+def _hold_audio_state(task: VoiceGenerationTask) -> str:
     try:
         path = _hold_path(task)
     except AssetPathInvalidError:
-        return False
-    return path.is_file() and not path.is_symlink()
+        return "missing"
+    if not path.is_file() or path.is_symlink():
+        return "missing"
+    payload = path.read_bytes()
+    if not payload:
+        return "invalid"
+    try:
+        validate_audio_bytes(payload)
+    except (AssetFileInvalidError, AssetFileTooLargeError):
+        return "invalid"
+    return "valid"
 
 
 def _write_hold(task: VoiceGenerationTask, payload: bytes) -> None:
@@ -778,7 +914,7 @@ def _write_hold(task: VoiceGenerationTask, payload: bytes) -> None:
     except FileExistsError:
         return
     except OSError:
-        raise VoiceResponseInvalidError("provider result could not be stored") from None
+        raise VoiceHoldStoreError("provider result could not be stored") from None
 
 
 def _read_hold(task: VoiceGenerationTask) -> bytes | None:
@@ -809,10 +945,16 @@ def _recover_stale(session: Session, shot_id: UUID) -> None:
         started = started.replace(tzinfo=timezone.utc)
     if datetime.now(timezone.utc) - started < _STALE_RUNNING:
         return
-    if _has_recoverable_result(task):
+    hold_state = _hold_audio_state(task)
+    if hold_state == "valid":
         task.status = "failed"
         task.error_code = _SAVE
         task.error_message = "音频已生成，但保存未完成。可安全重试保存。"
+    elif hold_state == "invalid":
+        _delete_hold(task)
+        task.status = "failed"
+        task.error_code = _INVALID
+        task.error_message = "生成结果不是可保存的音频。"
     else:
         task.status = "failed"
         task.error_code = _UNKNOWN

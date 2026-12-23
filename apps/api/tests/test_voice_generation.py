@@ -8,18 +8,19 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.models import Asset, VoiceGenerationTask
 from app.schemas.voice_generation import VoiceGenerateRequest
-from app.services.voice_generation import start_shot_voice
+from app.services.voice_generation import VoiceHoldStoreError, start_shot_voice
 from tests.workflow_factory import add_idea, add_project
 
 SHOT_JSON = {
@@ -331,7 +332,7 @@ def test_invalid_generated_audio_is_rejected(
     assert failed.json()["status"] == "failed"
     assert failed.json()["error_code"] == "voice_file_invalid"
     assert failed.json()["asset_id"] is None
-    leftovers = [path for path in (storage_root / "audio").rglob("*") if path.is_file() and path.suffix != ".hold"]
+    leftovers = [path for path in (storage_root / "audio").rglob("*") if path.is_file()]
     assert leftovers == []
 
 
@@ -688,3 +689,391 @@ def test_concurrent_voice_requests_do_not_duplicate_success(
     assert int(total or 0) == 1
     assert _VoiceStub.calls == 1
     assert results or errors
+
+
+def _insert_voice_task(
+    workflow_pg,
+    project,
+    idea,
+    shot: dict,
+    *,
+    status: str,
+    production_job_id=None,
+    error_code: str | None = None,
+    started_at=None,
+    provider_call_count: int = 0,
+) -> str:
+    with Session(workflow_pg.engine) as session:
+        task = VoiceGenerationTask(
+            workspace_id=workflow_pg.workspace_id,
+            project_id=project.id,
+            content_idea_id=idea.id,
+            shot_id=UUID(shot["id"]),
+            production_job_id=production_job_id,
+            status=status,
+            narration=shot["narration"],
+            speaker="stub-speaker",
+            provider="local-stub",
+            model="stub-voice-model",
+            error_code=error_code,
+            retry_count=0,
+            provider_call_count=provider_call_count,
+            started_at=started_at,
+        )
+        session.add(task)
+        session.commit()
+        return str(task.id)
+
+
+def test_queued_voice_task_is_resumed_after_process_interrupt(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "排队中断配音")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    task_id = _insert_voice_task(workflow_pg, project, idea, shot, status="queued")
+    listed = workflow_client.get(f"/api/v1/shots/{shot['id']}/voice-generations")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["status"] == "queued"
+    assert _VoiceStub.calls == 0
+    resumed = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["id"] == task_id
+    assert resumed.json()["status"] == "succeeded"
+    assert resumed.json()["retry_count"] == 0
+    assert _VoiceStub.calls == 1
+    replay = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert replay.json()["id"] == task_id
+    assert _VoiceStub.calls == 1
+
+
+def test_queued_voice_task_retry_resumes_without_second_provider_call(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "排队重试配音")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    task_id = _insert_voice_task(workflow_pg, project, idea, shot, status="queued")
+    retried = workflow_client.post(f"/api/v1/voice-generations/{task_id}/retry", json={})
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["id"] == task_id
+    assert retried.json()["status"] == "succeeded"
+    assert retried.json()["retry_count"] == 0
+    assert _VoiceStub.calls == 1
+
+
+def test_lock_timeout_after_queue_can_resume_without_duplicate_call(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "锁超时后续跑")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    import app.services.voice_generation as voice
+
+    class _LockTimeout(Exception):
+        sqlstate = "55P03"
+
+    real_lock = voice.lock_project
+    seen = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        seen["n"] += 1
+        if seen["n"] == 2:
+            raise OperationalError("SELECT 1", {}, _LockTimeout())
+        return real_lock(*args, **kwargs)
+
+    monkeypatch.setattr(voice, "lock_project", flaky)
+    timed_out = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert timed_out.status_code == 409, timed_out.text
+    assert timed_out.json()["detail"]["code"] == "lock_timeout"
+    assert _VoiceStub.calls == 0
+    queued = workflow_client.get(f"/api/v1/shots/{shot['id']}/voice-generations")
+    assert queued.status_code == 200, queued.text
+    assert queued.json()["status"] == "queued"
+    monkeypatch.setattr(voice, "lock_project", real_lock)
+    resumed = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["id"] == queued.json()["id"]
+    assert resumed.json()["status"] == "succeeded"
+    assert _VoiceStub.calls == 1
+
+
+def test_concurrent_queued_resume_does_not_duplicate_provider_call(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "排队并发续跑")
+    settings = _voice_settings(voice_server)
+    _insert_voice_task(workflow_pg, project, idea, shot, status="queued")
+    results: list[object] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        session = Session(workflow_pg.engine)
+        try:
+            results.append(
+                start_shot_voice(
+                    session,
+                    workflow_pg.workspace_id,
+                    UUID(shot["id"]),
+                    VoiceGenerateRequest(),
+                    settings=settings,
+                )
+            )
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            session.close()
+
+    first = threading.Thread(target=worker)
+    second = threading.Thread(target=worker)
+    first.start()
+    second.start()
+    first.join(15)
+    second.join(15)
+    with Session(workflow_pg.engine) as session:
+        succeeded = session.scalar(
+            select(func.count())
+            .select_from(VoiceGenerationTask)
+            .where(
+                VoiceGenerationTask.shot_id == UUID(shot["id"]),
+                VoiceGenerationTask.status == "succeeded",
+            )
+        )
+        total = session.scalar(
+            select(func.count()).select_from(VoiceGenerationTask).where(VoiceGenerationTask.shot_id == UUID(shot["id"]))
+        )
+        calls = session.scalar(
+            select(VoiceGenerationTask.provider_call_count).where(VoiceGenerationTask.shot_id == UUID(shot["id"]))
+        )
+    assert int(succeeded or 0) == 1
+    assert int(total or 0) == 1
+    assert int(calls or 0) == 1
+    assert _VoiceStub.calls == 1
+    assert results or errors
+
+
+def test_invalid_audio_can_retry_and_regenerate(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "坏音频可恢复")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    _VoiceStub.mode = "silence"
+    failed = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert failed.status_code == 200, failed.text
+    assert failed.json()["error_code"] == "voice_file_invalid"
+    assert [path for path in (storage_root / "audio").rglob("*") if path.is_file()] == []
+    _VoiceStub.mode = "ok"
+    retried = workflow_client.post(f"/api/v1/voice-generations/{failed.json()['id']}/retry", json={})
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "succeeded"
+    assert retried.json()["id"] == failed.json()["id"]
+    assert _VoiceStub.calls == 2
+
+    _project2, _idea2, shot2 = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "坏音频再生成")
+    _VoiceStub.mode = "silence"
+    failed_again = workflow_client.post(f"/api/v1/shots/{shot2['id']}/voice-generations", json={})
+    assert failed_again.json()["error_code"] == "voice_file_invalid"
+    leftover_hold = storage_root / "audio"
+    hold = next(leftover_hold.rglob("*.hold"), None)
+    if hold is None:
+        task = workflow_client.get(f"/api/v1/voice-generations/{failed_again.json()['id']}").json()
+        hold_path = (
+            storage_root
+            / "audio"
+            / str(workflow_pg.workspace_id)
+            / task["project_id"]
+            / f"{task['id']}.hold"
+        )
+        hold_path.parent.mkdir(parents=True, exist_ok=True)
+        hold_path.write_bytes(b"not-audio")
+    _VoiceStub.mode = "ok"
+    regenerated = workflow_client.post(f"/api/v1/shots/{shot2['id']}/voice-generations", json={})
+    assert regenerated.status_code == 200, regenerated.text
+    assert regenerated.json()["status"] == "succeeded"
+    assert regenerated.json()["id"] == failed_again.json()["id"]
+    assert _VoiceStub.calls == 4
+    assert [path for path in (storage_root / "audio").rglob("*.hold")] == []
+
+
+def test_valid_hold_retry_saves_without_second_provider_call(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "有效hold保存")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    import app.services.voice_generation as voice
+
+    real_write = voice.write_image_file
+    seen = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        seen["n"] += 1
+        if seen["n"] == 1:
+            raise OSError("disk full")
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(voice, "write_image_file", flaky)
+    failed = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert failed.status_code == 200, failed.text
+    assert failed.json()["status"] == "failed"
+    assert failed.json()["error_code"] == "voice_save_failed"
+    assert _VoiceStub.calls == 1
+    retried = workflow_client.post(f"/api/v1/voice-generations/{failed.json()['id']}/retry", json={})
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "succeeded"
+    assert _VoiceStub.calls == 1
+
+
+def test_hold_write_failure_is_unknown_and_does_not_recall_provider(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "hold写入失败")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+
+    def boom(task, payload):
+        raise VoiceHoldStoreError("provider result could not be stored")
+
+    monkeypatch.setattr("app.services.voice_generation._write_hold", boom)
+    failed = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert failed.status_code == 200, failed.text
+    assert failed.json()["error_code"] == "voice_provider_result_unknown"
+    blocked = workflow_client.post(f"/api/v1/voice-generations/{failed.json()['id']}/retry", json={})
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "voice_generation_retry_blocked"
+    assert _VoiceStub.calls == 1
+
+
+def test_stale_running_invalid_hold_can_retry(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "过期坏音频")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    task_id = _insert_voice_task(
+        workflow_pg,
+        project,
+        idea,
+        shot,
+        status="running",
+        started_at=datetime.now(timezone.utc) - timedelta(seconds=181),
+        provider_call_count=1,
+    )
+    hold_path = storage_root / "audio" / str(workflow_pg.workspace_id) / str(project.id) / f"{task_id}.hold"
+    hold_path.parent.mkdir(parents=True, exist_ok=True)
+    hold_path.write_bytes(b"not-audio")
+    recovered = workflow_client.get(f"/api/v1/voice-generations/{task_id}")
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["status"] == "failed"
+    assert recovered.json()["error_code"] == "voice_file_invalid"
+    assert not hold_path.exists()
+    retried = workflow_client.post(f"/api/v1/voice-generations/{task_id}/retry", json={})
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "succeeded"
+    assert _VoiceStub.calls == 1
+
+
+def test_cancelled_production_blocks_shot_retry_and_start(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "取消后重试配音")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    job = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert job.status_code == 201, job.text
+    _VoiceStub.mode = "http500"
+    failed = workflow_client.post(f"/api/v1/video-productions/{job.json()['id']}/voiceovers", json={})
+    assert failed.status_code == 200, failed.text
+    task_id = failed.json()["shots"][0]["task_id"]
+    assert failed.json()["shots"][0]["can_retry"] is True
+    cancelled = workflow_client.post(f"/api/v1/video-productions/{job.json()['id']}/cancel", json={})
+    assert cancelled.status_code == 200
+    listed = workflow_client.get(f"/api/v1/video-productions/{job.json()['id']}/voiceovers")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["shots"][0]["can_retry"] is False
+    retried = workflow_client.post(f"/api/v1/voice-generations/{task_id}/retry", json={})
+    assert retried.status_code == 409, retried.text
+    assert retried.json()["detail"]["code"] == "video_production_cancelled"
+    restarted = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert restarted.status_code == 409, restarted.text
+    assert restarted.json()["detail"]["code"] == "video_production_cancelled"
+    blocked = workflow_client.post(f"/api/v1/video-productions/{job.json()['id']}/voiceovers", json={})
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "video_production_cancelled"
+    assert _VoiceStub.calls == 1
+
+
+def test_cancelled_production_does_not_resume_queued_voice_task(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "取消后排队配音")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    job = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert job.status_code == 201, job.text
+    task_id = _insert_voice_task(
+        workflow_pg,
+        project,
+        idea,
+        shot,
+        status="queued",
+        production_job_id=UUID(job.json()["id"]),
+    )
+    cancelled = workflow_client.post(f"/api/v1/video-productions/{job.json()['id']}/cancel", json={})
+    assert cancelled.status_code == 200
+    resumed = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert resumed.status_code == 409, resumed.text
+    assert resumed.json()["detail"]["code"] == "video_production_cancelled"
+    retried = workflow_client.post(f"/api/v1/voice-generations/{task_id}/retry", json={})
+    assert retried.status_code == 409
+    assert _VoiceStub.calls == 0

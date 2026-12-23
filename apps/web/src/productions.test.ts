@@ -364,4 +364,54 @@ describe("video production jobs", () => {
     expect(retryCalls).toHaveLength(1)
     expect(retryCalls[0].body).toContain("\"confirm_unknown_result\":true")
   })
+
+  it("disables voiceover retry after the production job is cancelled", async () => {
+    const retryCalls: string[] = []
+    const cancelledJob = { ...blockedJob, status: "cancelled" }
+    stub((url, init) => {
+      const method = init?.method || "GET"
+      if (url.includes("/voice-generations/task-1/retry") && method === "POST") {
+        retryCalls.push(url)
+        return json({ id: "task-1", status: "succeeded" })
+      }
+      if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/projects/project-1/video-productions")) {
+        return json({ items: [cancelledJob], total: 1, page: 1, page_size: 100 })
+      }
+      if (url.includes("/video-productions/job-1/voiceovers")) {
+        return json({
+          job_id: "job-1",
+          configured: true,
+          shot_count: 1,
+          ready_count: 0,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: "failed",
+              asset_id: null,
+              task_id: "task-1",
+              error_code: "voice_provider_error",
+              error_message: "语音合成供应商请求失败。",
+              can_retry: true,
+              retry_requires_confirmation: false,
+            },
+          ],
+        })
+      }
+      if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
+      if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
+      return json({ items: [], total: 0, page: 1, page_size: 20 })
+    })
+    const wrapper = await open()
+    expect(wrapper.text()).toContain("已取消的生产任务不能继续生成或重试配音")
+    const retry = wrapper.findAll("button").find((item) => item.text() === "重试配音")
+    expect(retry).toBeTruthy()
+    expect((retry!.element as HTMLButtonElement).disabled).toBe(true)
+    await retry!.trigger("click")
+    await flushPromises()
+    expect(retryCalls).toEqual([])
+  })
 })

@@ -34,10 +34,14 @@
 
 - 每个任务对应一个镜头旁白，生成 1 条音频
 - 同一镜头同时只允许一条 `queued` 或 `running`
+- 本批没有后台工人。HTTP 请求就是执行器。任务已落库为 `queued` 但尚未进入 `running` 时，再次 start 或 retry 必须重新拉起该任务，不能永久停在排队
+- 未过期的 `running` 任务只复用，不并发二次调用供应商。过期 `running` 按 hold 内容判定为可保存、无效或结果不明
 - 重复点击返回已有活动任务或已成功任务，不二次调用供应商
 - 已成功且音频素材仍在时，再次生成必须 `confirm_regenerate=true`
-- 供应商结果在落盘完成前暂存在 `storage/`。落盘失败可安全重试保存，不再次合成
+- 供应商结果在落盘完成前暂存在 `storage/`。只有校验通过的 hold 才允许只保存重试，不再次合成
+- `voice_file_invalid` 或 hold 校验失败时删除坏 hold。再次 start 或 retry 可以重新合成，不得把坏音频当成可复用的成功响应
 - 超时或进程中断且结果不明时，标记 `voice_provider_result_unknown`，未确认不得再次调用供应商
+- 供应商已返回音频但 hold 未能保存时，按结果不明处理，未确认不得再次调用供应商
 - 同一任务最多 3 次人工重试。没有自动重试
 - 成功后创建 `kind=audio`、`origin=generate` 的素材，写入镜头键。不自动提交审核
 - 未配置时返回 503，不写静音文件，不写空音频
@@ -52,17 +56,17 @@
 - `GET /api/v1/video-productions/{job_id}/voiceovers`
 - `POST /api/v1/video-productions/{job_id}/voiceovers`
 
-生产任务配音要求任务未取消。按镜头顺序为尚未成功的旁白创建任务。响应不含密钥、基址和供应商原始音频。
+生产任务配音要求任务未取消。按镜头顺序为尚未成功的旁白创建任务。镜头 start、镜头 retry 和执行入口都检查取消状态；任务绑定了 `production_job_id` 时以该任务为准，未绑定且该拆镜头下的生产任务已全部取消时同样拒绝。响应不含密钥、基址和供应商原始音频。
 
 ## 5. 失败处理
 
 - 未配置：503 `voice_not_configured`
 - 供应商明确失败：任务 `failed`，`voice_provider_error`
 - 超时或中断且结果不明：任务 `failed`，`voice_provider_result_unknown`
-- 响应或文件无效：任务 `failed`，`voice_response_invalid` 或 `voice_file_invalid`
+- 响应或文件无效：任务 `failed`，`voice_response_invalid` 或 `voice_file_invalid`。坏 hold 删除后可以重新合成
 - 结果不明时未确认重试：409 `voice_generation_retry_blocked`
 - 已成功后未确认再次生成：409 `voice_generation_confirm_required`
-- 已取消的生产任务：409 `video_production_cancelled`
+- 已取消的生产任务：409 `video_production_cancelled`。取消后页面禁用生成和重试，后端仍独立拒绝，不再调用供应商
 
 ## 6. 迁移
 
