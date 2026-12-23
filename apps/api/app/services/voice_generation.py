@@ -8,13 +8,12 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.models import (
     Asset,
-    Project,
     ScriptShot,
     VideoProductionJob,
     VoiceGenerationTask,
@@ -54,8 +53,13 @@ from app.services.voice_adapter import (
     synthesize_speech,
 )
 from app.services.workflow_locks import (
+    WorkflowIdeaArchivedError,
     WorkflowProjectArchivedError,
-    WorkflowProjectNotFoundError,
+    lock_content_idea,
+    lock_content_idea_for_cleanup,
+    lock_project,
+    lock_project_for_cleanup,
+    workflow_write,
 )
 
 _STALE_RUNNING = timedelta(seconds=180)
@@ -64,6 +68,7 @@ _UNKNOWN = "voice_provider_result_unknown"
 _INVALID = "voice_file_invalid"
 _SAVE = "voice_save_failed"
 _MAX_NARRATION = 1024
+_LOCK_TIMEOUT = "55P03"
 
 
 class VoiceGenerationNotFoundError(Exception):
@@ -86,6 +91,59 @@ class VoiceNarrationInvalidError(Exception):
     code = "voice_narration_invalid"
 
 
+class VoiceGenerationLockTimeoutError(Exception):
+    code = "lock_timeout"
+
+
+def _sqlstate(exc: BaseException) -> str | None:
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        origin = getattr(current, "orig", None)
+        if isinstance(origin, BaseException):
+            state = getattr(origin, "sqlstate", None)
+            if isinstance(state, str):
+                return state
+            current = origin
+            continue
+        state = getattr(current, "sqlstate", None)
+        if isinstance(state, str):
+            return state
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _write(session: Session, action):
+    try:
+        with workflow_write(session):
+            return action()
+    except OperationalError as exc:
+        if _sqlstate(exc) == _LOCK_TIMEOUT:
+            raise VoiceGenerationLockTimeoutError from exc
+        raise
+
+
+def _lock_writable_scope(
+    session: Session,
+    workspace_id: UUID,
+    project_id: UUID,
+    idea_id: UUID,
+) -> None:
+    lock_project(session, workspace_id, project_id)
+    lock_content_idea(session, workspace_id, project_id, idea_id)
+
+
+def _lock_readable_scope(
+    session: Session,
+    workspace_id: UUID,
+    project_id: UUID,
+    idea_id: UUID,
+) -> None:
+    lock_project_for_cleanup(session, workspace_id, project_id)
+    lock_content_idea_for_cleanup(session, workspace_id, project_id, idea_id)
+
+
 def start_shot_voice(
     session: Session,
     workspace_id: UUID,
@@ -95,57 +153,63 @@ def start_shot_voice(
     settings: Settings,
     production_job_id: UUID | None = None,
 ) -> VoiceGenerationTaskResponse:
-    shot = _lock_shot(session, workspace_id, shot_id)
-    _require_editable_project(session, workspace_id, shot.project_id)
-    job = None
-    if production_job_id is not None:
-        job = _require_job(session, workspace_id, production_job_id)
-        if job.breakdown_id != shot.breakdown_id:
-            raise ShotNotFoundError
-    _recover_stale(session, shot.id)
-    active = _active_task(session, shot.id)
-    if active is not None:
-        return present_task(active)
-    if payload.idempotency_key:
-        existing = session.scalar(
-            select(VoiceGenerationTask).where(
-                VoiceGenerationTask.workspace_id == workspace_id,
-                VoiceGenerationTask.idempotency_key == payload.idempotency_key,
+    shot = _load_shot(session, workspace_id, shot_id)
+
+    def _prepare() -> tuple[str, VoiceGenerationTaskResponse | UUID]:
+        _lock_writable_scope(session, workspace_id, shot.project_id, shot.content_idea_id)
+        locked = _lock_shot(session, workspace_id, shot_id)
+        job = None
+        if production_job_id is not None:
+            job = _require_job(session, workspace_id, production_job_id)
+            if job.breakdown_id != locked.breakdown_id:
+                raise ShotNotFoundError
+        _recover_stale(session, locked.id)
+        active = _active_task(session, locked.id)
+        if active is not None:
+            return "reuse", present_task(active)
+        if payload.idempotency_key:
+            existing = session.scalar(
+                select(VoiceGenerationTask).where(
+                    VoiceGenerationTask.workspace_id == workspace_id,
+                    VoiceGenerationTask.idempotency_key == payload.idempotency_key,
+                )
             )
+            if existing is not None:
+                return "reuse", present_task(existing)
+        latest = _latest_task(session, locked.id)
+        if latest is not None and latest.status == "failed":
+            return "reuse", present_task(latest)
+        if latest is not None and latest.status == "succeeded" and not payload.confirm_regenerate:
+            if _asset_ready(session, latest.asset_id):
+                return "reuse", present_task(latest)
+            raise VoiceGenerationConfirmRequiredError
+        if not describe_voice(settings).configured:
+            raise VoiceNotConfiguredError
+        narration = locked.narration.strip()
+        if not narration or len(narration) > _MAX_NARRATION:
+            raise VoiceNarrationInvalidError
+        runtime = describe_voice(settings)
+        task = VoiceGenerationTask(
+            workspace_id=workspace_id,
+            project_id=locked.project_id,
+            content_idea_id=locked.content_idea_id,
+            shot_id=locked.id,
+            production_job_id=None if job is None else job.id,
+            status="queued",
+            narration=narration,
+            speaker=runtime.speaker,
+            provider=runtime.provider,
+            model=runtime.model,
+            idempotency_key=payload.idempotency_key,
+            retry_count=0,
+            provider_call_count=0,
         )
-        if existing is not None:
-            return present_task(existing)
-    latest = _latest_task(session, shot.id)
-    if latest is not None and latest.status == "failed":
-        return present_task(latest)
-    if latest is not None and latest.status == "succeeded" and not payload.confirm_regenerate:
-        if _asset_ready(session, latest.asset_id):
-            return present_task(latest)
-        raise VoiceGenerationConfirmRequiredError
-    if not describe_voice(settings).configured:
-        raise VoiceNotConfiguredError
-    narration = shot.narration.strip()
-    if not narration or len(narration) > _MAX_NARRATION:
-        raise VoiceNarrationInvalidError
-    runtime = describe_voice(settings)
-    task = VoiceGenerationTask(
-        workspace_id=workspace_id,
-        project_id=shot.project_id,
-        content_idea_id=shot.content_idea_id,
-        shot_id=shot.id,
-        production_job_id=None if job is None else job.id,
-        status="queued",
-        narration=narration,
-        speaker=runtime.speaker,
-        provider=runtime.provider,
-        model=runtime.model,
-        idempotency_key=payload.idempotency_key,
-        retry_count=0,
-        provider_call_count=0,
-    )
-    session.add(task)
+        session.add(task)
+        session.flush()
+        return "run", task.id
+
     try:
-        session.commit()
+        kind, value = _write(session, _prepare)
     except IntegrityError:
         session.rollback()
         replay = _active_task(session, shot.id) or (
@@ -161,7 +225,10 @@ def start_shot_voice(
         if replay is None:
             raise
         return present_task(replay)
-    return _run_task(session, workspace_id, task.id, settings=settings, allow_provider=True)
+    session.commit()
+    if kind == "reuse":
+        return value  # type: ignore[return-value]
+    return _run_task(session, workspace_id, value, settings=settings, allow_provider=True)  # type: ignore[arg-type]
 
 
 def get_shot_voice(
@@ -169,17 +236,20 @@ def get_shot_voice(
     workspace_id: UUID,
     shot_id: UUID,
 ) -> VoiceGenerationTaskResponse:
-    shot = session.scalar(
-        select(ScriptShot).where(ScriptShot.id == shot_id, ScriptShot.workspace_id == workspace_id)
-    )
-    if shot is None:
-        raise ShotNotFoundError
-    _recover_stale(session, shot.id)
-    latest = _latest_task(session, shot.id)
-    if latest is None:
-        raise VoiceGenerationNotFoundError
+    shot = _load_shot(session, workspace_id, shot_id)
+
+    def _action() -> VoiceGenerationTaskResponse:
+        _lock_readable_scope(session, workspace_id, shot.project_id, shot.content_idea_id)
+        _recover_stale(session, shot.id)
+        latest = _latest_task(session, shot.id)
+        if latest is None:
+            raise VoiceGenerationNotFoundError
+        session.flush()
+        return present_task(latest)
+
+    result = _write(session, _action)
     session.commit()
-    return present_task(latest)
+    return result
 
 
 def get_voice_task(
@@ -195,10 +265,17 @@ def get_voice_task(
     )
     if task is None:
         raise VoiceGenerationNotFoundError
-    _recover_stale(session, task.shot_id)
-    session.refresh(task)
+
+    def _action() -> VoiceGenerationTaskResponse:
+        _lock_readable_scope(session, workspace_id, task.project_id, task.content_idea_id)
+        _recover_stale(session, task.shot_id)
+        session.refresh(task)
+        session.flush()
+        return present_task(task)
+
+    result = _write(session, _action)
     session.commit()
-    return present_task(task)
+    return result
 
 
 def retry_voice(
@@ -210,41 +287,58 @@ def retry_voice(
     settings: Settings,
 ) -> VoiceGenerationTaskResponse:
     task = session.scalar(
-        select(VoiceGenerationTask)
-        .where(
+        select(VoiceGenerationTask).where(
             VoiceGenerationTask.id == task_id,
             VoiceGenerationTask.workspace_id == workspace_id,
         )
-        .with_for_update()
     )
     if task is None:
         raise VoiceGenerationNotFoundError
-    _recover_stale(session, task.shot_id)
-    session.refresh(task)
-    if task.status in {"queued", "running"}:
-        return present_task(task)
-    if task.status == "succeeded":
-        return present_task(task)
-    if task.retry_count >= _MAX_RETRY:
-        raise VoiceGenerationRetryLimitError
-    save_only = _has_recoverable_result(task) and task.error_code in {_SAVE, _INVALID}
-    unknown = task.error_code == _UNKNOWN
-    if unknown and not payload.confirm_unknown_result:
-        raise VoiceGenerationRetryBlockedError
-    if not save_only and not describe_voice(settings).configured:
-        raise VoiceNotConfiguredError
-    task.retry_count += 1
-    task.status = "queued"
-    task.error_code = None
-    task.error_message = None
-    task.finished_at = None
+
+    def _prepare() -> tuple[str, VoiceGenerationTaskResponse | bool]:
+        _lock_writable_scope(session, workspace_id, task.project_id, task.content_idea_id)
+        locked = session.scalar(
+            select(VoiceGenerationTask)
+            .where(
+                VoiceGenerationTask.id == task_id,
+                VoiceGenerationTask.workspace_id == workspace_id,
+            )
+            .with_for_update()
+        )
+        if locked is None:
+            raise VoiceGenerationNotFoundError
+        _recover_stale(session, locked.shot_id)
+        session.refresh(locked)
+        if locked.status in {"queued", "running"}:
+            return "reuse", present_task(locked)
+        if locked.status == "succeeded":
+            return "reuse", present_task(locked)
+        if locked.retry_count >= _MAX_RETRY:
+            raise VoiceGenerationRetryLimitError
+        save_only = _has_recoverable_result(locked) and locked.error_code in {_SAVE, _INVALID}
+        unknown = locked.error_code == _UNKNOWN
+        if unknown and not payload.confirm_unknown_result:
+            raise VoiceGenerationRetryBlockedError
+        if not save_only and not describe_voice(settings).configured:
+            raise VoiceNotConfiguredError
+        locked.retry_count += 1
+        locked.status = "queued"
+        locked.error_code = None
+        locked.error_message = None
+        locked.finished_at = None
+        session.flush()
+        return "run", save_only
+
+    kind, value = _write(session, _prepare)
     session.commit()
+    if kind == "reuse":
+        return value  # type: ignore[return-value]
     return _run_task(
         session,
         workspace_id,
         task.id,
         settings=settings,
-        allow_provider=not save_only,
+        allow_provider=not bool(value),
     )
 
 
@@ -257,7 +351,15 @@ def list_job_voiceovers(
 ) -> ProductionVoiceoverResponse:
     job = _require_job(session, workspace_id, job_id, writable=False)
     shots = _job_shots(session, job)
-    items = [_present_shot_voice(session, shot) for shot in shots]
+
+    def _action() -> list[ProductionVoiceShotResponse]:
+        _lock_readable_scope(session, workspace_id, job.project_id, job.content_idea_id)
+        items = [_present_shot_voice(session, shot) for shot in shots]
+        session.flush()
+        return items
+
+    items = _write(session, _action)
+    session.commit()
     ready = sum(1 for item in items if item.status == "succeeded" and item.asset_id is not None)
     return ProductionVoiceoverResponse(
         job_id=job.id,
@@ -277,6 +379,15 @@ def generate_job_voiceovers(
     settings: Settings,
 ) -> ProductionVoiceoverResponse:
     job = _require_job(session, workspace_id, job_id)
+
+    def _guard() -> None:
+        _lock_writable_scope(session, workspace_id, job.project_id, job.content_idea_id)
+        current = _require_job(session, workspace_id, job_id)
+        if current.status == "cancelled":
+            raise VideoProductionCancelledError
+
+    _write(session, _guard)
+    session.commit()
     if not describe_voice(settings).configured:
         raise VoiceNotConfiguredError
     shots = _job_shots(session, job)
@@ -341,27 +452,55 @@ def _run_task(
     settings: Settings,
     allow_provider: bool,
 ) -> VoiceGenerationTaskResponse:
-    task = session.scalar(
-        select(VoiceGenerationTask)
-        .where(
+    current = session.scalar(
+        select(VoiceGenerationTask).where(
             VoiceGenerationTask.id == task_id,
             VoiceGenerationTask.workspace_id == workspace_id,
         )
-        .with_for_update()
     )
-    if task is None:
+    if current is None:
         raise VoiceGenerationNotFoundError
-    if task.status in {"succeeded", "failed"}:
-        return present_task(task)
-    if task.status == "running" and task.started_at is not None:
-        age = datetime.now(timezone.utc) - task.started_at
-        if age < _STALE_RUNNING:
-            session.commit()
-            return present_task(task)
-    now = datetime.now(timezone.utc)
-    task.status = "running"
-    task.started_at = now
+
+    def _mark_running() -> tuple[str, VoiceGenerationTask]:
+        _lock_writable_scope(session, workspace_id, current.project_id, current.content_idea_id)
+        task = session.scalar(
+            select(VoiceGenerationTask)
+            .where(
+                VoiceGenerationTask.id == task_id,
+                VoiceGenerationTask.workspace_id == workspace_id,
+            )
+            .with_for_update()
+        )
+        if task is None:
+            raise VoiceGenerationNotFoundError
+        if task.status in {"succeeded", "failed"}:
+            return "done", task
+        if task.status == "running" and task.started_at is not None:
+            started = task.started_at
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) - started < _STALE_RUNNING:
+                return "done", task
+        now = datetime.now(timezone.utc)
+        task.status = "running"
+        task.started_at = now
+        held = _read_hold(task)
+        if held is None and allow_provider:
+            task.provider_call_count += 1
+        session.flush()
+        return "run", task
+
+    try:
+        phase, task = _write(session, _mark_running)
+    except (WorkflowProjectArchivedError, WorkflowIdeaArchivedError):
+        session.rollback()
+        failed = session.get(VoiceGenerationTask, task_id)
+        if failed is None:
+            raise
+        return _fail(session, failed, "voice_generation_failed", "项目或选题已归档，未调用供应商。")
     session.commit()
+    if phase == "done":
+        return present_task(task)
 
     payload: bytes | None = None
     stored = None
@@ -370,50 +509,66 @@ def _run_task(
         if held is not None:
             payload = held
         elif allow_provider:
-            task.provider_call_count += 1
-            session.commit()
             payload = synthesize_speech(settings, text=task.narration)
             _write_hold(task, payload)
         else:
             raise VoiceResponseInvalidError("provider result is missing")
         mime, extension, digest = validate_audio_bytes(payload or b"")
-        shot = _lock_shot(session, workspace_id, task.shot_id)
-        job = None
-        if task.production_job_id is not None:
-            job = session.get(VideoProductionJob, task.production_job_id)
-        asset_id = uuid4()
-        relative = relative_audio_path(workspace_id, task.project_id, asset_id, extension)
-        stored = write_image_file(
-            get_storage_root(),
-            relative,
-            workspace_id,
-            task.project_id,
-            payload or b"",
-        )
-        asset = create_generated_audio_asset(
-            session,
-            workspace_id,
-            task.project_id,
-            asset_id=asset_id,
-            logical_name=f"{shot.shot_key}-voice",
-            storage_path=relative,
-            byte_size=len(payload or b""),
-            audio_format=extension,
-            mime_type=mime,
-            checksum_sha256=digest,
-            duration_ms=_probe_duration_ms(stored),
-            content_idea_id=task.content_idea_id,
-            shot_key=shot.shot_key,
-            video_task_id=None if job is None else job.video_task_id,
-        )
-        task.asset_id = asset.id
-        task.status = "succeeded"
-        task.error_code = None
-        task.error_message = None
-        task.finished_at = datetime.now(timezone.utc)
+
+        def _persist() -> VoiceGenerationTask:
+            _lock_writable_scope(session, workspace_id, task.project_id, task.content_idea_id)
+            locked = session.scalar(
+                select(VoiceGenerationTask)
+                .where(
+                    VoiceGenerationTask.id == task_id,
+                    VoiceGenerationTask.workspace_id == workspace_id,
+                )
+                .with_for_update()
+            )
+            if locked is None:
+                raise VoiceGenerationNotFoundError
+            shot = _lock_shot(session, workspace_id, locked.shot_id)
+            job = None
+            if locked.production_job_id is not None:
+                job = session.get(VideoProductionJob, locked.production_job_id)
+            asset_id = uuid4()
+            relative = relative_audio_path(workspace_id, locked.project_id, asset_id, extension)
+            nonlocal stored
+            stored = write_image_file(
+                get_storage_root(),
+                relative,
+                workspace_id,
+                locked.project_id,
+                payload or b"",
+            )
+            asset = create_generated_audio_asset(
+                session,
+                workspace_id,
+                locked.project_id,
+                asset_id=asset_id,
+                logical_name=f"{shot.shot_key}-voice",
+                storage_path=relative,
+                byte_size=len(payload or b""),
+                audio_format=extension,
+                mime_type=mime,
+                checksum_sha256=digest,
+                duration_ms=_probe_duration_ms(stored),
+                content_idea_id=locked.content_idea_id,
+                shot_key=shot.shot_key,
+                video_task_id=None if job is None else job.video_task_id,
+            )
+            locked.asset_id = asset.id
+            locked.status = "succeeded"
+            locked.error_code = None
+            locked.error_message = None
+            locked.finished_at = datetime.now(timezone.utc)
+            session.flush()
+            return locked
+
+        saved = _write(session, _persist)
         session.commit()
-        _delete_hold(task)
-        return present_task(task)
+        _delete_hold(saved)
+        return present_task(saved)
     except VoiceProviderTimeoutError:
         return _fail(session, task, _UNKNOWN, "供应商结果不明确，未确认前不会再次调用。")
     except VoiceProviderError:
@@ -424,6 +579,14 @@ def _run_task(
         if stored is not None:
             delete_image_file(stored)
         return _fail(session, task, _INVALID, "生成结果不是可保存的音频。")
+    except VoiceGenerationLockTimeoutError:
+        if stored is not None:
+            delete_image_file(stored)
+        session.rollback()
+        held_task = session.get(VoiceGenerationTask, task_id)
+        if held_task is not None and _has_recoverable_result(held_task) and held_task.asset_id is None:
+            return _fail(session, held_task, _SAVE, "音频已生成，但保存失败。可安全重试保存。")
+        raise
     except Exception:
         if stored is not None:
             delete_image_file(stored)
@@ -445,17 +608,41 @@ def _fail(
     message: str,
 ) -> VoiceGenerationTaskResponse:
     session.rollback()
-    locked = session.scalar(
-        select(VoiceGenerationTask).where(VoiceGenerationTask.id == task.id).with_for_update()
-    )
-    if locked is None:
+    current = session.get(VoiceGenerationTask, task.id)
+    if current is None:
         raise VoiceGenerationNotFoundError
-    locked.status = "failed"
-    locked.error_code = code
-    locked.error_message = message
-    locked.finished_at = datetime.now(timezone.utc)
+
+    def _action() -> VoiceGenerationTask:
+        _lock_readable_scope(session, current.workspace_id, current.project_id, current.content_idea_id)
+        locked = session.scalar(
+            select(VoiceGenerationTask)
+            .where(
+                VoiceGenerationTask.id == current.id,
+                VoiceGenerationTask.workspace_id == current.workspace_id,
+            )
+            .with_for_update()
+        )
+        if locked is None:
+            raise VoiceGenerationNotFoundError
+        locked.status = "failed"
+        locked.error_code = code
+        locked.error_message = message
+        locked.finished_at = datetime.now(timezone.utc)
+        session.flush()
+        return locked
+
+    locked = _write(session, _action)
     session.commit()
     return present_task(locked)
+
+
+def _load_shot(session: Session, workspace_id: UUID, shot_id: UUID) -> ScriptShot:
+    shot = session.scalar(
+        select(ScriptShot).where(ScriptShot.id == shot_id, ScriptShot.workspace_id == workspace_id)
+    )
+    if shot is None:
+        raise ShotNotFoundError
+    return shot
 
 
 def _lock_shot(session: Session, workspace_id: UUID, shot_id: UUID) -> ScriptShot:
@@ -467,16 +654,6 @@ def _lock_shot(session: Session, workspace_id: UUID, shot_id: UUID) -> ScriptSho
     if shot is None:
         raise ShotNotFoundError
     return shot
-
-
-def _require_editable_project(session: Session, workspace_id: UUID, project_id: UUID) -> None:
-    project = session.scalar(
-        select(Project).where(Project.id == project_id, Project.workspace_id == workspace_id)
-    )
-    if project is None:
-        raise WorkflowProjectNotFoundError
-    if project.status == "archived":
-        raise WorkflowProjectArchivedError
 
 
 def _require_job(
@@ -641,7 +818,7 @@ def _recover_stale(session: Session, shot_id: UUID) -> None:
         task.error_code = _UNKNOWN
         task.error_message = "供应商结果不明确，未确认前不会再次调用。"
     task.finished_at = datetime.now(timezone.utc)
-    session.commit()
+    session.flush()
 
 
 def _probe_duration_ms(path: Path) -> int | None:

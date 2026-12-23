@@ -8,15 +8,18 @@ import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from uuid import uuid4
+from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.models import Asset, VoiceGenerationTask
+from app.schemas.voice_generation import VoiceGenerateRequest
+from app.services.voice_generation import start_shot_voice
 from tests.workflow_factory import add_idea, add_project
 
 SHOT_JSON = {
@@ -412,3 +415,276 @@ def test_production_job_retries_failed_voiceovers(
     blocked = workflow_client.post(f"/api/v1/video-productions/{job.json()['id']}/voiceovers", json={})
     assert blocked.status_code == 409
     assert blocked.json()["detail"]["code"] == "video_production_cancelled"
+
+
+def test_confirmed_unknown_retry_calls_provider_again(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "确认未知重试")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    monkeypatch.setattr("app.services.voice_adapter._GENERATE_TIMEOUT_SECONDS", 0.2)
+    _VoiceStub.mode = "timeout"
+    failed = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert failed.status_code == 200, failed.text
+    assert failed.json()["error_code"] == "voice_provider_result_unknown"
+    blocked = workflow_client.post(f"/api/v1/voice-generations/{failed.json()['id']}/retry", json={})
+    assert blocked.status_code == 409
+    assert _VoiceStub.calls == 1
+    _VoiceStub.mode = "ok"
+    retried = workflow_client.post(
+        f"/api/v1/voice-generations/{failed.json()['id']}/retry",
+        json={"confirm_unknown_result": True},
+    )
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "succeeded"
+    assert _VoiceStub.calls == 2
+
+
+def test_confirm_regenerate_creates_another_paid_call(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "确认再次配音")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    first = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert first.status_code == 200, first.text
+    replay = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert replay.json()["id"] == first.json()["id"]
+    assert _VoiceStub.calls == 1
+    again = workflow_client.post(
+        f"/api/v1/shots/{shot['id']}/voice-generations",
+        json={"confirm_regenerate": True},
+    )
+    assert again.status_code == 200, again.text
+    assert again.json()["id"] != first.json()["id"]
+    assert again.json()["status"] == "succeeded"
+    assert _VoiceStub.calls == 2
+
+
+def test_idempotency_key_reuses_existing_task(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "配音幂等")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    first = workflow_client.post(
+        f"/api/v1/shots/{shot['id']}/voice-generations",
+        json={"idempotency_key": "voice-once"},
+    )
+    assert first.status_code == 200, first.text
+    second = workflow_client.post(
+        f"/api/v1/shots/{shot['id']}/voice-generations",
+        json={"idempotency_key": "voice-once"},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["id"] == first.json()["id"]
+    assert _VoiceStub.calls == 1
+
+
+def test_active_voice_task_is_reused(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "活动任务复用")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    with Session(workflow_pg.engine) as session:
+        task = VoiceGenerationTask(
+            workspace_id=workflow_pg.workspace_id,
+            project_id=project.id,
+            content_idea_id=idea.id,
+            shot_id=UUID(shot["id"]),
+            status="running",
+            narration=shot["narration"],
+            speaker="stub-speaker",
+            provider="local-stub",
+            model="stub-voice-model",
+            retry_count=0,
+            provider_call_count=1,
+            started_at=datetime.now(timezone.utc),
+        )
+        session.add(task)
+        session.commit()
+        task_id = str(task.id)
+    reused = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert reused.status_code == 200, reused.text
+    assert reused.json()["id"] == task_id
+    assert reused.json()["status"] == "running"
+    assert _VoiceStub.calls == 0
+
+
+def test_archived_project_or_idea_blocks_voice_before_provider(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "归档拦截配音")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    archived_idea = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/archive")
+    assert archived_idea.status_code == 200, archived_idea.text
+    rejected_idea = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert rejected_idea.status_code == 422
+    assert rejected_idea.json()["detail"]["code"] == "content_idea_archived"
+    assert _VoiceStub.calls == 0
+    leftovers = [path for path in storage_root.rglob("*") if path.is_file()]
+    assert leftovers == []
+    with Session(workflow_pg.engine) as session:
+        tasks = session.scalar(
+            select(func.count()).select_from(VoiceGenerationTask).where(VoiceGenerationTask.shot_id == UUID(shot["id"]))
+        )
+        assets = session.scalar(
+            select(func.count())
+            .select_from(Asset)
+            .where(Asset.kind == "audio", Asset.shot_key == shot["shot_key"], Asset.project_id == project.id)
+        )
+    assert int(tasks or 0) == 0
+    assert int(assets or 0) == 0
+
+    project2, _idea2, shot2 = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "归档项目配音")
+    archived_project = workflow_client.post(f"/api/v1/projects/{project2.id}/archive")
+    assert archived_project.status_code == 200, archived_project.text
+    rejected_project = workflow_client.post(f"/api/v1/shots/{shot2['id']}/voice-generations", json={})
+    assert rejected_project.status_code == 422
+    assert rejected_project.json()["detail"]["code"] == "project_archived"
+    assert _VoiceStub.calls == 0
+    del project
+
+
+def test_voice_writes_use_workflow_lock_order(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "配音锁顺序")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    import app.services.voice_generation as voice
+
+    calls: list[str] = []
+    real_write = voice.workflow_write
+    real_project = voice.lock_project
+    real_idea = voice.lock_content_idea
+
+    def spy_write(session):
+        calls.append("workflow_write")
+        return real_write(session)
+
+    def spy_project(*args, **kwargs):
+        calls.append("project")
+        return real_project(*args, **kwargs)
+
+    def spy_idea(*args, **kwargs):
+        calls.append("content_idea")
+        return real_idea(*args, **kwargs)
+
+    monkeypatch.setattr(voice, "workflow_write", spy_write)
+    monkeypatch.setattr(voice, "lock_project", spy_project)
+    monkeypatch.setattr(voice, "lock_content_idea", spy_idea)
+    created = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert created.status_code == 200, created.text
+    assert calls[:3] == ["workflow_write", "project", "content_idea"]
+
+
+def test_voice_lock_timeout_returns_conflict(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "配音锁超时")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    holder = Session(workflow_pg.engine)
+    holder.begin()
+    holder.execute(text("SELECT id FROM projects WHERE id = :id FOR UPDATE"), {"id": project.id})
+    try:
+        timed_out = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    finally:
+        holder.rollback()
+        holder.close()
+    assert timed_out.status_code == 409, timed_out.text
+    assert timed_out.json()["detail"]["code"] == "lock_timeout"
+    assert _VoiceStub.calls == 0
+
+
+def test_concurrent_voice_requests_do_not_duplicate_success(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "并发配音")
+    settings = _voice_settings(voice_server)
+    results: list[object] = []
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        session = Session(workflow_pg.engine)
+        try:
+            results.append(
+                start_shot_voice(
+                    session,
+                    workflow_pg.workspace_id,
+                    UUID(shot["id"]),
+                    VoiceGenerateRequest(),
+                    settings=settings,
+                )
+            )
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            session.close()
+
+    first = threading.Thread(target=worker)
+    second = threading.Thread(target=worker)
+    first.start()
+    second.start()
+    first.join(15)
+    second.join(15)
+    with Session(workflow_pg.engine) as session:
+        succeeded = session.scalar(
+            select(func.count())
+            .select_from(VoiceGenerationTask)
+            .where(
+                VoiceGenerationTask.shot_id == UUID(shot["id"]),
+                VoiceGenerationTask.status == "succeeded",
+            )
+        )
+        total = session.scalar(
+            select(func.count()).select_from(VoiceGenerationTask).where(VoiceGenerationTask.shot_id == UUID(shot["id"]))
+        )
+    assert int(succeeded or 0) == 1
+    assert int(total or 0) == 1
+    assert _VoiceStub.calls == 1
+    assert results or errors

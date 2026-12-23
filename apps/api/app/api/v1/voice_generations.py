@@ -24,6 +24,7 @@ from app.services.video_production import (
 from app.services.voice_adapter import VoiceNotConfiguredError
 from app.services.voice_generation import (
     VoiceGenerationConfirmRequiredError,
+    VoiceGenerationLockTimeoutError,
     VoiceGenerationNotFoundError,
     VoiceGenerationRetryBlockedError,
     VoiceGenerationRetryLimitError,
@@ -36,6 +37,8 @@ from app.services.voice_generation import (
     start_shot_voice,
 )
 from app.services.workflow_locks import (
+    WorkflowIdeaArchivedError,
+    WorkflowIdeaNotFoundError,
     WorkflowProjectArchivedError,
     WorkflowProjectNotFoundError,
 )
@@ -87,7 +90,10 @@ def _raise(exc: Exception) -> None:
             "A cancelled production job cannot generate voiceovers.",
         ),
         WorkflowProjectNotFoundError: (404, "project_not_found", "Project was not found."),
+        WorkflowIdeaNotFoundError: (404, "content_idea_not_found", "Content idea was not found."),
         WorkflowProjectArchivedError: (422, "project_archived", "Archived projects cannot be edited."),
+        WorkflowIdeaArchivedError: (422, "content_idea_archived", "Archived ideas cannot be edited."),
+        VoiceGenerationLockTimeoutError: (409, "lock_timeout", "The row lock timed out."),
     }
     for error_type, (status, code, message) in mapping.items():
         if isinstance(exc, error_type):
