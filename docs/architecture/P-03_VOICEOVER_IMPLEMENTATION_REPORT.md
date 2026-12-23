@@ -13,6 +13,7 @@
 - 素材页可播放已入库音频。
 - 独立审查后的 P1 整改：落库 `queued` 的任务可由 start / retry 重新拉起；无效音频删除坏 hold 后可重新合成；已取消生产任务的生成和重试由后端拒绝，页面同步禁用。
 - 第二轮审查后的 P1 整改：配音任务按 `production_job_id` 区分新旧生产任务。取消旧任务后，新任务可以为同一镜头重新配音；旧任务的 start / retry 仍返回 409，且不再调用供应商。
+- 最终独立审查后的 P1 整改：复用成功音频时核对任务旁白与当前镜头旁白。旁白变更后旧音频不再显示为当前成功配音；未确认不重新调用供应商；`confirm_regenerate=true` 会为新旁白创建任务。历史任务和素材保留。
 
 ## 数据与迁移
 
@@ -30,11 +31,12 @@
 
 ## 测试
 
-- 后端全量：`pytest`，537 passed。
+- 后端全量：`pytest`，537 passed。本轮 P1-01 整改未重跑会连接本机正式库的全量后端测试。
+- 本轮配音相关：`pytest tests/test_voice_adapter.py tests/test_voice_generation.py tests/test_video_production.py tests/test_b2_scope.py tests/test_models.py`，65 passed。
 - 前端全量：`vitest`，111 passed。
 - 类型检查：`vue-tsc -b` 通过。
 - 生产构建：`vite build` 通过。
-- 迁移在一次性测试库完成 upgrade / downgrade / upgrade。
+- 迁移在一次性测试库完成 upgrade / downgrade / upgrade。本轮无新迁移。
 
 测试使用本地语音桩和本地生成的 MP3，没有调用真实付费 API，也没有生成视频文件。
 

@@ -1414,3 +1414,269 @@ def test_ready_audio_is_reused_by_new_job_without_second_provider_call(
     blocked = workflow_client.post(f"/api/v1/video-productions/{job_a_id}/voiceovers", json={})
     assert blocked.status_code == 409
     assert _VoiceStub.calls == 1
+
+
+def _change_shot_narration(client: TestClient, shot_id: str, narration: str) -> dict:
+    patched = client.patch(f"/api/v1/shots/{shot_id}", json={"narration": narration})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["narration"] == narration
+    return patched.json()
+
+
+def test_same_narration_reuses_ready_audio_without_second_provider_call(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "相同旁白复用")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    job = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert job.status_code == 201, job.text
+    job_id = job.json()["id"]
+    first = workflow_client.post(f"/api/v1/video-productions/{job_id}/voiceovers", json={})
+    assert first.status_code == 200, first.text
+    task_id = first.json()["shots"][0]["task_id"]
+    asset_id = first.json()["shots"][0]["asset_id"]
+    replay_batch = workflow_client.post(f"/api/v1/video-productions/{job_id}/voiceovers", json={})
+    replay_shot = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    listed = workflow_client.get(f"/api/v1/video-productions/{job_id}/voiceovers")
+    assert replay_batch.json()["shots"][0]["task_id"] == task_id
+    assert replay_batch.json()["shots"][0]["asset_id"] == asset_id
+    assert replay_shot.json()["id"] == task_id
+    assert listed.json()["ready_count"] == 1
+    assert listed.json()["shots"][0]["asset_id"] == asset_id
+    assert _VoiceStub.calls == 1
+
+
+def test_changed_narration_is_not_listed_as_current_success(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "旁白变更列表")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    job = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    job_id = job.json()["id"]
+    generated = workflow_client.post(f"/api/v1/video-productions/{job_id}/voiceovers", json={})
+    old_task_id = generated.json()["shots"][0]["task_id"]
+    old_asset_id = generated.json()["shots"][0]["asset_id"]
+    _change_shot_narration(workflow_client, shot["id"], "潮水已经退了。")
+    listed = workflow_client.get(f"/api/v1/video-productions/{job_id}/voiceovers")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["shots"][0]["narration"] == "潮水已经退了。"
+    assert listed.json()["ready_count"] == 0
+    assert listed.json()["shots"][0]["status"] == "missing"
+    assert listed.json()["shots"][0]["asset_id"] is None
+    assert listed.json()["shots"][0]["task_id"] is None
+    historical = workflow_client.get(f"/api/v1/voice-generations/{old_task_id}")
+    assert historical.status_code == 200, historical.text
+    assert historical.json()["status"] == "succeeded"
+    assert historical.json()["asset_id"] == old_asset_id
+    assert historical.json()["narration"] == shot["narration"]
+    shot_latest = workflow_client.get(f"/api/v1/shots/{shot['id']}/voice-generations")
+    assert shot_latest.json()["id"] == old_task_id
+    assert _VoiceStub.calls == 1
+
+
+def test_changed_narration_batch_without_confirm_does_not_call_provider(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "旁白变更未确认")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    job = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    job_id = job.json()["id"]
+    generated = workflow_client.post(f"/api/v1/video-productions/{job_id}/voiceovers", json={})
+    old_task_id = generated.json()["shots"][0]["task_id"]
+    _change_shot_narration(workflow_client, shot["id"], "缆绳已经松开。")
+    blocked_shot = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert blocked_shot.status_code == 409, blocked_shot.text
+    assert blocked_shot.json()["detail"]["code"] == "voice_generation_confirm_required"
+    skipped = workflow_client.post(f"/api/v1/video-productions/{job_id}/voiceovers", json={})
+    assert skipped.status_code == 200, skipped.text
+    assert skipped.json()["ready_count"] == 0
+    assert skipped.json()["shots"][0]["status"] == "missing"
+    assert skipped.json()["shots"][0]["asset_id"] is None
+    assert _VoiceStub.calls == 1
+    with Session(workflow_pg.engine) as session:
+        tasks = session.scalar(
+            select(func.count()).select_from(VoiceGenerationTask).where(VoiceGenerationTask.shot_id == UUID(shot["id"]))
+        )
+        old_task = session.get(VoiceGenerationTask, UUID(old_task_id))
+        assert old_task is not None
+        assert old_task.status == "succeeded"
+        assert old_task.narration == shot["narration"]
+    assert int(tasks or 0) == 1
+
+
+def test_changed_narration_confirm_regenerate_creates_new_audio(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "旁白变更确认重配")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    job = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    job_id = job.json()["id"]
+    generated = workflow_client.post(f"/api/v1/video-productions/{job_id}/voiceovers", json={})
+    old_task_id = generated.json()["shots"][0]["task_id"]
+    old_asset_id = generated.json()["shots"][0]["asset_id"]
+    new_narration = "灯塔重新亮了。"
+    _change_shot_narration(workflow_client, shot["id"], new_narration)
+    regenerated = workflow_client.post(
+        f"/api/v1/video-productions/{job_id}/voiceovers",
+        json={"confirm_regenerate": True},
+    )
+    assert regenerated.status_code == 200, regenerated.text
+    assert regenerated.json()["ready_count"] == 1
+    new_task_id = regenerated.json()["shots"][0]["task_id"]
+    new_asset_id = regenerated.json()["shots"][0]["asset_id"]
+    assert new_task_id != old_task_id
+    assert new_asset_id != old_asset_id
+    assert regenerated.json()["shots"][0]["status"] == "succeeded"
+    assert regenerated.json()["shots"][0]["narration"] == new_narration
+    listed = workflow_client.get(f"/api/v1/video-productions/{job_id}/voiceovers")
+    assert listed.json()["shots"][0]["task_id"] == new_task_id
+    assert listed.json()["shots"][0]["asset_id"] == new_asset_id
+    replay = workflow_client.post(f"/api/v1/video-productions/{job_id}/voiceovers", json={})
+    assert replay.json()["shots"][0]["task_id"] == new_task_id
+    assert replay.json()["shots"][0]["asset_id"] == new_asset_id
+    shot_replay = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert shot_replay.json()["id"] == new_task_id
+    assert shot_replay.json()["narration"] == new_narration
+    assert _VoiceStub.calls == 2
+    old_file = workflow_client.get(f"/api/v1/assets/{old_asset_id}/file")
+    new_file = workflow_client.get(f"/api/v1/assets/{new_asset_id}/file")
+    assert old_file.status_code == 200
+    assert new_file.status_code == 200
+    stored = list((storage_root / "audio").rglob("*.mp3"))
+    assert len(stored) == 2
+    with Session(workflow_pg.engine) as session:
+        old_task = session.get(VoiceGenerationTask, UUID(old_task_id))
+        new_task = session.get(VoiceGenerationTask, UUID(new_task_id))
+        old_asset = session.get(Asset, UUID(old_asset_id))
+        new_asset = session.get(Asset, UUID(new_asset_id))
+        assert old_task is not None and new_task is not None
+        assert old_asset is not None and new_asset is not None
+        assert old_task.status == "succeeded"
+        assert old_task.narration == shot["narration"]
+        assert old_task.asset_id == UUID(old_asset_id)
+        assert old_task.production_job_id == UUID(job_id)
+        assert new_task.status == "succeeded"
+        assert new_task.narration == new_narration
+        assert new_task.asset_id == UUID(new_asset_id)
+        assert new_task.production_job_id == UUID(job_id)
+        assert old_asset.status == "active"
+        assert new_asset.status == "active"
+        assert old_asset.kind == "audio"
+        assert new_asset.kind == "audio"
+
+
+def test_changed_narration_single_shot_confirm_matches_batch(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "旁白变更单任务")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    first = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    old_task_id = first.json()["id"]
+    _change_shot_narration(workflow_client, shot["id"], "船已经靠岸。")
+    blocked = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert blocked.status_code == 409
+    assert blocked.json()["detail"]["code"] == "voice_generation_confirm_required"
+    assert _VoiceStub.calls == 1
+    regenerated = workflow_client.post(
+        f"/api/v1/shots/{shot['id']}/voice-generations",
+        json={"confirm_regenerate": True},
+    )
+    assert regenerated.status_code == 200, regenerated.text
+    assert regenerated.json()["id"] != old_task_id
+    assert regenerated.json()["status"] == "succeeded"
+    assert regenerated.json()["narration"] == "船已经靠岸。"
+    replay = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert replay.json()["id"] == regenerated.json()["id"]
+    assert _VoiceStub.calls == 2
+
+
+def test_changed_narration_isolated_across_production_jobs(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _project, idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "旁白变更任务隔离")
+    monkeypatch.setattr("app.api.v1.voice_generations.get_settings", lambda: _voice_settings(voice_server))
+    job_a = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    job_a_id = job_a.json()["id"]
+    generated = workflow_client.post(f"/api/v1/video-productions/{job_a_id}/voiceovers", json={})
+    old_task_id = generated.json()["shots"][0]["task_id"]
+    old_asset_id = generated.json()["shots"][0]["asset_id"]
+    _change_shot_narration(workflow_client, shot["id"], "雾已经散尽。")
+    job_b_id = _cancel_and_recreate(workflow_client, idea.id, job_a_id)
+    listed_b = workflow_client.get(f"/api/v1/video-productions/{job_b_id}/voiceovers")
+    assert listed_b.json()["ready_count"] == 0
+    assert listed_b.json()["shots"][0]["status"] == "missing"
+    assert listed_b.json()["shots"][0]["asset_id"] is None
+    skipped = workflow_client.post(f"/api/v1/video-productions/{job_b_id}/voiceovers", json={})
+    assert skipped.status_code == 200, skipped.text
+    assert skipped.json()["ready_count"] == 0
+    blocked_shot = workflow_client.post(f"/api/v1/shots/{shot['id']}/voice-generations", json={})
+    assert blocked_shot.status_code == 409
+    assert blocked_shot.json()["detail"]["code"] == "voice_generation_confirm_required"
+    assert _VoiceStub.calls == 1
+    regenerated = workflow_client.post(
+        f"/api/v1/video-productions/{job_b_id}/voiceovers",
+        json={"confirm_regenerate": True},
+    )
+    assert regenerated.status_code == 200, regenerated.text
+    assert regenerated.json()["ready_count"] == 1
+    new_task_id = regenerated.json()["shots"][0]["task_id"]
+    new_asset_id = regenerated.json()["shots"][0]["asset_id"]
+    assert new_task_id != old_task_id
+    assert new_asset_id != old_asset_id
+    listed_a = workflow_client.get(f"/api/v1/video-productions/{job_a_id}/voiceovers")
+    assert listed_a.json()["shots"][0]["asset_id"] != new_asset_id
+    assert listed_a.json()["shots"][0]["status"] == "missing"
+    listed_b_again = workflow_client.get(f"/api/v1/video-productions/{job_b_id}/voiceovers")
+    assert listed_b_again.json()["shots"][0]["task_id"] == new_task_id
+    assert listed_b_again.json()["shots"][0]["asset_id"] == new_asset_id
+    blocked_old = workflow_client.post(f"/api/v1/video-productions/{job_a_id}/voiceovers", json={})
+    assert blocked_old.status_code == 409
+    assert _VoiceStub.calls == 2
+    with Session(workflow_pg.engine) as session:
+        old_task = session.get(VoiceGenerationTask, UUID(old_task_id))
+        new_task = session.get(VoiceGenerationTask, UUID(new_task_id))
+        old_asset = session.get(Asset, UUID(old_asset_id))
+        assert old_task is not None and new_task is not None and old_asset is not None
+        assert old_task.production_job_id == UUID(job_a_id)
+        assert new_task.production_job_id == UUID(job_b_id)
+        assert old_task.asset_id == UUID(old_asset_id)
+        assert old_task.status == "succeeded"
+        assert old_asset.status == "active"
+        assert new_task.narration == "雾已经散尽。"
+        assert old_task.narration == shot["narration"]
+

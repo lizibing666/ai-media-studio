@@ -227,10 +227,17 @@ def start_shot_voice(
                 session.flush()
                 return "run", latest.id
             return "reuse", present_task(latest)
-        ready = _latest_ready_audio_task(session, locked.id)
+        current_narration = locked.narration.strip()
+        ready = _latest_ready_audio_task(session, locked.id, current_narration)
         if not payload.confirm_regenerate and ready is not None:
             return "reuse", present_task(ready)
         if latest is not None and latest.status == "succeeded" and not payload.confirm_regenerate:
+            raise VoiceGenerationConfirmRequiredError
+        if (
+            not payload.confirm_regenerate
+            and ready is None
+            and _latest_succeeded_task(session, locked.id) is not None
+        ):
             raise VoiceGenerationConfirmRequiredError
         if not describe_voice(settings).configured:
             raise VoiceNotConfiguredError
@@ -485,10 +492,18 @@ def generate_job_voiceovers(
         raise VoiceNotConfiguredError
     shots = _job_shots(session, job)
     for shot in shots:
-        if not payload.confirm_regenerate and _latest_ready_audio_task(session, shot.id) is not None:
-            continue
+        current_narration = shot.narration.strip()
+        ready = _latest_ready_audio_task(session, shot.id, current_narration)
         latest = _latest_task_for_job(session, shot.id, job.id)
-        if latest is not None and latest.status == "succeeded" and _asset_ready(session, latest.asset_id):
+        current_success = (
+            latest is not None
+            and latest.status == "succeeded"
+            and _asset_ready(session, latest.asset_id)
+            and _task_matches_narration(latest, current_narration)
+        )
+        if current_success:
+            continue
+        if not payload.confirm_regenerate and ready is not None:
             continue
         if latest is not None and latest.status == "failed":
             if latest.retry_count < _MAX_RETRY and latest.error_code != _UNKNOWN:
@@ -499,6 +514,11 @@ def generate_job_voiceovers(
                     VoiceRetryRequest(),
                     settings=settings,
                 )
+            continue
+        if not payload.confirm_regenerate and (
+            (latest is not None and latest.status == "succeeded")
+            or (ready is None and _latest_succeeded_task(session, shot.id) is not None)
+        ):
             continue
         start_shot_voice(
             session,
@@ -843,9 +863,10 @@ def _present_shot_voice(
     job: VideoProductionJob,
 ) -> ProductionVoiceShotResponse:
     _recover_stale(session, shot.id)
+    current_narration = shot.narration.strip()
     latest = _latest_task_for_job(session, shot.id, job.id)
     if latest is None:
-        ready = _latest_ready_audio_task(session, shot.id)
+        ready = _latest_ready_audio_task(session, shot.id, current_narration)
         if ready is not None:
             presented = present_task(ready)
             return ProductionVoiceShotResponse(
@@ -876,7 +897,8 @@ def _present_shot_voice(
         )
     presented = present_task(latest)
     status = presented.status
-    if status == "succeeded" and not _asset_ready(session, presented.asset_id):
+    stale_success = status == "succeeded" and not _task_matches_narration(latest, current_narration)
+    if status == "succeeded" and (stale_success or not _asset_ready(session, presented.asset_id)):
         status = "missing"
     return ProductionVoiceShotResponse(
         shot_id=shot.id,
@@ -885,11 +907,11 @@ def _present_shot_voice(
         narration=shot.narration,
         status=status,
         asset_id=presented.asset_id if status == "succeeded" else None,
-        task_id=presented.id,
-        error_code=presented.error_code,
-        error_message=presented.error_message,
-        can_retry=presented.can_retry,
-        retry_requires_confirmation=presented.retry_requires_confirmation,
+        task_id=None if stale_success else presented.id,
+        error_code=None if stale_success else presented.error_code,
+        error_message=None if stale_success else presented.error_message,
+        can_retry=False if stale_success else presented.can_retry,
+        retry_requires_confirmation=False if stale_success else presented.retry_requires_confirmation,
     )
 
 
@@ -923,7 +945,28 @@ def _latest_task_for_job(session: Session, shot_id: UUID, job_id: UUID) -> Voice
     )
 
 
-def _latest_ready_audio_task(session: Session, shot_id: UUID) -> VoiceGenerationTask | None:
+def _task_matches_narration(task: VoiceGenerationTask, narration: str) -> bool:
+    return task.narration.strip() == narration.strip()
+
+
+def _latest_succeeded_task(session: Session, shot_id: UUID) -> VoiceGenerationTask | None:
+    return session.scalar(
+        select(VoiceGenerationTask)
+        .where(
+            VoiceGenerationTask.shot_id == shot_id,
+            VoiceGenerationTask.status == "succeeded",
+        )
+        .order_by(VoiceGenerationTask.created_at.desc(), VoiceGenerationTask.id.desc())
+        .limit(1)
+    )
+
+
+def _latest_ready_audio_task(
+    session: Session,
+    shot_id: UUID,
+    narration: str,
+) -> VoiceGenerationTask | None:
+    expected = narration.strip()
     tasks = session.scalars(
         select(VoiceGenerationTask)
         .where(
@@ -933,7 +976,7 @@ def _latest_ready_audio_task(session: Session, shot_id: UUID) -> VoiceGeneration
         .order_by(VoiceGenerationTask.created_at.desc(), VoiceGenerationTask.id.desc())
     ).all()
     for task in tasks:
-        if _asset_ready(session, task.asset_id):
+        if _task_matches_narration(task, expected) and _asset_ready(session, task.asset_id):
             return task
     return None
 
