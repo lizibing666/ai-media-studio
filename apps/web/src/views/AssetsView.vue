@@ -67,6 +67,14 @@ function previewSrc(item: AssetRecord) {
   return assetFileUrl(item.id, item.updated_at)
 }
 
+function isImage(item: AssetRecord) {
+  return (item.mime_type || "").startsWith("image/")
+}
+
+function isAudio(item: AssetRecord) {
+  return item.kind === "audio" || (item.mime_type || "").startsWith("audio/")
+}
+
 async function loadIdeas(project: string, token: number) {
   const result = await listIdeas(project, 1, 100)
   if (!pageGuard.active(token) || projectId.value !== project) return
@@ -325,7 +333,7 @@ watch([projectId, kind, status, ideaFilter], (current, previous) => {
         </label>
       </div>
       <EmptyState v-if="!projectId" title="还没有项目" detail="素材挂在项目上。请先创建项目。" />
-      <EmptyState v-else-if="total === 0" title="没有素材记录" detail="还没有已入库的图片。下面可以上传真实文件。" />
+      <EmptyState v-else-if="total === 0" title="没有素材记录" detail="还没有已入库的图片或音频。下面可以上传真实文件。" />
       <div v-else class="split">
         <DataTable>
           <template #head>
@@ -337,8 +345,14 @@ watch([projectId, kind, status, ideaFilter], (current, previous) => {
           </template>
           <tr v-for="item in items" :key="item.id" :class="{ selected: selected?.id === item.id }" @click="selectAsset(item)">
             <td>
-              <img v-if="item.preview_available" class="asset-thumb" :src="previewSrc(item)" :alt="item.logical_name" />
-              <span v-else class="thumb-fallback">无图</span>
+              <img
+                v-if="item.preview_available && isImage(item)"
+                class="asset-thumb"
+                :src="previewSrc(item)"
+                :alt="item.logical_name"
+              />
+              <span v-else-if="item.preview_available && isAudio(item)" class="thumb-fallback">音频</span>
+              <span v-else class="thumb-fallback">无预览</span>
             </td>
             <td>{{ item.logical_name }}</td>
             <td>{{ assetKindLabel[item.kind] || item.kind }}</td>
@@ -354,11 +368,12 @@ watch([projectId, kind, status, ideaFilter], (current, previous) => {
         <article v-if="selected" class="panel">
           <h2>{{ selected.logical_name }}</h2>
           <img
-            v-if="selected.preview_available"
+            v-if="selected.preview_available && isImage(selected)"
             class="asset-preview"
             :src="previewSrc(selected)"
             :alt="selected.logical_name"
           />
+          <audio v-else-if="selected.preview_available && isAudio(selected)" controls :src="previewSrc(selected)" />
           <p class="fine-print">路径 {{ selected.storage_path }}</p>
           <p class="fine-print">
             {{ selected.format }} · {{ selected.byte_size }} 字节 · 版本 {{ selected.version }} · {{ selected.origin }}

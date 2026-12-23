@@ -2,14 +2,19 @@
 import { computed, onMounted, ref, watch } from "vue"
 import { RouterLink, useRoute } from "vue-router"
 import { ApiError } from "../api/client"
+import { assetFileUrl } from "../api/resources"
 import {
   cancelProductionJob,
   createProductionJob,
+  generateProductionVoiceovers,
   listProductionJobs,
   readProductionReadiness,
+  readProductionVoiceovers,
   refreshProductionJob,
+  retryVoiceGeneration,
   type ProductionJob,
   type ProductionReadiness,
+  type ProductionVoiceover,
 } from "../api/productions"
 import { listIdeas, type ContentIdea } from "../api/resources"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
@@ -18,7 +23,7 @@ import EmptyState from "../components/ui/EmptyState.vue"
 import ErrorState from "../components/ui/ErrorState.vue"
 import LoadingState from "../components/ui/LoadingState.vue"
 import StatusBadge from "../components/ui/StatusBadge.vue"
-import { productionStatusLabel, requirementStatusLabel } from "../labels"
+import { productionStatusLabel, requirementStatusLabel, voiceGenerationStatusLabel } from "../labels"
 import { useProjects } from "../state/projects"
 import { createRequestGuard } from "../state/requestGuard"
 
@@ -28,6 +33,7 @@ const ideas = ref<ContentIdea[]>([])
 const ideaId = ref("")
 const readiness = ref<ProductionReadiness | null>(null)
 const jobs = ref<ProductionJob[]>([])
+const voiceovers = ref<ProductionVoiceover | null>(null)
 const selectedId = ref("")
 const loading = ref(true)
 const error = ref("")
@@ -60,9 +66,11 @@ function explain(caught: unknown) {
     const mapped: Record<string, string> = {
       script_not_accepted: "只有已通过脚本才能建立生产任务。",
       shot_breakdown_required: "请先把已通过脚本拆成镜头。",
-      video_production_cancelled: "已取消的任务不能刷新。",
+      video_production_cancelled: "已取消的任务不能继续制作。",
       project_archived: "已归档项目不能建立生产任务。",
       content_idea_archived: "已归档选题不能建立生产任务。",
+      voice_not_configured: "配音尚未配置，不能生成音频。",
+      voice_generation_retry_blocked: "上次配音结果不明确，确认后才能再次调用。",
     }
     return `${mapped[caught.code] || caught.message} 已重新读取服务器数据。`
   }
@@ -98,6 +106,15 @@ async function loadJobs(token: number) {
   if (!jobs.value.some((item) => item.id === selectedId.value)) selectedId.value = jobs.value[0]?.id || ""
 }
 
+async function loadVoiceovers(token: number) {
+  voiceovers.value = null
+  const jobId = selectedId.value || jobs.value[0]?.id
+  if (!jobId) return
+  const result = await readProductionVoiceovers(jobId)
+  if (!pageGuard.active(token)) return
+  voiceovers.value = result
+}
+
 async function load() {
   const token = pageGuard.next()
   loading.value = true
@@ -108,10 +125,12 @@ async function load() {
     if (projectId.value) await loadIdeas(projectId.value, token)
     await loadReadiness(token)
     await loadJobs(token)
+    await loadVoiceovers(token)
   } catch (caught) {
     if (!pageGuard.active(token)) return
     readiness.value = null
     jobs.value = []
+    voiceovers.value = null
     error.value = caught instanceof ApiError ? caught.message : "网络异常，没有得到服务器数据。"
   } finally {
     if (pageGuard.active(token)) loading.value = false
@@ -143,7 +162,7 @@ async function createJob() {
     selectedId.value = job.id
     notice.value =
       job.status === "ready"
-        ? "生产任务已建立。镜头图片已齐，但配音、字幕和成片尚未开始。"
+        ? "生产任务已建立。镜头图片已齐，可以开始配音。字幕和成片尚未开始。"
         : "生产任务已建立。当前仍缺已通过镜头图片，还不能进入后续制作。"
   })
 }
@@ -159,6 +178,29 @@ async function refreshJob() {
       job.status === "ready"
         ? "已刷新。镜头图片已齐，但任务就绪不等于成片成功。"
         : "已刷新。仍有镜头缺少已通过图片。"
+  })
+}
+
+async function generateVoiceovers() {
+  if (!selected.value || selected.value.status === "cancelled" || busy.value) return
+  const jobId = selected.value.id
+  await runAction(async (token) => {
+    const result = await generateProductionVoiceovers(jobId)
+    if (!actionGuard.active(token)) return
+    voiceovers.value = result
+    notice.value =
+      result.ready_count === result.shot_count
+        ? "镜头配音已生成。配音完成不等于成片成功。"
+        : "已提交配音。仍有镜头没有可用音频。"
+  })
+}
+
+async function retryVoice(taskId: string, confirmUnknown: boolean) {
+  if (busy.value) return
+  await runAction(async (token) => {
+    await retryVoiceGeneration(taskId, confirmUnknown)
+    if (!actionGuard.active(token)) return
+    notice.value = "已重试该镜头配音。配音完成不等于成片成功。"
   })
 }
 
@@ -200,7 +242,7 @@ watch(ideaId, (current, previous) => {
     <template v-else>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
       <p class="fine-print">
-        本页只建立视频生产任务，并检查已通过脚本的镜头图片是否审核通过。任务就绪不等于成片成功。配音、字幕和 FFmpeg 剪辑尚未接入。
+        本页建立视频生产任务，检查镜头图片，并按旁白生成配音。任务就绪或配音完成都不等于成片成功。字幕和 FFmpeg 剪辑尚未接入。未配置语音服务时不会用静音文件冒充配音。
       </p>
       <div class="toolbar">
         <label>
@@ -265,8 +307,47 @@ watch(ideaId, (current, previous) => {
             </p>
             <div class="toolbar">
               <button type="button" :disabled="busy" @click="refreshJob">刷新就绪状态</button>
+              <button
+                type="button"
+                :disabled="busy || selected.status === 'cancelled' || !voiceovers?.configured"
+                @click="generateVoiceovers"
+              >
+                生成配音
+              </button>
               <button type="button" class="danger" :disabled="busy" @click="cancelOpen = true">取消任务</button>
             </div>
+            <p v-if="voiceovers && !voiceovers.configured" class="fine-print">配音尚未配置。填写本机 TTS 配置前不能生成音频。</p>
+            <p v-else-if="voiceovers" class="fine-print">
+              已配音 {{ voiceovers.ready_count }} / {{ voiceovers.shot_count }}。配音完成不等于成片成功。
+            </p>
+            <DataTable v-if="voiceovers && voiceovers.shots.length">
+              <template #head>
+                <th>镜头</th>
+                <th>旁白</th>
+                <th>配音</th>
+                <th>试听</th>
+              </template>
+              <tr v-for="shot in voiceovers.shots" :key="shot.shot_id">
+                <td>{{ shot.shot_key }}</td>
+                <td>{{ shot.narration }}</td>
+                <td>
+                  {{ voiceGenerationStatusLabel[shot.status] || shot.status }}
+                  <span v-if="shot.error_message" class="fine-print"> {{ shot.error_message }}</span>
+                  <button
+                    v-if="shot.can_retry && shot.task_id"
+                    type="button"
+                    :disabled="busy"
+                    @click="retryVoice(shot.task_id, shot.retry_requires_confirmation)"
+                  >
+                    {{ shot.retry_requires_confirmation ? "确认后重试" : "重试配音" }}
+                  </button>
+                </td>
+                <td>
+                  <audio v-if="shot.asset_id" controls :src="assetFileUrl(shot.asset_id)" />
+                  <span v-else class="fine-print">尚无音频</span>
+                </td>
+              </tr>
+            </DataTable>
           </template>
         </section>
       </template>

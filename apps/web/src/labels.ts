@@ -60,6 +60,14 @@ export const productionStatusLabel: Record<string, string> = {
   cancelled: "已取消",
 }
 
+export const voiceGenerationStatusLabel: Record<string, string> = {
+  missing: "未配音",
+  queued: "排队中",
+  running: "生成中",
+  succeeded: "已配音",
+  failed: "配音失败",
+}
+
 export function statusTone(status: string): "ok" | "warn" | "danger" | "info" | "neutral" {
   if (status === "active" || status === "succeeded" || status === "accepted" || status === "ready") return "ok"
   if (status === "running" || status === "submitted") return "info"

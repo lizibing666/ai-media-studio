@@ -68,3 +68,61 @@ export function refreshProductionJob(jobId: string) {
 export function cancelProductionJob(jobId: string) {
   return apiSend<ProductionJob>(`/api/v1/video-productions/${jobId}/cancel`, "POST", {})
 }
+
+export interface VoiceStatus {
+  configured: boolean
+  provider: string
+  model: string
+  speaker: string
+}
+
+export interface ProductionVoiceShot {
+  shot_id: string
+  sequence_no: number
+  shot_key: string
+  narration: string
+  status: string
+  asset_id: string | null
+  task_id: string | null
+  error_code: string | null
+  error_message: string | null
+  can_retry: boolean
+  retry_requires_confirmation: boolean
+}
+
+export interface ProductionVoiceover {
+  job_id: string
+  configured: boolean
+  shot_count: number
+  ready_count: number
+  shots: ProductionVoiceShot[]
+}
+
+export interface VoiceGenerationTask {
+  id: string
+  shot_id: string
+  status: string
+  asset_id: string | null
+  error_code: string | null
+  error_message: string | null
+  can_retry: boolean
+  retry_requires_confirmation: boolean
+}
+
+export function readVoiceStatus() {
+  return apiGet<VoiceStatus>("/api/v1/ai/voice-status")
+}
+
+export function readProductionVoiceovers(jobId: string) {
+  return apiGet<ProductionVoiceover>(`/api/v1/video-productions/${jobId}/voiceovers`)
+}
+
+export function generateProductionVoiceovers(jobId: string) {
+  return apiSend<ProductionVoiceover>(`/api/v1/video-productions/${jobId}/voiceovers`, "POST", {})
+}
+
+export function retryVoiceGeneration(taskId: string, confirmUnknown = false) {
+  return apiSend<VoiceGenerationTask>(`/api/v1/voice-generations/${taskId}/retry`, "POST", {
+    confirm_unknown_result: confirmUnknown,
+  })
+}

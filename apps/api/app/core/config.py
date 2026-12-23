@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     image_api_base_url: str = ""
     image_api_key: str = ""
     image_model: str = ""
+    tts_provider: str = ""
+    tts_api_base_url: str = ""
+    tts_api_key: str = ""
+    tts_model: str = ""
+    tts_speaker: str = ""
     asset_upload_max_bytes: int = 8 * 1024 * 1024
 
     model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore")

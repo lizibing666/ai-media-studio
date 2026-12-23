@@ -1,0 +1,43 @@
+# P-03 第二批实施记录：配音与音频落盘
+
+日期：2026-12-23。分支 `cursor/p03-voiceover-audio`。基线 `1db4b95d2ecd7fe43b015201476628448a68e532`。
+
+本批实现镜头旁白到音频素材的最小配音链路。不生成字幕，不调用 FFmpeg，不调用真实付费 API。未配置时返回 503，不写静音文件。配音完成不等于成片成功。
+
+## 完成范围
+
+- 独立 `TTS_*` 配置和语音适配层，调用火山引擎 HTTP 单向流式接口的本地桩。
+- 新表 `voice_generation_tasks`，按镜头保存旁白快照、重试次数和供应商调用次数。
+- 成功后把 MP3 写入 `storage/audio/`，登记 `kind=audio`、`origin=generate` 的素材。
+- 生产任务页 `/productions` 可生成、重试和试听配音。
+- 素材页可播放已入库音频。
+
+## 数据与迁移
+
+迁移：`b9d2e4a71c08`，修订自 `f3a81c6d2e90`。降级删除配音任务表，并把音频 MIME 约束恢复为仅图片。本云环境只在一次性测试库执行了升级和回滚，没有操作产品负责人本机工作室库。
+
+## 接口
+
+- `GET /api/v1/ai/voice-status`
+- `POST /api/v1/shots/{shot_id}/voice-generations`
+- `GET /api/v1/shots/{shot_id}/voice-generations`
+- `GET /api/v1/voice-generations/{task_id}`
+- `POST /api/v1/voice-generations/{task_id}/retry`
+- `GET /api/v1/video-productions/{job_id}/voiceovers`
+- `POST /api/v1/video-productions/{job_id}/voiceovers`
+
+## 测试
+
+- 后端全量：`pytest`，508 passed。
+- 前端全量：`vitest`，105 passed。
+- 类型检查：`vue-tsc -b` 通过。
+- 生产构建：`vite build` 通过。
+- 迁移在一次性测试库完成 upgrade / downgrade / upgrade。
+
+测试使用本地语音桩和本地生成的 MP3，没有调用真实付费 API，也没有生成视频文件。
+
+## 未完成与风险
+
+- 真实付费出图和真实付费配音仍待产品负责人在本机配置密钥后单独验收。
+- 字幕、FFmpeg 成片、成片审核和发布仍未实现。
+- 本批没有把配音完成写成成片成功。

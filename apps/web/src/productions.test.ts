@@ -111,7 +111,7 @@ describe("video production jobs", () => {
     })
     const wrapper = await open()
     expect(wrapper.text()).toContain("视频生产")
-    expect(wrapper.text()).toContain("任务就绪不等于成片成功")
+    expect(wrapper.text()).toContain("任务就绪或配音完成都不等于成片成功")
     expect(wrapper.text()).toContain("仍有镜头缺少已通过图片")
     expect(wrapper.text()).toContain("雾还没有散。")
     expect(wrapper.text()).not.toContain("成片已完成")
@@ -129,6 +129,29 @@ describe("video production jobs", () => {
       if (url.includes("/projects/project-1/video-productions")) {
         return json({ items: jobs, total: jobs.length, page: 1, page_size: 100 })
       }
+      if (url.includes("/video-productions/job-1/voiceovers")) {
+        return json({
+          job_id: "job-1",
+          configured: false,
+          shot_count: 1,
+          ready_count: 0,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: "missing",
+              asset_id: null,
+              task_id: null,
+              error_code: null,
+              error_message: null,
+              can_retry: false,
+              retry_requires_confirmation: false,
+            },
+          ],
+        })
+      }
       if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
       if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
       return json({ items: [], total: 0, page: 1, page_size: 20 })
@@ -142,6 +165,8 @@ describe("video production jobs", () => {
     expect(wrapper.text()).toContain("生产任务已建立")
     expect(wrapper.text()).toContain("验收选题 成片任务")
     expect(wrapper.text()).toContain("阻塞")
+    expect(wrapper.text()).toContain("配音尚未配置")
+    expect(wrapper.text()).toContain("未配音")
   })
 
   it("applies the idea query once and keeps a later idea selection", async () => {
