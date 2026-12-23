@@ -100,7 +100,7 @@ P-03 第一批在已通过脚本和拆镜头之后建立最小生产任务。新
 - `TTS_MODEL`
 - `TTS_SPEAKER`
 
-`GET /api/v1/ai/voice-status` 只报告是否已配置、提供方、模型名和音色，不返回密钥和基址。P-03 第二批通过独立语音适配层调用火山引擎 `POST {TTS_API_BASE_URL}/api/v3/tts/unidirectional`。成功后把 MP3 写入 `storage/audio/`，并登记 `kind=audio` 的素材。未配置时返回 503，不用静音文件冒充配音。本批没有后台工人，落库为 `queued` 的任务必须能被再次 start 或 retry 拉起。只有校验通过的 hold 才能只保存重试；无效音频删除 hold 后可以重新合成。已取消的生产任务不能再通过生成或重试调用供应商。本阶段代码和测试只用本地桩，不调用真实付费 API。配音完成不等于成片成功。合同见 `docs/architecture/P-03_VOICEOVER_PLAN.md`。
+`GET /api/v1/ai/voice-status` 只报告是否已配置、提供方、模型名和音色，不返回密钥和基址。P-03 第二批通过独立语音适配层调用火山引擎 `POST {TTS_API_BASE_URL}/api/v3/tts/unidirectional`。成功后把 MP3 写入 `storage/audio/`，并登记 `kind=audio` 的素材。未配置时返回 503，不用静音文件冒充配音。本批没有后台工人，落库为 `queued` 的任务必须能被再次 start 或 retry 拉起。只有校验通过的 hold 才能只保存重试；无效音频删除 hold 后可以重新合成。已取消的生产任务不能再通过生成或重试调用供应商。取消后新建的生产任务按自己的 `production_job_id` 重新配音，不复用旧任务的失败、排队或取消记录；已有可用成功音频仍只复用、不二次调用供应商。本阶段代码和测试只用本地桩，不调用真实付费 API。配音完成不等于成片成功。合同见 `docs/architecture/P-03_VOICEOVER_PLAN.md`。
 
 ## 容器
 

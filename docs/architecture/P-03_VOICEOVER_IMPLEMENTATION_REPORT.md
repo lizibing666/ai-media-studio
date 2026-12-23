@@ -12,6 +12,7 @@
 - 生产任务页 `/productions` 可生成、重试和试听配音。
 - 素材页可播放已入库音频。
 - 独立审查后的 P1 整改：落库 `queued` 的任务可由 start / retry 重新拉起；无效音频删除坏 hold 后可重新合成；已取消生产任务的生成和重试由后端拒绝，页面同步禁用。
+- 第二轮审查后的 P1 整改：配音任务按 `production_job_id` 区分新旧生产任务。取消旧任务后，新任务可以为同一镜头重新配音；旧任务的 start / retry 仍返回 409，且不再调用供应商。
 
 ## 数据与迁移
 
@@ -29,8 +30,8 @@
 
 ## 测试
 
-- 后端全量：`pytest`，530 passed。
-- 前端全量：`vitest`，110 passed。
+- 后端全量：`pytest`，537 passed。
+- 前端全量：`vitest`，111 passed。
 - 类型检查：`vue-tsc -b` 通过。
 - 生产构建：`vite build` 通过。
 - 迁移在一次性测试库完成 upgrade / downgrade / upgrade。

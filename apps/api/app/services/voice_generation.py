@@ -156,15 +156,17 @@ def start_shot_voice(
     *,
     settings: Settings,
     production_job_id: UUID | None = None,
+    _integrity_retry: bool = False,
 ) -> VoiceGenerationTaskResponse:
     shot = _load_shot(session, workspace_id, shot_id)
+    request_job_id = production_job_id
 
     def _prepare() -> tuple[str, VoiceGenerationTaskResponse | UUID]:
         _lock_writable_scope(session, workspace_id, shot.project_id, shot.content_idea_id)
         locked = _lock_shot(session, workspace_id, shot_id)
         job = None
-        if production_job_id is not None:
-            job = _require_job(session, workspace_id, production_job_id)
+        if request_job_id is not None:
+            job = _require_job(session, workspace_id, request_job_id)
             if job.breakdown_id != locked.breakdown_id:
                 raise ShotNotFoundError
         _reject_cancelled_production(
@@ -175,11 +177,21 @@ def start_shot_voice(
             production_job_id=None if job is None else job.id,
         )
         _recover_stale(session, locked.id)
+        live_job = _has_live_production_job(
+            session,
+            workspace_id,
+            locked.content_idea_id,
+            locked.breakdown_id,
+        )
+        _release_cancelled_queued_task(session, workspace_id, locked.id)
         active = _active_task(session, locked.id)
         if active is not None:
+            if _bound_to_cancelled_job(session, workspace_id, active):
+                raise VoiceGenerationLockTimeoutError
             if active.status == "queued":
                 return "resume", active.id
             return "reuse", present_task(active)
+        insert_key = payload.idempotency_key
         if payload.idempotency_key:
             existing = session.scalar(
                 select(VoiceGenerationTask).where(
@@ -187,22 +199,38 @@ def start_shot_voice(
                     VoiceGenerationTask.idempotency_key == payload.idempotency_key,
                 )
             )
-            if existing is not None:
+            if existing is not None and _idempotency_reusable(
+                session,
+                workspace_id,
+                existing,
+                locked.id,
+                request_job_id,
+                live_job,
+            ):
                 if existing.status == "queued" and existing.shot_id == locked.id:
                     return "resume", existing.id
                 if existing.shot_id == locked.id and _queue_invalid_recovery(existing, settings):
                     session.flush()
                     return "run", existing.id
                 return "reuse", present_task(existing)
-        latest = _latest_task(session, locked.id)
+            if existing is not None:
+                insert_key = None
+        latest = _latest_owned_task(
+            session,
+            workspace_id,
+            locked.id,
+            request_job_id,
+            live_job,
+        )
         if latest is not None and latest.status == "failed":
             if _queue_invalid_recovery(latest, settings):
                 session.flush()
                 return "run", latest.id
             return "reuse", present_task(latest)
+        ready = _latest_ready_audio_task(session, locked.id)
+        if not payload.confirm_regenerate and ready is not None:
+            return "reuse", present_task(ready)
         if latest is not None and latest.status == "succeeded" and not payload.confirm_regenerate:
-            if _asset_ready(session, latest.asset_id):
-                return "reuse", present_task(latest)
             raise VoiceGenerationConfirmRequiredError
         if not describe_voice(settings).configured:
             raise VoiceNotConfiguredError
@@ -221,7 +249,7 @@ def start_shot_voice(
             speaker=runtime.speaker,
             provider=runtime.provider,
             model=runtime.model,
-            idempotency_key=payload.idempotency_key,
+            idempotency_key=insert_key,
             retry_count=0,
             provider_call_count=0,
         )
@@ -245,6 +273,18 @@ def start_shot_voice(
         )
         if replay is None:
             raise
+        if _bound_to_cancelled_job(session, workspace_id, replay):
+            if _integrity_retry:
+                raise VoiceGenerationLockTimeoutError
+            return start_shot_voice(
+                session,
+                workspace_id,
+                shot_id,
+                payload,
+                settings=settings,
+                production_job_id=request_job_id,
+                _integrity_retry=True,
+            )
         if replay.status == "queued":
             return _run_task(
                 session,
@@ -405,7 +445,7 @@ def list_job_voiceovers(
 
     def _action() -> list[ProductionVoiceShotResponse]:
         _lock_readable_scope(session, workspace_id, job.project_id, job.content_idea_id)
-        items = [_present_shot_voice(session, shot) for shot in shots]
+        items = [_present_shot_voice(session, shot, job) for shot in shots]
         session.flush()
         return items
 
@@ -445,7 +485,9 @@ def generate_job_voiceovers(
         raise VoiceNotConfiguredError
     shots = _job_shots(session, job)
     for shot in shots:
-        latest = _latest_task(session, shot.id)
+        if not payload.confirm_regenerate and _latest_ready_audio_task(session, shot.id) is not None:
+            continue
+        latest = _latest_task_for_job(session, shot.id, job.id)
         if latest is not None and latest.status == "succeeded" and _asset_ready(session, latest.asset_id):
             continue
         if latest is not None and latest.status == "failed":
@@ -795,10 +837,30 @@ def _job_shots(session: Session, job: VideoProductionJob) -> list[ScriptShot]:
     )
 
 
-def _present_shot_voice(session: Session, shot: ScriptShot) -> ProductionVoiceShotResponse:
+def _present_shot_voice(
+    session: Session,
+    shot: ScriptShot,
+    job: VideoProductionJob,
+) -> ProductionVoiceShotResponse:
     _recover_stale(session, shot.id)
-    latest = _latest_task(session, shot.id)
+    latest = _latest_task_for_job(session, shot.id, job.id)
     if latest is None:
+        ready = _latest_ready_audio_task(session, shot.id)
+        if ready is not None:
+            presented = present_task(ready)
+            return ProductionVoiceShotResponse(
+                shot_id=shot.id,
+                sequence_no=shot.sequence_no,
+                shot_key=shot.shot_key,
+                narration=shot.narration,
+                status="succeeded",
+                asset_id=presented.asset_id,
+                task_id=presented.id,
+                error_code=None,
+                error_message=None,
+                can_retry=False,
+                retry_requires_confirmation=False,
+            )
         return ProductionVoiceShotResponse(
             shot_id=shot.id,
             sequence_no=shot.sequence_no,
@@ -847,6 +909,123 @@ def _latest_task(session: Session, shot_id: UUID) -> VoiceGenerationTask | None:
         .order_by(VoiceGenerationTask.created_at.desc(), VoiceGenerationTask.id.desc())
         .limit(1)
     )
+
+
+def _latest_task_for_job(session: Session, shot_id: UUID, job_id: UUID) -> VoiceGenerationTask | None:
+    return session.scalar(
+        select(VoiceGenerationTask)
+        .where(
+            VoiceGenerationTask.shot_id == shot_id,
+            VoiceGenerationTask.production_job_id == job_id,
+        )
+        .order_by(VoiceGenerationTask.created_at.desc(), VoiceGenerationTask.id.desc())
+        .limit(1)
+    )
+
+
+def _latest_ready_audio_task(session: Session, shot_id: UUID) -> VoiceGenerationTask | None:
+    tasks = session.scalars(
+        select(VoiceGenerationTask)
+        .where(
+            VoiceGenerationTask.shot_id == shot_id,
+            VoiceGenerationTask.status == "succeeded",
+        )
+        .order_by(VoiceGenerationTask.created_at.desc(), VoiceGenerationTask.id.desc())
+    ).all()
+    for task in tasks:
+        if _asset_ready(session, task.asset_id):
+            return task
+    return None
+
+
+def _has_live_production_job(
+    session: Session,
+    workspace_id: UUID,
+    content_idea_id: UUID,
+    breakdown_id: UUID,
+) -> bool:
+    job_id = session.scalar(
+        select(VideoProductionJob.id).where(
+            VideoProductionJob.workspace_id == workspace_id,
+            VideoProductionJob.content_idea_id == content_idea_id,
+            VideoProductionJob.breakdown_id == breakdown_id,
+            VideoProductionJob.status != "cancelled",
+        )
+    )
+    return job_id is not None
+
+
+def _bound_to_cancelled_job(
+    session: Session,
+    workspace_id: UUID,
+    task: VoiceGenerationTask,
+) -> bool:
+    if task.production_job_id is None:
+        return False
+    job = session.scalar(
+        select(VideoProductionJob).where(
+            VideoProductionJob.id == task.production_job_id,
+            VideoProductionJob.workspace_id == workspace_id,
+        )
+    )
+    return job is not None and job.status == "cancelled"
+
+
+def _release_cancelled_queued_task(session: Session, workspace_id: UUID, shot_id: UUID) -> None:
+    active = _active_task(session, shot_id)
+    if active is None or active.status != "queued":
+        return
+    if not _bound_to_cancelled_job(session, workspace_id, active):
+        return
+    active.status = "failed"
+    active.error_code = "voice_generation_failed"
+    active.error_message = "生产任务已取消，未调用供应商。"
+    active.finished_at = datetime.now(timezone.utc)
+    session.flush()
+
+
+def _latest_owned_task(
+    session: Session,
+    workspace_id: UUID,
+    shot_id: UUID,
+    production_job_id: UUID | None,
+    live_job: bool,
+) -> VoiceGenerationTask | None:
+    if production_job_id is not None:
+        return _latest_task_for_job(session, shot_id, production_job_id)
+    tasks = session.scalars(
+        select(VoiceGenerationTask)
+        .where(VoiceGenerationTask.shot_id == shot_id)
+        .order_by(VoiceGenerationTask.created_at.desc(), VoiceGenerationTask.id.desc())
+    ).all()
+    for task in tasks:
+        if live_job and _bound_to_cancelled_job(session, workspace_id, task):
+            continue
+        return task
+    return None
+
+
+def _idempotency_reusable(
+    session: Session,
+    workspace_id: UUID,
+    existing: VoiceGenerationTask,
+    shot_id: UUID,
+    production_job_id: UUID | None,
+    live_job: bool,
+) -> bool:
+    if existing.shot_id != shot_id:
+        return True
+    if _bound_to_cancelled_job(session, workspace_id, existing) and (
+        production_job_id is not None or live_job
+    ):
+        return False
+    if (
+        production_job_id is not None
+        and existing.production_job_id is not None
+        and existing.production_job_id != production_job_id
+    ):
+        return False
+    return True
 
 
 def _asset_ready(session: Session, asset_id: UUID | None) -> bool:
