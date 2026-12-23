@@ -39,7 +39,7 @@
 - `POST /api/v1/video-productions/{job_id}/refresh`
 - `POST /api/v1/video-productions/{job_id}/cancel`
 
-没有已通过脚本返回 422 `script_not_accepted`。没有拆镜头返回 422 `shot_breakdown_required`。重复创建返回已有未取消任务。响应不含密钥。
+没有已通过脚本返回 422 `script_not_accepted`。没有拆镜头，或拆镜头结果里已经没有镜头，返回 422 `shot_breakdown_required`。归档项目或选题不能创建任务；就绪检查对这两种情况返回 `can_create: false`。重复创建返回已有未取消任务。响应不含密钥。
 
 ## 5. 页面
 

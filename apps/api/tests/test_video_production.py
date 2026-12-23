@@ -290,3 +290,175 @@ def test_cancel_hides_job_and_allows_a_new_one(
     )
     assert blank.status_code == 422
     assert blank.json()["detail"]["code"] == "video_production_title_invalid"
+
+
+def test_writes_use_workflow_lock_order(
+    workflow_client: TestClient,
+    workflow_pg,
+    stub_server,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.services.video_production as production
+
+    _project, idea, _script, _breakdown = _ready_breakdown(
+        workflow_client, workflow_pg, stub_server, monkeypatch, "锁顺序项目"
+    )
+    calls: list[str] = []
+    real_write = production.workflow_write
+    real_project = production.lock_project
+    real_idea = production.lock_content_idea
+
+    def spy_write(session):
+        calls.append("workflow_write")
+        return real_write(session)
+
+    def spy_project(*args, **kwargs):
+        calls.append("project")
+        return real_project(*args, **kwargs)
+
+    def spy_idea(*args, **kwargs):
+        calls.append("content_idea")
+        return real_idea(*args, **kwargs)
+
+    monkeypatch.setattr(production, "workflow_write", spy_write)
+    monkeypatch.setattr(production, "lock_project", spy_project)
+    monkeypatch.setattr(production, "lock_content_idea", spy_idea)
+    created = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert created.status_code == 201, created.text
+    assert calls[:3] == ["workflow_write", "project", "content_idea"]
+    calls.clear()
+    refreshed = workflow_client.post(f"/api/v1/video-productions/{created.json()['id']}/refresh", json={})
+    assert refreshed.status_code == 200, refreshed.text
+    assert calls[:3] == ["workflow_write", "project", "content_idea"]
+    calls.clear()
+    cancelled = workflow_client.post(f"/api/v1/video-productions/{created.json()['id']}/cancel", json={})
+    assert cancelled.status_code == 200, cancelled.text
+    assert calls[:3] == ["workflow_write", "project", "content_idea"]
+
+
+def test_archived_project_or_idea_cannot_create(
+    workflow_client: TestClient,
+    workflow_pg,
+    stub_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    project, idea, _script, breakdown = _ready_breakdown(
+        workflow_client, workflow_pg, stub_server, monkeypatch, "归档就绪项目"
+    )
+    for shot in breakdown["shots"]:
+        _accept_shot_image(workflow_client, project.id, idea.id, shot["id"], f"ready-{shot['sequence_no']}")
+    ready = workflow_client.get(f"/api/v1/content-ideas/{idea.id}/video-production-readiness")
+    assert ready.status_code == 200, ready.text
+    assert ready.json()["can_create"] is True
+    archived_idea = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/archive")
+    assert archived_idea.status_code == 200, archived_idea.text
+    idea_readiness = workflow_client.get(f"/api/v1/content-ideas/{idea.id}/video-production-readiness")
+    assert idea_readiness.status_code == 200, idea_readiness.text
+    assert idea_readiness.json()["can_create"] is False
+    assert "content_idea_archived" in idea_readiness.json()["blockers"]
+    idea_create = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert idea_create.status_code == 422
+    assert idea_create.json()["detail"]["code"] == "content_idea_archived"
+
+    project2, idea2, _script2, breakdown2 = _ready_breakdown(
+        workflow_client, workflow_pg, stub_server, monkeypatch, "归档项目本身"
+    )
+    for shot in breakdown2["shots"]:
+        _accept_shot_image(workflow_client, project2.id, idea2.id, shot["id"], f"proj-{shot['sequence_no']}")
+    archived_project = workflow_client.post(f"/api/v1/projects/{project2.id}/archive")
+    assert archived_project.status_code == 200, archived_project.text
+    project_readiness = workflow_client.get(f"/api/v1/content-ideas/{idea2.id}/video-production-readiness")
+    assert project_readiness.status_code == 200, project_readiness.text
+    assert project_readiness.json()["can_create"] is False
+    assert "project_archived" in project_readiness.json()["blockers"]
+    project_create = workflow_client.post(f"/api/v1/content-ideas/{idea2.id}/video-productions", json={})
+    assert project_create.status_code == 422
+    assert project_create.json()["detail"]["code"] == "project_archived"
+
+
+def test_list_filters_cancelled_and_paginates_in_sql(
+    workflow_client: TestClient,
+    workflow_pg,
+    stub_server,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.services.video_production as production
+
+    project, idea, _script, _breakdown = _ready_breakdown(
+        workflow_client, workflow_pg, stub_server, monkeypatch, "分页项目"
+    )
+    first = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert first.status_code == 201, first.text
+    cancelled = workflow_client.post(f"/api/v1/video-productions/{first.json()['id']}/cancel", json={})
+    assert cancelled.status_code == 200, cancelled.text
+    second = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert second.status_code == 201, second.text
+    cancelled_again = workflow_client.post(f"/api/v1/video-productions/{second.json()['id']}/cancel", json={})
+    assert cancelled_again.status_code == 200, cancelled_again.text
+    active = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert active.status_code == 201, active.text
+
+    presented: list[str] = []
+    real_present = production.present_job
+
+    def spy_present(session, job):
+        presented.append(str(job.id))
+        return real_present(session, job)
+
+    monkeypatch.setattr(production, "present_job", spy_present)
+    listed = workflow_client.get(
+        f"/api/v1/projects/{project.id}/video-productions",
+        params={"page": 1, "page_size": 1},
+    )
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["total"] == 1
+    assert len(body["items"]) == 1
+    assert body["items"][0]["id"] == active.json()["id"]
+    assert presented == [active.json()["id"]]
+
+    presented.clear()
+    cancelled_page = workflow_client.get(
+        f"/api/v1/projects/{project.id}/video-productions",
+        params={"status": "cancelled", "page": 1, "page_size": 1},
+    )
+    assert cancelled_page.status_code == 200, cancelled_page.text
+    cancelled_body = cancelled_page.json()
+    assert cancelled_body["total"] == 2
+    assert len(cancelled_body["items"]) == 1
+    assert cancelled_body["items"][0]["status"] == "cancelled"
+    assert len(presented) == 1
+
+
+def test_empty_shot_breakdown_requires_shots(
+    workflow_client: TestClient,
+    workflow_pg,
+    stub_server,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _project, idea, _script, breakdown = _ready_breakdown(
+        workflow_client, workflow_pg, stub_server, monkeypatch, "空镜头项目"
+    )
+    created = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert created.status_code == 201, created.text
+    for shot in breakdown["shots"]:
+        deleted = workflow_client.delete(f"/api/v1/shots/{shot['id']}")
+        assert deleted.status_code == 200, deleted.text
+    readiness = workflow_client.get(f"/api/v1/content-ideas/{idea.id}/video-production-readiness")
+    assert readiness.status_code == 200, readiness.text
+    assert readiness.json()["can_create"] is False
+    assert readiness.json()["shot_count"] == 0
+    assert readiness.json()["blockers"] == ["shot_breakdown_required"]
+    blocked_create = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert blocked_create.status_code == 201
+    assert blocked_create.json()["id"] == created.json()["id"]
+    refreshed = workflow_client.post(f"/api/v1/video-productions/{created.json()['id']}/refresh", json={})
+    assert refreshed.status_code == 422
+    assert refreshed.json()["detail"]["code"] == "shot_breakdown_required"
+    cancelled = workflow_client.post(f"/api/v1/video-productions/{created.json()['id']}/cancel", json={})
+    assert cancelled.status_code == 200, cancelled.text
+    create_after_cancel = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
+    assert create_after_cancel.status_code == 422
+    assert create_after_cancel.json()["detail"]["code"] == "shot_breakdown_required"

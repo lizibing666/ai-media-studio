@@ -12,6 +12,8 @@ ReadinessBlocker = Literal[
     "script_not_accepted",
     "shot_breakdown_required",
     "shot_images_incomplete",
+    "project_archived",
+    "content_idea_archived",
 ]
 
 
