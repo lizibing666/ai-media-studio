@@ -106,7 +106,7 @@ npx vite build
 ## 7. Git SHA
 
 - 修复前 HEAD：`e2bbb6960c4200ef6d041c4a6b4d2e5b3e1e6926`
-- 修复后 HEAD：提交并推送后填写
+- 修复后 HEAD：`ff4de184682a11a644130628e3fa3ee7ab304a1c`
 - 审查基线：`4e027726cf55f6fbd65f731068a24e6708c46320`
 
 PR #5 保持 OPEN，等待独立复审。本报告不宣布审查通过，也不合并。
