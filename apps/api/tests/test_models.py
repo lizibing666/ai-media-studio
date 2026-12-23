@@ -29,6 +29,7 @@ EXPECTED_TABLES = {
     "shot_material_requirements",
     "shot_asset_links",
     "image_generation_tasks",
+    "video_production_jobs",
 }
 
 DEFERRED_TABLES = {

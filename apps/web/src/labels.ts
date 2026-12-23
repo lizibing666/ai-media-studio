@@ -54,8 +54,14 @@ export const imageGenerationStatusLabel: Record<string, string> = {
   failed: "生成失败",
 }
 
+export const productionStatusLabel: Record<string, string> = {
+  blocked: "阻塞",
+  ready: "图片已齐",
+  cancelled: "已取消",
+}
+
 export function statusTone(status: string): "ok" | "warn" | "danger" | "info" | "neutral" {
-  if (status === "active" || status === "succeeded" || status === "accepted") return "ok"
+  if (status === "active" || status === "succeeded" || status === "accepted" || status === "ready") return "ok"
   if (status === "running" || status === "submitted") return "info"
   if (status === "failed" || status === "rejected") return "danger"
   if (status === "archived" || status === "cancelled") return "neutral"
