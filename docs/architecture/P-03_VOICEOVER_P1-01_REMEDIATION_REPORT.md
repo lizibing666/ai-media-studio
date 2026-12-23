@@ -107,7 +107,7 @@ npx vite build
 
 - 修复前 HEAD：`e2bbb6960c4200ef6d041c4a6b4d2e5b3e1e6926`
 - 代码修复提交：`ff4de184682a11a644130628e3fa3ee7ab304a1c`
-- 修复后 HEAD：`8af69e83a14f8a118f43e4786447212ca6150c07`
+- 修复后 HEAD：以分支 `cursor/p03-voiceover-audio` 推送后的最新提交为准
 - 审查基线：`4e027726cf55f6fbd65f731068a24e6708c46320`
 
 PR #5 保持 OPEN，等待独立复审。本报告不宣布审查通过，也不合并。
