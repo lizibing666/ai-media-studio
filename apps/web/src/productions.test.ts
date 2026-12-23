@@ -176,6 +176,9 @@ describe("video production jobs", () => {
         return json({ ...blockedReadiness, content_idea_id: "idea-2" })
       }
       if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/voiceovers")) {
+        return json({ job_id: "job-1", configured: false, shot_count: 0, ready_count: 0, shots: [] })
+      }
       if (url.includes("/video-productions")) return json({ items: [], total: 0, page: 1, page_size: 100 })
       if (url.includes("/content-ideas")) return json({ items: [idea, ideaTwo], total: 2, page: 1, page_size: 100 })
       if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
@@ -206,6 +209,29 @@ describe("video production jobs", () => {
       if (url.includes("/video-production-readiness")) return json(blockedReadiness)
       if (url.includes("/projects/project-1/video-productions")) {
         return json({ items: jobs, total: jobs.length, page: 1, page_size: 100 })
+      }
+      if (url.includes("/voiceovers")) {
+        return json({
+          job_id: "job-1",
+          configured: false,
+          shot_count: 1,
+          ready_count: 0,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: "missing",
+              asset_id: null,
+              task_id: null,
+              error_code: null,
+              error_message: null,
+              can_retry: false,
+              retry_requires_confirmation: false,
+            },
+          ],
+        })
       }
       if (url.includes("/video-productions")) return json({ items: [], total: 0, page: 1, page_size: 100 })
       if (url.includes("/projects/project-2/content-ideas")) {
@@ -247,6 +273,9 @@ describe("video production jobs", () => {
         return json(blockedJob)
       }
       if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/voiceovers")) {
+        return json({ job_id: "job-1", configured: false, shot_count: 0, ready_count: 0, shots: [] })
+      }
       if (url.includes("/video-productions")) return json({ items: [], total: 0, page: 1, page_size: 100 })
       if (url.includes("/content-ideas")) return json({ items: [idea, ideaTwo], total: 2, page: 1, page_size: 100 })
       if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })

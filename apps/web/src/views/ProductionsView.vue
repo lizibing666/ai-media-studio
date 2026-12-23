@@ -320,7 +320,7 @@ watch(ideaId, (current, previous) => {
             <p v-else-if="voiceovers" class="fine-print">
               已配音 {{ voiceovers.ready_count }} / {{ voiceovers.shot_count }}。配音完成不等于成片成功。
             </p>
-            <DataTable v-if="voiceovers && voiceovers.shots.length">
+            <DataTable v-if="voiceovers && voiceovers.shots?.length">
               <template #head>
                 <th>镜头</th>
                 <th>旁白</th>
