@@ -29,6 +29,8 @@ cd apps/api
 
 素材元数据：`POST`、`GET /api/v1/projects/{project_id}/assets`，`GET /api/v1/tasks/{task_id}/assets`，`GET`、`PATCH /api/v1/assets/{asset_id}`，`POST /api/v1/assets/{asset_id}/archive`，`POST`、`DELETE /api/v1/assets/{asset_id}/task`。这里只登记已有表中的元数据，不上传、不读取、不删除文件。存储根由服务端固定为项目目录下的 `storage/`。
 
+视频生产任务：`GET /api/v1/content-ideas/{idea_id}/video-production-readiness`，`POST /api/v1/content-ideas/{idea_id}/video-productions`，`GET /api/v1/projects/{project_id}/video-productions`，`GET /api/v1/video-productions/{job_id}`，`POST /api/v1/video-productions/{job_id}/refresh`，`POST /api/v1/video-productions/{job_id}/cancel`。`ready` 只表示必填镜头图片已通过，不表示已经生成视频。
+
 初始化本地工作区，命令可以重复执行：
 
 ```bash

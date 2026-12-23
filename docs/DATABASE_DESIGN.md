@@ -1,6 +1,6 @@
 # 数据设计
 
-状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。P-02 第二批迁移 `d4a91c70e2b8` 增加镜头拆分、镜头、素材需求和镜头素材关联表。P-02 第三批迁移 `e7c2b19a4f31` 增加图片生成任务表，并为素材来源增加 `generate`。
+状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。P-02 第二批迁移 `d4a91c70e2b8` 增加镜头拆分、镜头、素材需求和镜头素材关联表。P-02 第三批迁移 `e7c2b19a4f31` 增加图片生成任务表，并为素材来源增加 `generate`。P-03 第一批迁移 `f3a81c6d2e90` 增加视频生产任务表。
 
 本文档是表结构的依据。技术选型仍以 `docs/TECHNICAL_ARCHITECTURE.md` 为准。
 
@@ -307,6 +307,21 @@ P-02 第三批增加 `image_generation_tasks`。迁移 `e7c2b19a4f31` 可回滚�
 | provider_call_count | 实际调用供应商次数 |
 
 密钥、基址和图片字节不入库。Base64 结果在落盘完成前暂存在 `storage/`。
+
+## 视频生产任务
+
+P-03 第一批增加 `video_production_jobs`。迁移 `f3a81c6d2e90` 可回滚。降级只删除该表，不清理验收数据，也不改 `video_tasks` 状态机。
+
+| 字段 | 说明 |
+| --- | --- |
+| content_idea_id | 所属选题。同一选题同时只允许一条 `blocked` 或 `ready` |
+| video_task_id | 同步创建的视频任务，创建时保持 `draft` |
+| script_artifact_id | 创建时采用的已通过脚本 |
+| breakdown_id | 该脚本当前拆镜头结果 |
+| status | `blocked`、`ready`、`cancelled` |
+| shot_count / required_shot_count / accepted_shot_count | 创建或刷新时的镜头图片快照 |
+
+`ready` 只表示必填镜头图片已审核通过。配音、字幕和成片文件仍未接入。
 
 ## 状态机
 

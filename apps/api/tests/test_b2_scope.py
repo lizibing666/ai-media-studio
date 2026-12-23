@@ -17,6 +17,7 @@ _MIGRATIONS = {
     "c8f2a91d4e70_add_asset_review_links.py",
     "d4a91c70e2b8_add_shot_breakdown_tables.py",
     "e7c2b19a4f31_add_image_generation_tasks.py",
+    "f3a81c6d2e90_add_video_production_jobs.py",
 }
 
 
