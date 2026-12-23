@@ -40,6 +40,8 @@ const error = ref("")
 const notice = ref("")
 const busy = ref(false)
 const cancelOpen = ref(false)
+const unknownRetryOpen = ref(false)
+const pendingRetryTaskId = ref("")
 const pageGuard = createRequestGuard()
 const actionGuard = createRequestGuard()
 let queryIdeaApplied = false
@@ -67,10 +69,11 @@ function explain(caught: unknown) {
       script_not_accepted: "只有已通过脚本才能建立生产任务。",
       shot_breakdown_required: "请先把已通过脚本拆成镜头。",
       video_production_cancelled: "已取消的任务不能继续制作。",
-      project_archived: "已归档项目不能建立生产任务。",
-      content_idea_archived: "已归档选题不能建立生产任务。",
+      project_archived: "已归档项目不能建立生产任务或生成配音。",
+      content_idea_archived: "已归档选题不能建立生产任务或生成配音。",
       voice_not_configured: "配音尚未配置，不能生成音频。",
       voice_generation_retry_blocked: "上次配音结果不明确，确认后才能再次调用。",
+      lock_timeout: "当前记录正被其他操作占用，请稍后重试。",
     }
     return `${mapped[caught.code] || caught.message} 已重新读取服务器数据。`
   }
@@ -190,9 +193,32 @@ async function generateVoiceovers() {
     voiceovers.value = result
     notice.value =
       result.ready_count === result.shot_count
-        ? "镜头配音已生成。配音完成不等于成片成功。"
+        ? "镜头配音已生成。本地桩成功不代表真实云端配音已验收，也不等于成片成功。"
         : "已提交配音。仍有镜头没有可用音频。"
   })
+}
+
+function requestRetry(taskId: string, needsConfirm: boolean) {
+  if (busy.value) return
+  if (needsConfirm) {
+    pendingRetryTaskId.value = taskId
+    unknownRetryOpen.value = true
+    return
+  }
+  void retryVoice(taskId, false)
+}
+
+function cancelUnknownRetry() {
+  unknownRetryOpen.value = false
+  pendingRetryTaskId.value = ""
+}
+
+async function confirmUnknownRetry() {
+  const taskId = pendingRetryTaskId.value
+  unknownRetryOpen.value = false
+  pendingRetryTaskId.value = ""
+  if (!taskId) return
+  await retryVoice(taskId, true)
 }
 
 async function retryVoice(taskId: string, confirmUnknown: boolean) {
@@ -200,7 +226,7 @@ async function retryVoice(taskId: string, confirmUnknown: boolean) {
   await runAction(async (token) => {
     await retryVoiceGeneration(taskId, confirmUnknown)
     if (!actionGuard.active(token)) return
-    notice.value = "已重试该镜头配音。配音完成不等于成片成功。"
+    notice.value = "已重试该镜头配音。本地桩或页面成功都不代表真实云端配音已验收，也不等于成片成功。"
   })
 }
 
@@ -221,6 +247,8 @@ watch(projectId, () => {
   actionGuard.invalidate()
   busy.value = false
   notice.value = ""
+  unknownRetryOpen.value = false
+  pendingRetryTaskId.value = ""
   ideaId.value = ""
   selectedId.value = ""
   void load()
@@ -230,6 +258,8 @@ watch(ideaId, (current, previous) => {
   actionGuard.invalidate()
   busy.value = false
   notice.value = ""
+  unknownRetryOpen.value = false
+  pendingRetryTaskId.value = ""
   selectedId.value = ""
   void load()
 })
@@ -242,7 +272,7 @@ watch(ideaId, (current, previous) => {
     <template v-else>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
       <p class="fine-print">
-        本页建立视频生产任务，检查镜头图片，并按旁白生成配音。任务就绪或配音完成都不等于成片成功。字幕和 FFmpeg 剪辑尚未接入。未配置语音服务时不会用静音文件冒充配音。
+        本页建立视频生产任务，检查镜头图片，并按旁白生成配音。任务就绪或配音完成都不等于成片成功。字幕和 FFmpeg 剪辑尚未接入。未配置语音服务时不会用静音文件冒充配音。真实 TTS 供应商尚未验收，本地桩成功不代表真实云端配音成功。
       </p>
       <div class="toolbar">
         <label>
@@ -318,7 +348,7 @@ watch(ideaId, (current, previous) => {
             </div>
             <p v-if="voiceovers && !voiceovers.configured" class="fine-print">配音尚未配置。填写本机 TTS 配置前不能生成音频。</p>
             <p v-else-if="voiceovers" class="fine-print">
-              已配音 {{ voiceovers.ready_count }} / {{ voiceovers.shot_count }}。配音完成不等于成片成功。
+              已配音 {{ voiceovers.ready_count }} / {{ voiceovers.shot_count }}。配音完成不等于成片成功。真实 TTS 供应商尚未验收。
             </p>
             <DataTable v-if="voiceovers && voiceovers.shots?.length">
               <template #head>
@@ -337,7 +367,7 @@ watch(ideaId, (current, previous) => {
                     v-if="shot.can_retry && shot.task_id"
                     type="button"
                     :disabled="busy"
-                    @click="retryVoice(shot.task_id, shot.retry_requires_confirmation)"
+                    @click="requestRetry(shot.task_id, shot.retry_requires_confirmation)"
                   >
                     {{ shot.retry_requires_confirmation ? "确认后重试" : "重试配音" }}
                   </button>
@@ -359,6 +389,14 @@ watch(ideaId, (current, previous) => {
       confirm-label="确认取消"
       @confirm="confirmCancel"
       @cancel="cancelOpen = false"
+    />
+    <ConfirmDialog
+      :open="unknownRetryOpen"
+      title="确认再次调用供应商"
+      message="上次配音请求结果不明确，再次请求可能产生供应商费用。确认后才会再次调用。"
+      confirm-label="确认重试"
+      @confirm="confirmUnknownRetry"
+      @cancel="cancelUnknownRetry"
     />
   </section>
 </template>
