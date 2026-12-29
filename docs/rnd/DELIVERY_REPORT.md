@@ -1,17 +1,16 @@
 # 研发体系交付报告
 
-修订：2026-12-29。这是第三轮整改的开发自检记录。它不是最终验收。
+修订：2026-12-29。这是第四轮整改的开发自检记录。它不是最终验收。
 
 ## 本轮整改
 
-- 共享分支首次创建只能由带所有者授权说明的 resume 触发，初始状态为 running。
-- 检查命令拒绝 `RND_CHECKS_INJECT`；闸门拒绝 simulated 结果，并绑定 HEAD、分支和指纹。
-- 审查结论绑定 head、task、developer、reviewer 和 fingerprint。
-- 任务状态和授权以 `origin/rnd-state` 为准，台账状态列和授权列不进入指纹。
-- 闭环顺序统一到 `docs/rnd/LOOP.md`。四份状态台账不计入树哈希。远程审查结论可以导出并在开发侧导入。
-- 允许只快进的更新和在功能分支上合并 `origin/main`，并修复命令替换内 heredoc 的解析。
-- 收紧若干 Hook 绕过写法，保留审查包可执行位，统一授权说明长度。
-- `ade02bc` 的 GitHub Actions 三个任务已通过。之后提交的结果以 PR 页面为准。
+- `latest.json` 必须包含 run id、逐项结果和每份日志的 SHA256。闸门、交付报告和审查打包都要求日志存在且哈希一致。`simulated` 必须是布尔 `false`。
+- 删除 `RND_CHECKS_INJECT`。端到端测试实际运行 `run-checks.sh --rnd`。本地文件无法抵抗恶意伪造，这是流程约束。
+- `max_tasks_per_day` 保持为 1，计入指纹。结清已合并任务发生在上限检查之前。达到上限时下一项保留到次日。
+- `status.sh` 先读共享状态；仓库台账标明为镜像。共享状态不可读时报错。
+- `record` / `import` 失败时不留下本地结论。`prepare-pr` 校验共享审查结论和开关。
+- 审查者使用 `record-review.sh export --no-push`。
+- LOOP 第 4 步在 `main` 已包含研发脚本后成立。当前 `main` 缺少脚本是因为 PR #8 尚未合并。
 
 ## 已验证（开发自测）
 
@@ -37,20 +36,20 @@
 <!-- rnd:auto:begin -->
 ## 自动生成的交付数据
 
-- 生成时间：2026-12-29 15:34:11 Asia/Shanghai
+- 生成时间：2026-12-29 16:17:12 Asia/Shanghai
 - 性质：开发自检记录。
 - 任务：RND-VERIFY 云端研发体系真实验证（待审查）
 - 独立审查：本工作区没有登记独立审查记录。
 
 ### 检查结果
 
-- 检查轮次：`20261229-152941-80132`（2026-12-29 15:34:11 Asia/Shanghai）
+- 检查轮次：`20261229-161331-145862`（2026-12-29 16:17:06 Asia/Shanghai）
 - 范围：`all`；结果：**PASS**
-- 检查时 HEAD：`2f3520d06070d68c58b9a47dd488bc82b41eeeaa`
-- 检查时指纹：`sha256:cb7a658902cf529b5dff33cbb457b3ff944a6d1e06d8c5a89e05386410ff9c23`
-- rnd：PASS Ran 66 tests in 82.680s
+- 检查时 HEAD：`209f922e86cf2f589a8c5f885d4b1b9c9bdd1aeb`
+- 检查时指纹：`sha256:aaac42fb21fe500dee7cdec9b01d67e814e361085378a9d168e5a79d07a7eaad`
+- rnd：PASS Ran 77 tests in 28.763s
 - backend-prereq：PASS ffmpeg and ffprobe found
-- backend：PASS 543 passed, 1 warning in 167.38s (0:02:47)
+- backend：PASS 543 passed, 1 warning in 164.99s (0:02:44)
 - vitest：PASS Tests  111 passed (111)
 - typecheck：PASS
 - build：PASS
@@ -72,5 +71,4 @@
 - ISS-23（P3，开放）：Hook 的分支跟踪状态在整条命令中共用，跨 worktree 或切换失败的组合命令可能误判当前分支。
 - ISS-24（P3，开放）：main 的上游被改写后，部分只快进同步写法仍会放行；功能分支上的只快进合并接受任意目标。
 - ISS-25（P3，开放）：worktree 同步 origin/main 后，所有权检查会把上游文件误报为越权修改。
-- ISS-26（P3，开放）：闭环细节未写全：隔离库示例不产出指纹，仅在功能分支恢复开关会被新分支重置，合并后标记已完成未指明分支。
 <!-- rnd:auto:end -->

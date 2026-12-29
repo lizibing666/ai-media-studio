@@ -25,22 +25,22 @@
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
 
-- 刷新时间：2026-12-29 15:34:11 Asia/Shanghai
-- 分支：`cursor/rnd-system-verify-6744`；刷新时 HEAD：`2f3520d06070d68c58b9a47dd488bc82b41eeeaa`
+- 刷新时间：2026-12-29 16:17:12 Asia/Shanghai
+- 分支：`cursor/rnd-system-verify-6744`；刷新时 HEAD：`209f922e86cf2f589a8c5f885d4b1b9c9bdd1aeb`
 - 控制开关：`paused`
 - 任务：待审查 1，待授权 8，已完成 2
-- 问题：开放 16，已关闭 10
+- 问题：开放 15，已关闭 11
 - 独立审查：本工作区没有登记独立审查记录。
 
 ### 最近一轮检查
 
-- 检查轮次：`20261229-152941-80132`（2026-12-29 15:34:11 Asia/Shanghai）
+- 检查轮次：`20261229-161331-145862`（2026-12-29 16:17:06 Asia/Shanghai）
 - 范围：`all`；结果：**PASS**
-- 检查时 HEAD：`2f3520d06070d68c58b9a47dd488bc82b41eeeaa`
-- 检查时指纹：`sha256:cb7a658902cf529b5dff33cbb457b3ff944a6d1e06d8c5a89e05386410ff9c23`
-- rnd：PASS Ran 66 tests in 82.680s
+- 检查时 HEAD：`209f922e86cf2f589a8c5f885d4b1b9c9bdd1aeb`
+- 检查时指纹：`sha256:aaac42fb21fe500dee7cdec9b01d67e814e361085378a9d168e5a79d07a7eaad`
+- rnd：PASS Ran 77 tests in 28.763s
 - backend-prereq：PASS ffmpeg and ffprobe found
-- backend：PASS 543 passed, 1 warning in 167.38s (0:02:47)
+- backend：PASS 543 passed, 1 warning in 164.99s (0:02:44)
 - vitest：PASS Tests  111 passed (111)
 - typecheck：PASS
 - build：PASS
