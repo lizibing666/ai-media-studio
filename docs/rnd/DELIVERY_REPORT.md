@@ -17,7 +17,7 @@
 
 这是开发侧在全新 Linux Cloud Agent 环境中的实际命令读回，不是独立审查，也不把 RND-VERIFY 标为已完成。完整命令、退出码和关键输出见 `docs/rnd/STATUS.md`。
 
-- `origin/main`：`a940fe808a8841c124e83fbe1f57126ab0835c13`；`origin/rnd-state`：`44be8a3378cfc5bfea822ccdc35a4afa40896857`；`control.mode`：`paused`
+- 验证当时 `origin/main`：`a940fe808a8841c124e83fbe1f57126ab0835c13`；当前 `origin/main`：`0c3a5423f7a544f674578a04c18475cb5af8c40a`（PR #11 合并后）。`origin/rnd-state`：`44be8a3378cfc5bfea822ccdc35a4afa40896857`；`control.mode`：`paused`
 - `rnd-state.sh show` / `bootstrap-from-git.sh` / `status.sh` 先展示共享状态；`TASK_LEDGER.md` 标明为镜像
 - 设置 `RND_AGENT_ID` 后，`dispatch.sh once` 与 `progress.sh boot` 退出码 3，`action: refuse`；调度前后 `active`、`tasks_started_today`、任务状态未被写成进行中
 - `LIMITS.json` 未改：`extra_budget_usd: 0`，`deepseek_real_calls: false`；`usage.calls` 仍为 0；`invoke-ai-review.sh validate` 因默认关闭退出 2，未执行 `run`
@@ -33,9 +33,22 @@
 - CI：`rnd` / `frontend` / `backend` 三项 SUCCESS
 - 独立审查：**approved**。审查者 `bc-92914332-c8d5-5a7b-95f1-6bcc99ffe40d`。Cursor 独立审查，不是 DeepSeek Codex
 - `scripts/rnd/pr-pipeline.sh merge-if-ready --task RND-VERIFY --pr 11`：退出码 2，`拒绝：CONTROL 为 paused，禁止合并。`
-- PR #11 未合并
+- 合并前再次执行 `merge-if-ready`：退出码 2，paused 禁止自动合并
+- 2026-12-29 17:41 Asia/Shanghai，按所有者本次指示用平台 PR 工具合并 PR #11。合并提交 `0c3a5423f7a544f674578a04c18475cb5af8c40a`。这不是 `merge-if-ready --execute` 通过
 - `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`，共享 `review` 仍为 `null`
 - 共享状态中 RND-VERIFY 仍为待审查
+- 受控 Resume 测试方案见 `docs/rnd/RESUME_TEST_PLAN.md`，尚未执行
+- `main` `0c3a542` 合并后 CI 三项 SUCCESS
+
+## PR #12 与 paused 安全模拟（2026-12-29）
+
+这是开发侧回写，不是独立审查，也不是真实验收通过。
+
+- PR #12 HEAD `8143449563af0a3c48f356dd6648dab2812c8f89`：CI 三项 SUCCESS；独立审查 approved，审查者 `bc-05f7e3b6-94f4-552b-929e-fe98e8aac0d4`
+- `merge-if-ready --task RND-VERIFY --pr 12` 退出码 2，paused 禁止合并。PR #12 未合并
+- 真实 paused 探针：dispatch / boot / next-task 退出码 3；`origin/rnd-state` 仍 paused
+- 本地临时仓库模拟了 running 派发、失败修复、审查 import、stub PR、dry-run、日上限和跨日。这些结果不得写成真实验收通过
+- 总控 Automation 不可以安全启用。未 resume，未改 LIMITS，未启动产品开发
 
 ## 已验证（开发自测）
 
