@@ -33,9 +33,11 @@
 - CI：`rnd` / `frontend` / `backend` 三项 SUCCESS
 - 独立审查：**approved**。审查者 `bc-92914332-c8d5-5a7b-95f1-6bcc99ffe40d`。Cursor 独立审查，不是 DeepSeek Codex
 - `scripts/rnd/pr-pipeline.sh merge-if-ready --task RND-VERIFY --pr 11`：退出码 2，`拒绝：CONTROL 为 paused，禁止合并。`
-- PR #11 未合并
+- 合并前再次执行 `merge-if-ready`：退出码 2，paused 禁止自动合并
+- 2026-12-29 17:41 Asia/Shanghai，按所有者本次指示用平台 PR 工具合并 PR #11。合并提交 `0c3a5423f7a544f674578a04c18475cb5af8c40a`。这不是 `merge-if-ready --execute` 通过
 - `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`，共享 `review` 仍为 `null`
 - 共享状态中 RND-VERIFY 仍为待审查
+- 受控 Resume 测试方案见 `docs/rnd/RESUME_TEST_PLAN.md`，尚未执行
 
 ## 已验证（开发自测）
 

@@ -5,7 +5,7 @@
 ## 当前基线
 
 - 默认分支：`main`
-- 最新已核对的 `main` 提交：`a940fe808a8841c124e83fbe1f57126ab0835c13`（`origin/main`，合并 PR #10，2026-12-29）
+- 最新已核对的 `main` 提交：`0c3a5423f7a544f674578a04c18475cb5af8c40a`（`origin/main`，合并 PR #11，2026-12-29 17:41 Asia/Shanghai）
 - 历史 PR #7（`cursor/ai-rnd-system-6744`）：任务 **RND-01** 已完成
 - PR **#8**（`cursor/rnd-system-verify-6744`）：已合入 `main`（云端闸门、`rnd-state` 共享状态、DeepSeek 桩等）
 - PR **#9**（`cursor/rnd-state-paused-init-6744`）：已合入 `main`（`init-paused` 入口）
@@ -19,7 +19,7 @@
 
 ## 研发体系
 
-首轮体系在 PR #7 上经 Cursor 独立审查；PR #8 的云端可执行性整改、PR #9 的 `init-paused` 与 PR #10 的 paused 台账已合入 `main`。真实 `origin/rnd-state` 已按 `paused` 初始化。**不宣布连续自动研发已上线**：共享开关保持 `paused`，产品研发未启动，恢复研发仍需所有者单独授权。PR **#11** 的 paused / fail-closed 台账已获 Cursor 独立审查 **approved**，但 PR 未合并，共享状态中 **RND-VERIFY** 仍为待审查，也不把该任务标为已完成。
+首轮体系在 PR #7 上经 Cursor 独立审查；PR #8 的云端可执行性整改、PR #9 的 `init-paused` 与 PR #10 的 paused 台账已合入 `main`。真实 `origin/rnd-state` 已按 `paused` 初始化。**不宣布连续自动研发已上线**：共享开关保持 `paused`，产品研发未启动，恢复研发仍需所有者单独授权。PR **#11** 的 paused / fail-closed 台账已获 Cursor 独立审查 **approved**，并已按所有者本次指示合入 `main`（合并提交 `0c3a5423f7a544f674578a04c18475cb5af8c40a`）。合并前 `merge-if-ready` 仍因 paused 退出码 2；这次合并走平台 PR 工具，没有把开关改成 `running`。共享状态中 **RND-VERIFY** 仍为待审查，也不把该任务标为已完成。连续自动研发仍未上线。
 
 ## 控制
 
