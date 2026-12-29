@@ -89,19 +89,24 @@ class LoopE2E(RepoCase):
         self.env["GH_STUB_STORE"] = str(store)
         return store
 
-    def write_checks(self):
-        sys.path.insert(0, str(self.repo / "scripts" / "rnd" / "lib"))
-        import checks
-        checks.write_latest(self.repo, result="PASS", scope="all", simulated=False, run_id="e2e")
+    def run_rnd_checks(self):
+        res = subprocess.run(
+            ["bash", str(self.repo / "scripts/rnd/run-checks.sh"), "--rnd"],
+            cwd=self.repo, env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        latest = json.loads((self.repo / "tmp/rnd-logs/latest.json").read_text())
+        self.assertEqual(latest["result"], "PASS")
+        self.assertEqual(latest["scope"], "rnd")
+        self.assertIs(latest["simulated"], False)
+        self.assertTrue(latest.get("checks"))
+        self.assertTrue(latest["checks"][0].get("log_sha256"))
 
     def test_loop_two_clones(self):
         self.install_gh()
-        self.write("docs/rnd/LIMITS.json", json.dumps({
-            "extra_budget_usd": 0, "deepseek_real_calls": False,
-            "max_concurrent": 1, "max_tasks_per_day": 2, "max_retries": 3,
-            "max_deepseek_calls_per_day": 0,
-        }))
-        self.commit("limits")
+        self.env["RND_TODAY"] = "2026-12-29"
+        limits = json.loads((self.repo / "docs/rnd/LIMITS.json").read_text())
+        self.assertEqual(limits["max_tasks_per_day"], 1)
         self.git("push", "-u", "origin", "feat/work")
 
         missing = subprocess.run(
@@ -138,7 +143,7 @@ class LoopE2E(RepoCase):
         self.run_script("progress.sh", "update", "--task", "ZZ-E2E", "--phase", "develop")
         self.write("README.md", "developed\n")
         self.commit("develop")
-        self.write_checks()
+        self.run_rnd_checks()
         self.run_script("ledger.sh", "task-status", "ZZ-E2E", "待审查")
         self.run_script("ledger.sh", "refresh-status")
         self.run_script("ledger.sh", "delivery-report", "--task", "ZZ-E2E")
@@ -157,6 +162,7 @@ class LoopE2E(RepoCase):
             "bash", str(reviewer / "scripts/rnd/record-review.sh"), "export",
             "--task", "ZZ-E2E", "--developer", "dev-a", "--reviewer", "rev-b",
             "--conclusion", "approved", "--fingerprint", fp, "--output", str(out),
+            "--no-push",
         ], cwd=reviewer, env=self.env, check=True)
 
         self.run_script("record-review.sh", "import", str(out), "--task", "ZZ-E2E")
@@ -173,6 +179,13 @@ class LoopE2E(RepoCase):
         prs = json.loads(store.read_text())
         prs[0]["state"] = "merged"
         store.write_text(json.dumps(prs))
+        deferred = self.run_script("dispatch.sh", "once")
+        self.assertIn("deferred", deferred.stdout)
+        shown = json.loads(self.run_script("rnd-state.sh", "show").stdout)
+        self.assertIsNone(shown.get("active"))
+        self.assertEqual((shown.get("tasks") or {}).get("ZZ-NEXT", {}).get("status"), "未开始")
+
+        self.env["RND_TODAY"] = "2026-12-30"
         nxt = self.run_script("dispatch.sh", "once")
         self.assertIn("ZZ-NEXT", nxt.stdout)
 

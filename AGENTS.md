@@ -5,8 +5,8 @@
 ## 每次开始
 
 0. **Cursor Cloud（Linux）**：`scripts/rnd/cloud-bootstrap.sh`（幂等；Dashboard 未绑定 environment.json 时必跑）。
-1. 读 `docs/rnd/LOOP.md`。用 `scripts/rnd/rnd-state.sh show` 查看共享开关；`paused` 时不选新任务。调度前设置 `RND_AGENT_ID`，或使用 Cloud Agent 会话标识 `CURSOR_CONVERSATION_ID`。
-2. 读 `docs/rnd/TASK_LEDGER.md`、`docs/rnd/STATUS.md` 和 `.cursor/rules/`。
+1. 读 `docs/rnd/LOOP.md`。用 `scripts/rnd/rnd-state.sh show` 或 `scripts/rnd/status.sh` 读取共享开关和任务；`paused` 时不选新任务。调度前设置 `RND_AGENT_ID`，或使用 Cloud Agent 会话标识 `CURSOR_CONVERSATION_ID`。
+2. 任务状态和授权以 `origin/rnd-state` 为准。`docs/rnd/TASK_LEDGER.md` 是镜像。再读 `docs/rnd/STATUS.md` 和 `.cursor/rules/`。
 3. 先运行 `scripts/rnd/pack-review-zip.sh --prepare --task <任务编号>`，确认审查包流程可用并记下打包命令。
 4. 不读取 `.env`。
 

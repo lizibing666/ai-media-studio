@@ -5,7 +5,7 @@ alwaysApply: true
 
 # 自主研发流程
 
-开始任何研发任务前，先读 `docs/rnd/LOOP.md`、`docs/rnd/TASK_LEDGER.md` 和 `AGENTS.md`。用 `scripts/rnd/rnd-state.sh show` 读取共享开关。
+开始任何研发任务前，先读 `docs/rnd/LOOP.md` 和 `AGENTS.md`。用 `scripts/rnd/rnd-state.sh show` 或 `scripts/rnd/status.sh` 读取共享开关和任务。`docs/rnd/TASK_LEDGER.md` 是镜像，不是权威台账。
 
 共享开关为 `paused` 时，不选择新任务，不开新开发，不写调度状态。恢复必须提供所有者授权说明。
 

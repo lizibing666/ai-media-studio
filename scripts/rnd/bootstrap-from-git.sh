@@ -13,8 +13,14 @@ echo "time: $(rnd_now_shanghai)"
 echo "branch: $(git -C "$ROOT" rev-parse --abbrev-ref HEAD)"
 echo "head: $(git -C "$ROOT" rev-parse HEAD)"
 echo
-echo "=== Shared rnd-state ==="
-bash "$ROOT/scripts/rnd/rnd-state.sh" show
+echo "=== Shared rnd-state (authoritative tasks and control) ==="
+if ! bash "$ROOT/scripts/rnd/rnd-state.sh" show; then
+  echo "拒绝：共享状态不可读。" >&2
+  exit 2
+fi
+echo
+echo "=== TASK_LEDGER.md (mirror, not authoritative) ==="
+echo "任务状态和授权以 origin/rnd-state 为准。"
 echo
 echo "=== Progress boot ==="
 set +e

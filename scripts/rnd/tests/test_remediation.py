@@ -56,9 +56,12 @@ class Remediation(RepoCase):
             return state, review
 
         rnd_state.mutate(self.repo, editor)
-        hint = json.loads(self.run_script("progress.sh", "boot").stdout)
+        boot = self.run_script("progress.sh", "boot", expect=None)
+        hint = json.loads(boot.stdout)
         self.assertNotEqual(hint.get("action"), "resume")
         self.assertIn(hint.get("action"), ("blocked", "idle"))
+        if hint.get("action") == "blocked":
+            self.assertEqual(boot.returncode, 2)
 
     def test_P2_1_resume_without_active_task(self):
         self.run_script("set-control.sh", "resume", "--owner-authorization", "owner said resume with no active task")
@@ -198,20 +201,38 @@ class Remediation(RepoCase):
         self.assertIn("refs/heads/rnd-state", heads.stdout)
 
     def test_P1_2_inject_and_simulated_rejected(self):
-        env = dict(self.env, RND_CHECKS_INJECT=str(self.repo / "inject.json"))
-        (self.repo / "inject.json").write_text(json.dumps({"result": "PASS", "scope": "all"}))
-        res = subprocess.run(["bash", str(self.repo / "scripts/rnd/run-checks.sh"), "--all"],
-                             cwd=self.repo, env=env, capture_output=True, text=True)
-        self.assertEqual(res.returncode, 2)
-        self.assertIn("RND_CHECKS_INJECT", res.stderr)
+        script = (self.repo / "scripts/rnd/run-checks.sh").read_text(encoding="utf-8")
+        self.assertNotIn("RND_CHECKS_INJECT", script)
         self.resume()
-        self.fake_checks(simulated=True)
         self.run_script("record-review.sh", "record", "--task", "T-1", "--developer", "dev-a",
                         "--reviewer", "rev-b", "--conclusion", "approved",
                         "--fingerprint", self.fingerprint())
+        self.fake_checks(simulated=True)
         blocked = self.run_script("prepare-pr.sh", "--task", "T-1", "--open-prs",
                                   str(self._empty_prs()), expect=2)
         self.assertIn("simulated", blocked.stderr)
+        latest = json.loads((self.repo / "tmp/rnd-logs/latest.json").read_text())
+        latest.pop("simulated", None)
+        self.write("tmp/rnd-logs/latest.json", json.dumps(latest))
+        missing = self.run_script("prepare-pr.sh", "--task", "T-1", "--open-prs",
+                                  str(self._empty_prs()), expect=2)
+        self.assertIn("simulated", missing.stderr)
+        latest["simulated"] = "true"
+        self.write("tmp/rnd-logs/latest.json", json.dumps(latest))
+        typed = self.run_script("prepare-pr.sh", "--task", "T-1", "--open-prs",
+                                str(self._empty_prs()), expect=2)
+        self.assertIn("simulated", typed.stderr)
+        self.fake_checks()
+        latest = json.loads((self.repo / "tmp/rnd-logs/latest.json").read_text())
+        (self.repo / "tmp/rnd-logs/run1/rnd.txt").write_text("tampered\n")
+        hashed = self.run_script("prepare-pr.sh", "--task", "T-1", "--open-prs",
+                                 str(self._empty_prs()), expect=2)
+        self.assertIn("哈希", hashed.stderr)
+        self.fake_checks(simulated=True)
+        delivery = self.run_script("ledger.sh", "delivery-report", expect=2)
+        self.assertIn("simulated", delivery.stderr)
+        packed = self.run_script("pack-review-zip.sh", str(self.out), "--name", "bad", expect=2)
+        self.assertIn("simulated", packed.stderr)
 
     def _empty_prs(self):
         path = self.repo / "tmp" / "prs.json"
@@ -276,6 +297,32 @@ class Remediation(RepoCase):
         )
         self.assertEqual(res.returncode, 2)
         self.assertIn("LIMITS", res.stderr)
+
+    def test_R4_record_failure_leaves_no_local_conclusion(self):
+        path = self.repo / "tmp" / "rnd-state" / "review.json"
+        self.run_script("record-review.sh", "record", "--task", "T-1", "--developer", "dev-a",
+                        "--reviewer", "rev-b", "--conclusion", "approved",
+                        "--fingerprint", self.fingerprint(), expect=2)
+        self.assertFalse(path.exists())
+
+    def test_R4_status_errors_when_shared_state_unreadable(self):
+        self.git("remote", "set-url", "origin", str(self.repo / "missing-remote.git"))
+        res = self.run_script("status.sh", expect=2)
+        self.assertIn("共享状态不可读", res.stderr)
+
+    def test_R4_export_no_push_does_not_create_shared_branch(self):
+        out = self.repo.parent / "review-only.json"
+        self.run_script("record-review.sh", "export", "--task", "T-1", "--developer", "dev",
+                        "--reviewer", "rev", "--conclusion", "approved",
+                        "--fingerprint", self.fingerprint(), "--output", str(out),
+                        "--no-push")
+        self.assertTrue(out.is_file())
+        self.assertFalse((self.repo / "tmp" / "rnd-state" / "review.json").exists())
+        heads = subprocess.run(
+            ["git", "-C", str(self.repo), "ls-remote", "--heads", "origin", "rnd-state"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(heads.stdout.strip(), "")
 
     def test_fingerprint_ignores_task_ledger_auth_and_status(self):
         fp0 = self.fingerprint()

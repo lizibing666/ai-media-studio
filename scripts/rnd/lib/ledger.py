@@ -288,8 +288,9 @@ def refresh_status(_args) -> None:
 
 def delivery(args) -> None:
     checks = r.read_json(r.log_dir() / "latest.json")
-    if not isinstance(checks, dict):
-        r.die("没有最新检查结果，不能生成交付报告。", 2)
+    problems = r.check_record_integrity(checks, r.ROOT)
+    if problems:
+        r.die("拒绝：" + "；".join(problems), 2)
     block = ["## 自动生成的交付数据", "", f"- 生成时间：{r.now()}", "- 性质：开发自检记录。"]
     if args.task:
         import rnd_state  # noqa: E402

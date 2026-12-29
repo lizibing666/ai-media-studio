@@ -23,4 +23,4 @@ readonly: true
 
 输出审查记录：任务编号、开发者身份、审查者身份、代码树指纹、结论（approved / changes_requested / rejected）、范围、HEAD、发现、是否建议进入人工验收。
 
-在远程 checkout 中独立工作时，审查者用 `scripts/rnd/record-review.sh export` 生成结论文件，交回开发侧用 `record-review.sh import` 导入。作为只读子 Agent 时，调用方按输出原文用 `record-review.sh record` 登记，不得改写结论或身份。不合并 PR。
+在远程 checkout 中独立工作时，审查者用 `scripts/rnd/record-review.sh export --no-push`（或 `--output-only`）生成结论文件，交回开发侧用 `record-review.sh import` 导入。作为只读子 Agent 时，调用方按输出原文用 `record-review.sh record` 登记，不得改写结论或身份。不合并 PR。

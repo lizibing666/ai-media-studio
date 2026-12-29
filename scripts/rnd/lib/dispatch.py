@@ -152,11 +152,6 @@ def dispatch(_args) -> int:
         }, ensure_ascii=False, indent=2))
         return 0
 
-    day = progress.today()
-    started = int(state.get("tasks_started_today") or 0) if state.get("day") == day else 0
-    if started >= max_day:
-        r.die("拒绝：本日已达 max_tasks_per_day。", 2)
-
     state = reconcile_merged(root, state)
     hint = progress.boot_hint(root)
     if hint.get("action") == "blocked":
@@ -167,6 +162,16 @@ def dispatch(_args) -> int:
     active = state.get("active")
     if isinstance(active, dict) and active.get("task") and not progress.lease_expired(active):
         r.die("拒绝：已有未过期租约的活动任务，达到并发上限。", 2)
+
+    day = progress.today()
+    started = int(state.get("tasks_started_today") or 0) if state.get("day") == day else 0
+    if started >= max_day:
+        print(json.dumps({
+            "action": "deferred",
+            "reason": "本日已达 max_tasks_per_day，下一项保留到次日",
+            "day": day,
+        }, ensure_ascii=False, indent=2))
+        return 0
 
     proc = subprocess.run(
         ["bash", str(root / "scripts/rnd/next-task.sh")],

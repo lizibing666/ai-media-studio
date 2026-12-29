@@ -365,17 +365,80 @@ def is_exempt_only_descendant(root: Path, reviewed: str, head: str) -> bool:
     return all((not name) or name in STATUS_LEDGERS for name in names)
 
 
-def check_gate_problems(checks: object, root: Path, current: str) -> list[str]:
-    """Return gate failures for latest.json. Simulated results are always rejected."""
+def required_check_scope(root: Path) -> str:
+    """Full trees must run --all. Trees without product apps may record rnd-only runs."""
+    if (root / "apps" / "api").is_dir() and (root / "apps" / "web").is_dir():
+        return "all"
+    return "rnd"
+
+
+def check_record_integrity(checks: object, root: Path) -> list[str]:
+    """Verify latest.json structure, simulated=false, and log SHA256 values.
+
+    Local files cannot resist a determined forger. This is a process gate.
+    """
     if not isinstance(checks, dict):
         return ["缺少检查结果"]
     problems: list[str] = []
-    if checks.get("simulated") is True:
-        problems.append("检查结果标记为 simulated，闸门拒绝")
+    if checks.get("simulated") is not False:
+        problems.append("检查结果的 simulated 必须是布尔 false")
+    run_id = checks.get("run_id")
+    if not isinstance(run_id, str) or not re.fullmatch(r"[0-9A-Za-z_-]+", run_id):
+        problems.append("检查结果缺少 run_id")
+        return problems
+    items = checks.get("checks")
+    if not isinstance(items, list) or not items:
+        problems.append("检查结果缺少逐项结果")
+        return problems
+    run_dir = log_dir(root) / run_id
+    verified_logs = 0
+    for item in items:
+        if not isinstance(item, dict):
+            problems.append("检查逐项结果无效")
+            continue
+        name = str(item.get("name") or "")
+        status = item.get("status")
+        if not name or status not in ("PASS", "FAIL"):
+            problems.append(f"检查项 {name or '?'} 缺少真实结果")
+        logname = item.get("log")
+        digest = item.get("log_sha256")
+        if not logname:
+            if digest:
+                problems.append(f"检查项 {name} 缺少日志文件名")
+            continue
+        if not isinstance(logname, str) or Path(logname).name != logname or logname in (".", ".."):
+            problems.append(f"检查项 {name} 的日志文件名无效")
+            continue
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            problems.append(f"检查项 {name} 缺少日志 SHA256")
+            continue
+        path = run_dir / logname
+        if not path.is_file():
+            problems.append(f"检查日志不存在：{run_id}/{logname}")
+            continue
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != digest:
+            problems.append(f"检查日志哈希不一致：{run_id}/{logname}")
+            continue
+        verified_logs += 1
+    if verified_logs == 0:
+        problems.append("检查结果缺少可核对的日志文件")
+    return problems
+
+
+def check_gate_problems(checks: object, root: Path, current: str) -> list[str]:
+    """Return gate failures for latest.json. Simulated results are always rejected."""
+    problems = check_record_integrity(checks, root)
+    if not isinstance(checks, dict):
+        return problems
     if checks.get("result") != "PASS":
         problems.append("最近一轮检查未通过")
-    if checks.get("scope") != "all":
+    needed = required_check_scope(root)
+    scope = checks.get("scope")
+    if needed == "all" and scope != "all":
         problems.append("最近一轮检查不是全量 --all")
+    elif needed == "rnd" and scope not in ("all", "rnd"):
+        problems.append("最近一轮检查范围无效")
     if checks.get("fingerprint") != current:
         problems.append("检查结果与当前代码树指纹不一致")
     checked = str(checks.get("head") or "")

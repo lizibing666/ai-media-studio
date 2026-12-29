@@ -38,11 +38,6 @@ fi
 rnd_mask_test_env
 export NO_COLOR=1
 
-if [[ -n "${RND_CHECKS_INJECT:-}" ]]; then
-  echo "拒绝：run-checks.sh 不接受 RND_CHECKS_INJECT。模拟结果必须标记 simulated，闸门会拒绝。" >&2
-  exit 2
-fi
-
 FINGERPRINT="$("$PY" -B "$ROOT/scripts/rnd/lib/checks.py" fingerprint)"
 RUN_ID="$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')-$$"
 RUN_DIR="$ROOT/tmp/rnd-logs/$RUN_ID"

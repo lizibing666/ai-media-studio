@@ -90,7 +90,8 @@ class Review(RepoCase):
         subprocess.run(["git", "-C", str(remote), "remote", "set-url", "origin", str(self.bare)], check=True, env=self.env)
         out = str(self.repo.parent / "review-result.json")
         self.run_script("record-review.sh", "export", "--task", "T-1", "--developer", "dev", "--reviewer", "rev",
-                        "--conclusion", "approved", "--fingerprint", self.fingerprint(), "--output", out, cwd=remote)
+                        "--conclusion", "approved", "--fingerprint", self.fingerprint(), "--output", out,
+                        "--no-push", cwd=remote)
         data = json.loads(Path(out).read_text())
         bad = self.repo.parent / "bad.json"
         bad.write_text(json.dumps(dict(data, fingerprint="sha256:" + "0" * 64)))

@@ -68,7 +68,7 @@ conftest.py 的夹具是按需的，部分测试使用默认数据库配置。Ho
 
 ## D-17 Cursor Cloud environment.json
 
-仓库 `.cursor/environment.json` 使用 `install` 调用 `scripts/rnd/cloud-bootstrap.sh`（venv、ffmpeg、docker.io、ACL）。任务状态以 `docs/rnd` 与 `origin/rnd-state` 为准；`tmp/` 重启后可能为空。流程见 `docs/rnd/LOOP.md`。
+仓库 `.cursor/environment.json` 使用 `install` 调用 `scripts/rnd/cloud-bootstrap.sh`（venv、ffmpeg、docker.io、ACL）。权威任务状态和授权以 `origin/rnd-state` 为准；`docs/rnd/TASK_LEDGER.md` 是镜像。`tmp/` 重启后可能为空。流程见 `docs/rnd/LOOP.md`。
 
 ## D-18 自动合并闸门授权（项目所有者）
 

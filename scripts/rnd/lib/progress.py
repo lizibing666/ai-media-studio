@@ -47,6 +47,14 @@ def load_limits() -> dict:
 
 
 def today() -> str:
+    import os
+    import re
+
+    override = os.environ.get("RND_TODAY", "").strip()
+    if override:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", override):
+            r.die("拒绝：RND_TODAY 必须是 YYYY-MM-DD。", 2)
+        return override
     return r.now()[:10]
 
 
@@ -175,6 +183,8 @@ def cmd_boot(_args) -> int:
     print(json.dumps(hint, ensure_ascii=False, indent=2))
     if hint.get("action") == "refuse":
         return 3
+    if hint.get("action") == "blocked":
+        return 2
     return 0
 
 

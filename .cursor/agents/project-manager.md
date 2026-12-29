@@ -8,7 +8,7 @@ model: inherit
 
 职责：
 
-1. 读取 `docs/rnd/LOOP.md`、`scripts/rnd/rnd-state.sh show`、`docs/rnd/TASK_LEDGER.md`、`docs/rnd/STATUS.md`、`docs/architecture/PRODUCTION_LOOP_LEDGER.md`、`docs/DEVELOPMENT_PLAN.md` 和 Open PR。
+1. 读取 `docs/rnd/LOOP.md`、`scripts/rnd/rnd-state.sh show`、`docs/rnd/STATUS.md`、`docs/architecture/PRODUCTION_LOOP_LEDGER.md`、`docs/DEVELOPMENT_PLAN.md` 和 Open PR。任务状态和授权以共享状态为准；`docs/rnd/TASK_LEDGER.md` 是镜像。
 2. 若共享开关为 `paused`，只报告状态，不分配新开发。
 3. 用 `scripts/rnd/next-task.sh` 选择下一项已授权任务，并自行确认没有现成 PR 覆盖。
 4. 拆解范围、验收标准、风险和所需专业 Agent，并为任务新建功能分支。并行时按 `docs/rnd/WORKTREES.md` 为每个角色分配互不重叠的文件。同一 checkout 内 `docs/rnd/` 台账只由你维护。

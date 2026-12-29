@@ -10,19 +10,19 @@
 
 ## 步骤
 
-1. **读状态。** `scripts/rnd/status.sh`；`scripts/rnd/bootstrap-from-git.sh`（只读 `rnd-state.sh show` 与 `progress.sh boot`）。开关不是 `running` 时停止自动推进。
-2. **选任务。** `scripts/rnd/dispatch.sh once`。它读取共享状态：有可续跑活动任务则返回要检出的分支和下一步；否则在日上限内调用 `next-task.sh`，并用台账中的真实编号查重 Open PR。`gh` 失败则拒绝。暂停时退出码 3。
+1. **读状态。** `scripts/rnd/status.sh`；`scripts/rnd/bootstrap-from-git.sh`（只读 `rnd-state.sh show` 与 `progress.sh boot`）。任务状态和授权以 `origin/rnd-state` 为准；`docs/rnd/TASK_LEDGER.md` 是镜像。共享状态不可读时 `status.sh` 报错退出。开关不是 `running` 时停止自动推进。`progress.sh boot` 在 `blocked` 时退出码非 0。
+2. **选任务。** `scripts/rnd/dispatch.sh once`。它读取共享状态：有可续跑活动任务则返回要检出的分支和下一步。否则先结清已合并 PR 并清空对应活动任务，这一步不消耗任务名额。然后再检查日上限。`max_tasks_per_day` 为 1，计入指纹，未经所有者重新授权不得改动。达到上限时返回 `deferred`，下一项保留到次日，不算失败。无任务时退出，下一次触发继续。并用共享任务编号查重 Open PR。`gh` 失败则拒绝。暂停时退出码 3。
 3. **打包准备。** `scripts/rnd/pack-review-zip.sh --prepare --task <编号>`。
-4. **建分支。** `git fetch origin main && git switch -c feat/<名称> origin/main`，或 `scripts/rnd/worktree-add.sh`。续跑时按 dispatch 给出的 `checkout` 检出已有分支。
+4. **建分支。** 在 `main` 已包含研发脚本的前提下：`git fetch origin main && git switch -c feat/<名称> origin/main`，或 `scripts/rnd/worktree-add.sh`。当前 `main` 缺少这些脚本，是因为 PR #8 尚未合并，不作为本闭环的阻断。续跑时按 dispatch 给出的 `checkout` 检出已有分支。
 5. **开工。** `scripts/rnd/ledger.sh task-status <编号> 进行中`；`scripts/rnd/progress.sh update --task <编号> --phase develop`。
 6. **提交。** 提交本任务的代码和流程文档。
-7. **检查。** `scripts/rnd/run-checks.sh --all`。失败则回到第 6 步。检查命令不接受模拟结果。若结果带 `simulated`，所有闸门拒绝。测试如需构造检查记录，在测试内部直接调用库函数，不走环境变量。`latest.json` 必须绑定当前 HEAD、分支和指纹。
+7. **检查。** `scripts/rnd/run-checks.sh --all`。失败则回到第 6 步。`latest.json` 必须包含 `run_id`、逐项结果、每份日志的 SHA256，且 `simulated` 为布尔 `false`。闸门、`delivery-report` 和审查打包都要求对应日志文件存在且哈希一致。缺少字段或类型不对则拒绝。`latest.json` 必须绑定当前 HEAD、分支和指纹。本地文件无法抵抗恶意伪造，这是流程约束。
 8. **回写状态。** `ledger.sh task-status <编号> 待审查`，再 `refresh-status` 和 `delivery-report --task <编号>`。状态和授权写入 `origin/rnd-state`，并镜像到任务台账。这两列不进入指纹。
 9. **推送与打包。** 提交豁免状态台账并推送，然后执行第 3 步的打包命令。
-10. **独立审查。** 见 `docs/rnd/CODEX_REVIEW.md`。审查者 `record-review.sh export`；开发侧 `record-review.sh import`。结论同时写入 `origin/rnd-state`。
+10. **独立审查。** 见 `docs/rnd/CODEX_REVIEW.md`。审查者使用 `record-review.sh export --no-push`（或 `--output-only`）只写本地结论文件，不推送共享状态。开发侧 `record-review.sh import` 写入 `origin/rnd-state`。`record` 或 `import` 失败时不得留下本地结论。`prepare-pr` 校验共享状态中的审查结论和开关模式。
 11. **整改。** 未通过回到第 6 步。通过后再次 `refresh-status` 和 `delivery-report`，只提交豁免状态文件并推送。
 12. **PR。** `scripts/rnd/pr-pipeline.sh create-or-update --task <编号>`。CI：`monitor-ci --pr <n>`，所有检查须完成；必需项 `rnd`/`backend`/`frontend` 须 SUCCESS；非必需项允许 skipped/neutral。合并：`merge-if-ready --task <编号>`（默认 dry-run，输出 `expected_head_sha`）。平台合并必须绑定该 SHA。仅 `running` 且 `--execute` 时由脚本调用合并。
-13. **收尾。** 合并后在当前功能分支执行 `ledger.sh task-status <编号> 已完成`，把完成状态写入共享状态。`dispatch.sh once` 先检查日上限，再识别已合并 PR、把共享任务标为已完成并清空活动任务。下一任务新建分支，回到第 1 步。
+13. **收尾。** 合并后在当前功能分支执行 `ledger.sh task-status <编号> 已完成`，把完成状态写入共享状态。`dispatch.sh once` 先识别已合并 PR、把共享任务标为已完成并清空活动任务，再检查日上限。达到上限时下一项保留到次日。下一任务新建分支，回到第 1 步。
 
 ## 阶段映射
 

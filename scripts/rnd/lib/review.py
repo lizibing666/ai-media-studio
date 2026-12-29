@@ -77,14 +77,14 @@ def check_identities(developer: str, reviewer: str) -> None:
 def store(root: Path, record: dict) -> None:
     import rnd_state  # noqa: E402
 
-    state = r.state_dir(root)
-    state.mkdir(parents=True, exist_ok=True)
-    r.write_json(record_path(root), record)
     if record.get("format") == FORMAT:
         def editor(shared, _review):
             return shared, dict(record)
 
         rnd_state.mutate(root, editor)
+    state = r.state_dir(root)
+    state.mkdir(parents=True, exist_ok=True)
+    r.write_json(record_path(root), record)
     with (state / "review-history.jsonl").open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -121,7 +121,8 @@ def cmd_record(args) -> int:
         if root in resolved.parents and (root / "tmp") not in resolved.parents:
             r.die("拒绝：结论文件请写到 tmp/ 或仓库之外。", 2)
         r.write_json(out, record)
-        store(root, record)
+        if not getattr(args, "no_push", False) and not getattr(args, "output_only", False):
+            store(root, record)
         print(f"exported: {out}")
     else:
         store(root, record)
@@ -222,12 +223,28 @@ def prepare_pr(argv: list[str]) -> int:
     root = r.ROOT
     current = r.fingerprint(root)
     problems = []
+    import rnd_state  # noqa: E402
+
+    shared = rnd_state.load_state(root)
+    mode = (shared.get("control") or {}).get("mode")
+    if mode != "running":
+        problems.append(f"共享开关为 {mode}，不能准备 PR")
     if _dirty_outside_ledgers(root):
         problems.append("工作区有未提交改动")
     checks = r.read_json(r.log_dir(root) / "latest.json")
     problems += r.check_gate_problems(checks, root, current)
     review = r.read_json(record_path(root))
     problems += validate(review, current, args.task, root)
+    shared_review = shared.get("review")
+    if not isinstance(shared_review, dict):
+        problems.append("共享状态中没有审查结论")
+    else:
+        problems += validate(shared_review, current, args.task, root)
+        if isinstance(review, dict):
+            for key in ("task", "developer", "reviewer", "conclusion", "fingerprint", "head"):
+                if review.get(key) != shared_review.get(key):
+                    problems.append("本地审查结论与共享状态不一致")
+                    break
     if problems:
         for p in problems:
             print(f"blocked: {p}", file=sys.stderr)
@@ -285,6 +302,8 @@ def main(argv: list[str]) -> int:
     exp.add_argument("--fingerprint", required=True)
     exp.add_argument("--notes", default="")
     exp.add_argument("--output", required=True)
+    exp.add_argument("--no-push", action="store_true")
+    exp.add_argument("--output-only", action="store_true")
     imp = sub.add_parser("import")
     imp.add_argument("file")
     imp.add_argument("--task")

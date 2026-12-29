@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Print repository and R&D ledger status. Does not read .env.
+# Print repository and shared R&D status. Does not read .env.
 
 set -euo pipefail
 
@@ -13,8 +13,11 @@ echo "head: $(git -C "$ROOT" rev-parse HEAD)"
 echo
 git -C "$ROOT" status --short --branch
 echo
-echo "=== CONTROL (shared rnd-state) ==="
-bash "$ROOT/scripts/rnd/rnd-state.sh" show || true
+echo "=== CONTROL AND TASKS (shared rnd-state) ==="
+if ! bash "$ROOT/scripts/rnd/rnd-state.sh" show; then
+  echo "拒绝：共享状态不可读。" >&2
+  exit 2
+fi
 echo
 if [[ -f "$ROOT/docs/rnd/CONTROL.md" ]]; then
   echo "=== CONTROL.md (notes) ==="
@@ -22,7 +25,7 @@ if [[ -f "$ROOT/docs/rnd/CONTROL.md" ]]; then
   echo
 fi
 if [[ -f "$ROOT/docs/rnd/TASK_LEDGER.md" ]]; then
-  echo "=== TASK_LEDGER (head) ==="
+  echo "=== TASK_LEDGER.md (mirror, not authoritative) ==="
   sed -n '1,60p' "$ROOT/docs/rnd/TASK_LEDGER.md"
 fi
 echo

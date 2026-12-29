@@ -15,10 +15,12 @@
 身份：优先设置 RND_AGENT_ID。未设置时使用 Cloud Agent 会话标识 CURSOR_CONVERSATION_ID。两者都不存在则停止调度，不要使用共享默认身份。
 
 1. Linux：scripts/rnd/cloud-bootstrap.sh；然后 bootstrap-from-git.sh 与 progress.sh boot。
-2. 若 boot 为 refuse/blocked：停止。不要 dispatch、不要合并、不要写 rnd-state。
+2. 若 boot 为 refuse/blocked：停止本轮。blocked 时 boot 退出码非 0。不要 dispatch、不要合并、不要写 rnd-state。
 3. 若开关为 running：scripts/rnd/dispatch.sh once。
    - action=resume：按返回的 checkout 检出并推送功能分支，再按 LOOP 阶段映射继续。
    - action=next：按 LOOP 从第 3 步开始，为返回的任务新建并推送功能分支。
+   - action=deferred、none，或本日已达上限：本轮正常结束。下一项保留到次日，不算失败。下一次触发必须能接着做。
+   - 结清已合并 PR 和活动任务发生在上限检查之前，不消耗任务名额。
 4. 进度用 progress.sh update 写入 origin/rnd-state。不要改受跟踪的进度镜像文件。
 5. PR：用 Cursor 平台 PR 管理工具创建或更新。合并前必须先运行
    scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号>
