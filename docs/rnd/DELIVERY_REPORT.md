@@ -11,7 +11,7 @@
 - `record` / `import` 失败时不留下本地结论。`prepare-pr` 校验共享审查结论和开关。
 - 审查者使用 `record-review.sh export --no-push`。
 - LOOP 第 4 步在 `main` 已包含研发脚本后成立（PR #8 已合入）。
-- `init-paused` 可在远程分支不存在时创建 `paused` 的 `origin/rnd-state`；真实 GitHub 上的创建属于验收步骤，不等于本自检已执行。
+- `init-paused` 可在远程分支不存在时创建 `paused` 的 `origin/rnd-state`。PR #9 合入后，已在真实 GitHub 执行 paused 初始化：状态提交 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，模式保持 `paused`，产品研发未启动。本交付报告仍是开发自检记录，不是独立审查。
 
 ## 已验证（开发自测）
 
