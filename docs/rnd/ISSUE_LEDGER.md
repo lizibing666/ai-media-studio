@@ -6,7 +6,7 @@
 | --- | --- | --- | --- | --- |
 | ISS-01 | P1 | 已关闭 | 建设开始时本云环境没有 Docker，且多数后端测试需要 `DATABASE_URL` 和已初始化的 local 工作区。 | 已增加 scripts/rnd/with-isolated-test-db.sh。未连接工作室 5432。本轮结果见 DELIVERY_REPORT.md。 |
 | ISS-02 | P1 | 开放 | 当前 Cloud Agent 不能创建或改写 Cursor Automations，只能读取已有自动化元数据。 | 已记录三份现有自动化。新的定时闭环需项目所有者在 Automations 页面确认。 |
-| ISS-03 | P1 | 开放 | DeepSeek Codex 独立审查通道未接入当前 Worker 模型列表。 | 审查包已包含完整过滤源码快照和 CODEX_REVIEW_INSTRUCTIONS.md。自动上传通道未实现。Codex 审查完成前，不得把其他模型结果写成 Codex 审查。 |
+| ISS-03 | P1 | 开放 | DeepSeek Codex 独立审查通道未接入当前 Worker 模型列表。 | invoke-ai-review.sh 默认关闭，仅校验进程环境中的 AI_*；真实 HTTP 未实现。主路径仍是审查包。 |
 | ISS-04 | P2 | 开放 | 仓库原先没有 GitHub Actions。 | 已新增 rnd-checks 工作流，含 rnd、backend、frontend。是否设为合并必需项由项目所有者决定。 |
 | ISS-05 | P2 | 开放 | `docs/architecture/PRODUCTION_LOOP_LEDGER.md` 仍写着配音分支未合并。 | 以 `main` 上 `bcd52c0` 已合并 PR #5 为准。产品台账需后续单独修订，避免和本研发体系 PR 混在一起扩大范围。 |
 | ISS-06 | P1 | 已关闭 | PR #7 后端 CI 失败：GitHub runner 没有 `ffmpeg`，42 个配音用例在准备测试音频时出错。前端 CI 已通过。 | ea3fb76 在后端 CI 安装 ffmpeg，该提交的后端 CI 已通过。整改后 run-checks.sh 还会预先检查 ffmpeg 和 ffprobe。 |
@@ -29,4 +29,4 @@
 | ISS-23 | P3 | 开放 | Hook 的分支跟踪状态在整条命令中共用，跨 worktree 或切换失败的组合命令可能误判当前分支。 | 后续按仓库根目录记录并只信任成功的切换。 |
 | ISS-24 | P3 | 开放 | main 的上游被改写后，部分只快进同步写法仍会放行；功能分支上的只快进合并接受任意目标。 | 后续统一核对上游为 origin/<当前分支>。 |
 | ISS-25 | P3 | 开放 | worktree 同步 origin/main 后，所有权检查会把上游文件误报为越权修改。 | 后续改为相对最新 main 计算改动。 |
-| ISS-26 | P3 | 开放 | 闭环细节未写全：隔离库示例不产出指纹，仅在功能分支恢复开关会被新分支重置，合并后标记已完成未指明分支。 | 后续补充到 code-reviewer 说明和 LOOP.md。 |
+| ISS-26 | P3 | 已关闭 | 闭环细节未写全：隔离库示例不产出指纹，仅在功能分支恢复开关会被新分支重置，合并后标记已完成未指明分支。 | LOOP.md 已写明共享开关、功能分支收尾和检查指纹。 |

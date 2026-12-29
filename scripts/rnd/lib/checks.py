@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -61,6 +62,33 @@ def summary_line(text: str) -> str:
     return ""
 
 
+def write_fixture(root: Path, *, result: str = "PASS", scope: str = "all", simulated: object = False,
+                  run_id: str = "run1", log_name: str = "rnd.txt", log_text: str = "Ran 1 test\n") -> dict:
+    """Write a latest.json plus log for unit tests. Gates still verify hashes. Not used by E2E PASS."""
+    run = r.log_dir(root) / run_id
+    run.mkdir(parents=True, exist_ok=True)
+    log_path = run / log_name
+    log_path.write_text(log_text, encoding="utf-8")
+    digest = hashlib.sha256(log_path.read_bytes()).hexdigest()
+    data = {
+        "run_id": run_id,
+        "finished_at": r.now(),
+        "scope": scope,
+        "result": result,
+        "branch": r.branch(root),
+        "head": r.head_sha(root),
+        "fingerprint": r.fingerprint(root),
+        "simulated": simulated,
+        "checks": [{
+            "name": "rnd", "status": result, "exit_code": 0 if result == "PASS" else 1,
+            "log": log_name, "log_sha256": digest, "detail": "", "summary": "fixture", "failures": [],
+        }],
+        "failures": [] if result == "PASS" else [{"check": "rnd", "status": "FAIL", "items": ["tests/a.py::t"]}],
+    }
+    r.write_json(r.log_dir(root) / "latest.json", data)
+    return data
+
+
 def main(argv: list[str]) -> int:
     root = r.ROOT
     cmd = argv[0]
@@ -76,7 +104,9 @@ def main(argv: list[str]) -> int:
         name, status, code, logname, detail = (line.split("\t") + [""] * 5)[:5]
         entry = {"name": name, "status": status, "exit_code": int(code), "log": logname or None, "detail": detail, "failures": []}
         if logname and (run / logname).is_file():
-            text = (run / logname).read_text(encoding="utf-8", errors="replace")
+            raw = (run / logname).read_bytes()
+            entry["log_sha256"] = hashlib.sha256(raw).hexdigest()
+            text = raw.decode("utf-8", errors="replace")
             entry["summary"] = summary_line(text)
             if status != "PASS":
                 entry["failures"] = failures(text)
@@ -94,6 +124,7 @@ def main(argv: list[str]) -> int:
         "branch": r.branch(root),
         "head": r.head_sha(root),
         "fingerprint": after,
+        "simulated": False,
         "tree_changed_during_run": before != after,
         "checks": checks,
         "failures": [

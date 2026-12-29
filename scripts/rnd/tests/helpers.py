@@ -29,13 +29,23 @@ class RepoCase(unittest.TestCase):
         shutil.copytree(ROOT / "docs" / "rnd", self.repo / "docs" / "rnd")
         (self.repo / ".gitignore").write_text("tmp/\n__pycache__/\n")
         (self.repo / "README.md").write_text("hello\n")
+        smoke = self.repo / "scripts" / "rnd" / "tests"
+        smoke.mkdir(parents=True)
+        (smoke / "test_smoke.py").write_text(
+            "import unittest\n\nclass Smoke(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n",
+            encoding="utf-8",
+        )
         self.env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
                         GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
-        for key in ("RND_REVIEW_NAME", "RND_REVIEW_NOTE", "RND_TASK_ID"):
+        for key in ("RND_REVIEW_NAME", "RND_REVIEW_NOTE", "RND_TASK_ID", "RND_CHECKS_INJECT", "RND_TODAY"):
             self.env.pop(key, None)
+        self.env["RND_AGENT_ID"] = "test-agent"
         self.git("init", "-q", "-b", "main")
         self.commit("init")
+        self.bare = base / "origin.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.repo), str(self.bare)], check=True, env=self.env)
+        self.git("remote", "add", "origin", str(self.bare))
         self.git("switch", "-q", "-c", "feat/work")
 
     def tearDown(self):
@@ -70,11 +80,11 @@ class RepoCase(unittest.TestCase):
     def fingerprint(self):
         return self.run_script("record-review.sh", "fingerprint").stdout.strip()
 
-    def fake_checks(self, result="PASS", scope="all", run_id="run1"):
-        import json
-        data = {"run_id": run_id, "finished_at": "now", "scope": scope, "result": result,
-                "head": "abc", "fingerprint": self.fingerprint(),
-                "checks": [{"name": "backend", "status": result, "summary": "3 passed", "failures": []}],
-                "failures": [] if result == "PASS" else [{"check": "backend", "status": "FAIL", "items": ["tests/a.py::t"]}]}
-        self.write("tmp/rnd-logs/latest.json", json.dumps(data))
-        self.write(f"tmp/rnd-logs/{run_id}/backend.txt", "3 passed\n")
+    def resume_control(self, note="owner resume for tests 2026"):
+        self.run_script("set-control.sh", "resume", "--owner-authorization", note)
+
+    def fake_checks(self, result="PASS", scope="all", run_id="run1", simulated=False):
+        import sys
+        sys.path.insert(0, str(self.repo / "scripts" / "rnd" / "lib"))
+        import checks
+        checks.write_fixture(self.repo, result=result, scope=scope, simulated=simulated, run_id=run_id)

@@ -28,10 +28,12 @@ def record_path(root: Path) -> Path:
     return r.state_dir(root) / "review.json"
 
 
-def validate(record: object, current: str, task: str | None = None) -> list[str]:
+def validate(record: object, current: str, task: str | None = None, root: Path | None = None) -> list[str]:
     if not isinstance(record, dict):
         return ["缺少独立审查记录"]
     problems = []
+    if not str(record.get("task") or "").strip():
+        problems.append("审查记录缺少任务编号")
     if task is not None and record.get("task") != task:
         problems.append("审查记录的任务编号与本次不一致")
     devs = identities(str(record.get("developer", "")))
@@ -46,6 +48,16 @@ def validate(record: object, current: str, task: str | None = None) -> list[str]
         problems.append(f"独立审查结论不是 approved：{record.get('conclusion')}")
     if record.get("fingerprint") != current:
         problems.append("代码在审查后已改动，审查失效")
+    reviewed = str(record.get("head") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", reviewed):
+        problems.append("审查记录缺少被审提交")
+    if root is not None and re.fullmatch(r"[0-9a-f]{40}", reviewed):
+        local = r.head_sha(root)
+        if not r.is_exempt_only_descendant(root, reviewed, local):
+            problems.append("当前 HEAD 必须等于被审提交，或处于只修改豁免文件的后代")
+        commit_fp = r.commit_fingerprint(root, reviewed)
+        if commit_fp != record.get("fingerprint"):
+            problems.append("按被审提交复算的指纹与审查记录不一致")
     return problems
 
 
@@ -63,6 +75,13 @@ def check_identities(developer: str, reviewer: str) -> None:
 
 
 def store(root: Path, record: dict) -> None:
+    import rnd_state  # noqa: E402
+
+    if record.get("format") == FORMAT:
+        def editor(shared, _review):
+            return shared, dict(record)
+
+        rnd_state.mutate(root, editor)
     state = r.state_dir(root)
     state.mkdir(parents=True, exist_ok=True)
     r.write_json(record_path(root), record)
@@ -102,6 +121,8 @@ def cmd_record(args) -> int:
         if root in resolved.parents and (root / "tmp") not in resolved.parents:
             r.die("拒绝：结论文件请写到 tmp/ 或仓库之外。", 2)
         r.write_json(out, record)
+        if not getattr(args, "no_push", False) and not getattr(args, "output_only", False):
+            store(root, record)
         print(f"exported: {out}")
     else:
         store(root, record)
@@ -129,8 +150,8 @@ def cmd_import(args) -> int:
         r.die("拒绝：被审提交 SHA 无效。", 2)
     if r.commit_fingerprint(root, head) != fields["fingerprint"]:
         r.die("拒绝：按被审提交复算的指纹与结论文件不一致，或本地没有该提交。", 2)
-    if subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", head, "HEAD"]).returncode != 0:
-        r.die("拒绝：被审提交不在当前分支历史中。", 2)
+    if not r.is_exempt_only_descendant(root, head, r.head_sha(root)):
+        r.die("拒绝：本地 HEAD 必须等于被审提交，或处于只修改豁免文件的后代。", 2)
     if r.fingerprint(root) != fields["fingerprint"]:
         r.die("拒绝：当前代码树在被审提交之后已改动。", 2)
     raw = source.read_bytes()
@@ -150,7 +171,7 @@ def cmd_import(args) -> int:
 def cmd_verify(_args) -> int:
     root = r.ROOT
     current = r.fingerprint(root)
-    problems = validate(r.read_json(record_path(root)), current)
+    problems = validate(r.read_json(record_path(root)), current, root=root)
     print(f"fingerprint: {current}")
     if problems:
         for p in problems:
@@ -183,6 +204,17 @@ def open_prs(root: Path, source: str | None) -> list[dict]:
     return data
 
 
+def _dirty_outside_ledgers(root: Path) -> bool:
+    for line in r.git_text(root, "status", "--porcelain").splitlines():
+        if not line.strip():
+            continue
+        raw = line[3:].strip()
+        for path in (p.strip() for p in raw.split(" -> ")):
+            if path not in r.STATUS_LEDGERS:
+                return True
+    return False
+
+
 def prepare_pr(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="scripts/rnd/prepare-pr.sh")
     parser.add_argument("--task", required=True)
@@ -191,20 +223,28 @@ def prepare_pr(argv: list[str]) -> int:
     root = r.ROOT
     current = r.fingerprint(root)
     problems = []
-    if r.git_text(root, "status", "--porcelain").strip():
+    import rnd_state  # noqa: E402
+
+    shared = rnd_state.load_state(root)
+    mode = (shared.get("control") or {}).get("mode")
+    if mode != "running":
+        problems.append(f"共享开关为 {mode}，不能准备 PR")
+    if _dirty_outside_ledgers(root):
         problems.append("工作区有未提交改动")
     checks = r.read_json(r.log_dir(root) / "latest.json")
-    if not isinstance(checks, dict):
-        problems.append("缺少检查结果")
-    else:
-        if checks.get("result") != "PASS":
-            problems.append("最近一轮检查未通过")
-        if checks.get("scope") != "all":
-            problems.append("最近一轮检查不是全量 --all")
-        if checks.get("fingerprint") != current:
-            problems.append("检查结果与当前代码树指纹不一致")
+    problems += r.check_gate_problems(checks, root, current)
     review = r.read_json(record_path(root))
-    problems += validate(review, current, args.task)
+    problems += validate(review, current, args.task, root)
+    shared_review = shared.get("review")
+    if not isinstance(shared_review, dict):
+        problems.append("共享状态中没有审查结论")
+    else:
+        problems += validate(shared_review, current, args.task, root)
+        if isinstance(review, dict):
+            for key in ("task", "developer", "reviewer", "conclusion", "fingerprint", "head"):
+                if review.get(key) != shared_review.get(key):
+                    problems.append("本地审查结论与共享状态不一致")
+                    break
     if problems:
         for p in problems:
             print(f"blocked: {p}", file=sys.stderr)
@@ -262,6 +302,8 @@ def main(argv: list[str]) -> int:
     exp.add_argument("--fingerprint", required=True)
     exp.add_argument("--notes", default="")
     exp.add_argument("--output", required=True)
+    exp.add_argument("--no-push", action="store_true")
+    exp.add_argument("--output-only", action="store_true")
     imp = sub.add_parser("import")
     imp.add_argument("file")
     imp.add_argument("--task")

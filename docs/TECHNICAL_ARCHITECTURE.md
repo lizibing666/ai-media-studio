@@ -13,6 +13,18 @@
 
 macOS 自带 Python 3.9.6 只保留给系统，项目不使用、不修改。
 
+### Cursor Cloud Agents（Ubuntu）
+
+Mac 关机后，自主研发在 **Cursor Cloud Agents** 上继续。仓库用 `.cursor/environment.json` 声明云端环境，与 macOS 本机并行，不替代本机 `.env` 和产品库。
+
+| 阶段 | 配置 | 作用 |
+| --- | --- | --- |
+| 安装 | `install` | `scripts/rnd/cloud-bootstrap.sh`：安装 `python3.12-venv`、`ffmpeg`、`docker.io`、`acl`，配置 Docker 组与 socket ACL，并运行 `setup-worktree.sh`。不复制 `.env`，不迁移正式 PostgreSQL |
+
+后端 pytest **必须**经 `scripts/rnd/run-checks.sh --backend` 或 `scripts/rnd/with-isolated-test-db.sh`：脚本在随机本机高端口拉起一次性 `postgres:16.16-alpine3.25` 容器，执行 `alembic upgrade head` 与 `app.cli.init_workspace`，再跑测试，退出时删除容器。不在 `install` 里启动长期数据库。
+
+任务说明镜像在 Git 中的 `docs/rnd/TASK_LEDGER.md`。权威控制开关、任务状态与授权、活动任务、租约和审查结论在 orphan 分支 `rnd-state`（只含 `state.json`），由脚本普通推送更新。`tmp/rnd-state/`、`tmp/rnd-logs/` 在 Agent 重启后可能为空，开工前运行 `scripts/rnd/bootstrap-from-git.sh`。细则见 `docs/rnd/CLOUD_AGENT.md` 与 `docs/rnd/LOOP.md`。
+
 ## 组件
 
 ```text

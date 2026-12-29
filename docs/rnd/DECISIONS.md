@@ -12,11 +12,11 @@ worktree 安装依赖，但不复制密钥文件。需要本地密钥的人工�
 
 ## D-03 默认暂停自动研发
 
-体系落地不等于已经获得连续开发授权。字幕、成片、真实付费验收和正式库迁移仍要项目所有者批准。因此 `CONTROL.md` 默认为 `paused`。
+体系落地不等于已经获得连续开发授权。字幕、成片、真实付费验收和正式库迁移仍要项目所有者批准。因此共享开关默认为 `paused`。`docs/rnd/CONTROL.md` 只保留说明，权威状态在 `origin/rnd-state`。
 
-## D-04 不自动合并
+## D-04 不自动合并（已被 D-18 取代）
 
-PR 可以创建和更新。合并只由项目所有者执行。
+历史决定：PR 可以创建和更新，合并只由项目所有者执行。现行规则见 D-18 与 `docs/rnd/LOOP.md`。
 
 ## D-05 审查包不进 Git
 
@@ -32,7 +32,7 @@ Hook 判定放在 scripts/rnd/lib/hook_policy.py，只识别命令文本。不�
 
 ## D-08 审查记录与检查结果绑定代码树指纹
 
-审查记录存于被忽略的 tmp/rnd-state/，避免登记本身改变指纹。身份由调用方自报，闸门只约束流程。
+审查记录存于被忽略的 tmp/rnd-state/，并写入共享分支 rnd-state。身份由调用方自报，闸门只约束流程。
 
 ## D-09 审查包包含过滤后的完整源码快照
 
@@ -52,7 +52,7 @@ Skills 保留 rnd-* 名称供流程自动发现，Commands 改用动词开头的
 
 ## D-13 状态台账不计入审查指纹
 
-docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md 排除出指纹，使检查结果和审查结论可以回写而不失效。代价是这四份文件在审查后的改动不受指纹保护，任务授权列也可能在审查后被修改。流程说明集中到 docs/rnd/LOOP.md，CONTROL.md、DECISIONS.md、规则、脚本和其他流程说明仍计入指纹。
+docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md 排除出树哈希，使检查结果和审查结论可以回写而不失效。任务状态列和授权列都不进入指纹。权威任务状态和授权在 origin/rnd-state。流程说明集中到 docs/rnd/LOOP.md。
 
 ## D-14 远程审查通过可携带结论文件回传
 
@@ -60,8 +60,18 @@ docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md 排�
 
 ## D-15 允许只快进更新和向功能分支合并 origin/main
 
-用于同步 main 和解决冲突。仍禁止合并进 main、rebase 和 force push。
+用于同步 main 和解决冲突。仍禁止在本地把其他分支合并进 main、禁止 rebase 和 force push。把功能分支合入 main 只通过 PR 闸门，见 D-18。
 
 ## D-16 后端 pytest 只能经隔离库脚本运行
 
 conftest.py 的夹具是按需的，部分测试使用默认数据库配置。Hook 拒绝直接运行 pytest，CI 通过 scripts/rnd/run-checks.sh --backend 运行。
+
+## D-17 Cursor Cloud environment.json
+
+仓库 `.cursor/environment.json` 使用 `install` 调用 `scripts/rnd/cloud-bootstrap.sh`（venv、ffmpeg、docker.io、ACL）。权威任务状态和授权以 `origin/rnd-state` 为准；`docs/rnd/TASK_LEDGER.md` 是镜像。`tmp/` 重启后可能为空。流程见 `docs/rnd/LOOP.md`。
+
+## D-18 自动合并闸门授权（项目所有者）
+
+- **时间**：2026-12-29 14:20 Asia/Shanghai
+- **授权**：在共享开关为 `running`、独立审查 `approved`、`run-checks.sh --all` PASS、全部 CI 完成且必需项 SUCCESS、且 `merge-if-ready --task <编号>` dry-run 通过时，允许 Cloud Agent 通过平台 PR 管理工具合并，并把合并绑定到闸门输出的 `expected_head_sha`。`paused` 时一律拒绝合并。
+- **边界**：不自动合并未授权任务；任务授权以共享状态为准；共享调度状态只存在 orphan 分支 `rnd-state`。平台合并必须绑定闸门输出的 `expected_head_sha`。本 PR 合并后共享开关必须保持 `paused`。

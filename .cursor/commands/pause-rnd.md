@@ -7,7 +7,7 @@
 ## 步骤
 
 1. 运行 `scripts/rnd/set-control.sh pause "<原因>"`。
-2. 读取 `docs/rnd/CONTROL.md`，确认 `mode: paused`。
+2. 运行 `scripts/rnd/rnd-state.sh show`，确认共享开关为 `paused`。
 3. 提醒项目所有者：Cursor Automations 需在 Automations 页面单独关闭。
 
 ## 失败处理

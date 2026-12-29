@@ -19,4 +19,4 @@ scripts/rnd/set-control.sh resume --owner-authorization "所有者、时间和�
 
 授权说明由调用方自报，脚本无法验证真人身份。不得编造授权说明。
 
-`CONTROL.md` 只对当前 checkout 生效，并行 checkout 需分别设置。仓库开关不能关闭 Cursor Automations。定时任务要在 Automations 页面单独关闭或打开。
+权威开关在 `origin/rnd-state`。`CONTROL.md` 只保留说明。仓库开关不能关闭 Cursor Automations。定时任务要在 Automations 页面单独关闭或打开。

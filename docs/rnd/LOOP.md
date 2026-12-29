@@ -1,30 +1,50 @@
 # 研发闭环顺序
 
-修订：2026-12-29。本文是闭环顺序的唯一依据，其他说明与本文冲突时以本文为准。
+修订：2026-12-29。本文是闭环顺序的唯一依据。其他说明只引用本文。
+
+权威控制开关、任务状态和授权在 `origin/rnd-state` 的 `state.json`。`docs/rnd/CONTROL.md` 只保留说明。`docs/rnd/TASK_LEDGER.md` 是说明和镜像，调度与合并结清以共享状态为准。共享分支不存在时，开关视为 `paused`。首次创建只能由带所有者授权说明的 `set-control.sh resume` 触发，创建后的初始模式是 `running`。其他写入在分支不存在时拒绝。
+
+`paused` 时：`dispatch.sh once`、`progress.sh update`、`next-task.sh`、`pr-pipeline.sh create-or-update`、`merge-if-ready` 一律拒绝，且不写共享状态。`record-review.sh export` 与 `import` 在 `paused` 时允许，便于审查收尾，但共享分支必须已经存在。
+
+调度和进度写入要求 Agent 身份：优先 `RND_AGENT_ID`；未设置时使用 Cloud Agent 环境中的 `CURSOR_CONVERSATION_ID`；两者都不存在则拒绝，不退回到共享默认身份。
 
 ## 步骤
 
-1. **读状态。** 运行 `scripts/rnd/status.sh`。`docs/rnd/CONTROL.md` 不是 `running` 时停止。
-2. **选任务。** 运行 `scripts/rnd/next-task.sh`。它只返回状态为 `未开始`、授权为 `已授权` 的第一项任务：暂停时退出码 3，没有任务时退出码 4。它不检查 Open PR，需再用 `gh pr list --state open` 确认没有覆盖同一任务的 PR。
-3. **准备打包命令。** 运行 `scripts/rnd/pack-review-zip.sh --prepare --task <编号>`。
-4. **建分支。** 从最新 `origin/main` 为本任务新建功能分支：`git fetch origin main && git switch -c feat/<名称> origin/main`，或用 `scripts/rnd/worktree-add.sh`。并行时按 `docs/rnd/WORKTREES.md` 分配文件。
-5. **开工。** 建好分支后再运行 `scripts/rnd/ledger.sh task-status <编号> 进行中`，然后开发。新目录或新依赖先写入架构文档，决策写入 `docs/rnd/DECISIONS.md`。
-6. **提交。** 提交本任务的代码和流程文档改动。
-7. **检查。** 运行 `scripts/rnd/run-checks.sh --all`。失败时依据 `tmp/rnd-logs/latest.json` 修复，回到第 6 步。
-8. **回写状态。** `ledger.sh task-status <编号> 待审查`，再运行 `refresh-status` 和 `delivery-report --task <编号>`。
-9. **推送并打包。** 提交状态台账并推送被审提交，然后执行第 3 步的打包命令。
-10. **独立审查。** 未参与开发的审查者检出被审提交，复算指纹并导出结论文件，见 `docs/rnd/CODEX_REVIEW.md`。开发侧用 `scripts/rnd/record-review.sh import` 导入。
-11. **整改或登记结论。** 未通过则整改并回到第 6 步。通过后再次运行 `refresh-status` 和 `delivery-report`，把结论写回状态台账，提交并推送。
-12. **准备 PR。** 运行 `scripts/rnd/prepare-pr.sh --task <编号>`，按输出创建或更新 PR。不自动合并。
-13. **收尾与下一任务。** PR 由所有者合并后，再把任务标为 `已完成`。继续下一项时重新读取开关，回到第 1 步，并新建独立的功能分支，不在上一项未合并的分支上继续开发。
+1. **读状态。** `scripts/rnd/status.sh`；`scripts/rnd/bootstrap-from-git.sh`（只读 `rnd-state.sh show` 与 `progress.sh boot`）。任务状态和授权以 `origin/rnd-state` 为准；`docs/rnd/TASK_LEDGER.md` 是镜像。共享状态不可读时 `status.sh` 报错退出。开关不是 `running` 时停止自动推进。`progress.sh boot` 在 `blocked` 时退出码非 0。
+2. **选任务。** `scripts/rnd/dispatch.sh once`。它读取共享状态：有可续跑活动任务则返回要检出的分支和下一步。否则先结清已合并 PR 并清空对应活动任务，这一步不消耗任务名额。然后再检查日上限。`max_tasks_per_day` 为 1，计入指纹，未经所有者重新授权不得改动。达到上限时返回 `deferred`，下一项保留到次日，不算失败。无任务时退出，下一次触发继续。并用共享任务编号查重 Open PR。`gh` 失败则拒绝。暂停时退出码 3。
+3. **打包准备。** `scripts/rnd/pack-review-zip.sh --prepare --task <编号>`。
+4. **建分支。** 在 `main` 已包含研发脚本的前提下：`git fetch origin main && git switch -c feat/<名称> origin/main`，或 `scripts/rnd/worktree-add.sh`。当前 `main` 缺少这些脚本，是因为 PR #8 尚未合并，不作为本闭环的阻断。续跑时按 dispatch 给出的 `checkout` 检出已有分支。
+5. **开工。** `scripts/rnd/ledger.sh task-status <编号> 进行中`；`scripts/rnd/progress.sh update --task <编号> --phase develop`。
+6. **提交。** 提交本任务的代码和流程文档。
+7. **检查。** `scripts/rnd/run-checks.sh --all`。失败则回到第 6 步。`latest.json` 必须包含 `run_id`、逐项结果、每份日志的 SHA256，且 `simulated` 为布尔 `false`。闸门、`delivery-report` 和审查打包都要求对应日志文件存在且哈希一致。缺少字段或类型不对则拒绝。`latest.json` 必须绑定当前 HEAD、分支和指纹。本地文件无法抵抗恶意伪造，这是流程约束。
+8. **回写状态。** `ledger.sh task-status <编号> 待审查`，再 `refresh-status` 和 `delivery-report --task <编号>`。状态和授权写入 `origin/rnd-state`，并镜像到任务台账。这两列不进入指纹。
+9. **推送与打包。** 提交豁免状态台账并推送，然后执行第 3 步的打包命令。
+10. **独立审查。** 见 `docs/rnd/CODEX_REVIEW.md`。审查者使用 `record-review.sh export --no-push`（或 `--output-only`）只写本地结论文件，不推送共享状态。开发侧 `record-review.sh import` 写入 `origin/rnd-state`。`record` 或 `import` 失败时不得留下本地结论。`prepare-pr` 校验共享状态中的审查结论和开关模式。
+11. **整改。** 未通过回到第 6 步。通过后再次 `refresh-status` 和 `delivery-report`，只提交豁免状态文件并推送。
+12. **PR。** `scripts/rnd/pr-pipeline.sh create-or-update --task <编号>`。CI：`monitor-ci --pr <n>`，所有检查须完成；必需项 `rnd`/`backend`/`frontend` 须 SUCCESS；非必需项允许 skipped/neutral。合并：`merge-if-ready --task <编号>`（默认 dry-run，输出 `expected_head_sha`）。平台合并必须绑定该 SHA。仅 `running` 且 `--execute` 时由脚本调用合并。
+13. **收尾。** 合并后在当前功能分支执行 `ledger.sh task-status <编号> 已完成`，把完成状态写入共享状态。`dispatch.sh once` 先识别已合并 PR、把共享任务标为已完成并清空活动任务，再检查日上限。达到上限时下一项保留到次日。下一任务新建分支，回到第 1 步。
+
+## 阶段映射
+
+| phase | 下一步 |
+| --- | --- |
+| develop | 第 5–6 步 |
+| checks | 第 7 步 |
+| review | 第 8–11 步 |
+| pr | 第 12 步 |
 
 ## 指纹范围
 
-检查和审查使用同一代码树指纹。`docs/rnd/STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`、`ISSUE_LEDGER.md` 四份状态台账不计入指纹，其余文件（包括 `CONTROL.md`、`DECISIONS.md`、本文和其他流程说明）都计入。改动计入指纹的文件后，检查和审查都要重做。
+检查和审查共用代码树指纹。`STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`、`ISSUE_LEDGER.md` 不计入树哈希。任务状态列和授权列都不进入指纹。审查结论绑定 head、task、developer、reviewer 和 fingerprint。恢复共享结论时，本地 HEAD 必须等于该 head，或处于只修改豁免文件的后代。审查后允许只改这四份豁免文件的提交；闸门要求功能指纹与审查一致、当前 HEAD 是被审提交或其豁免后代、`commit_fingerprint(HEAD)` 一致，且该 HEAD 已推送。检查结果同样绑定 HEAD、分支和指纹。
 
 ## 分支同步
 
 - 更新当前分支到它自己的远端：`git pull --ff-only`，或 `git fetch origin` 后 `git merge --ff-only origin/<当前分支>`。
-- 让功能分支跟上 `main` 并解决冲突：`git fetch origin main` 后 `git merge origin/main`。放弃合并用 `git merge --abort`。
+- 让功能分支跟上 `main`：`git fetch origin main` 后 `git merge origin/main`。放弃合并用 `git merge --abort`。
 - 更新本地 `main`：在 `main` 上 `git pull --ff-only`。
-- 禁止把其他分支合并进 `main`、禁止 `git rebase`、禁止 force push。同步改动了计入指纹的文件后，需要重新检查和审查。
+- 共享状态：只更新 orphan 分支 `rnd-state`，普通 push，冲突则重新读取并重新应用。禁止 force push。
+- 禁止把其他分支合并进 `main`、禁止 `git rebase`、禁止 force push。
+
+## 恢复 running
+
+`scripts/rnd/set-control.sh resume --owner-authorization "<说明>"` 只要求有效的所有者授权说明，不依赖已有进行中任务。共享分支不存在时，只有这次 resume 可以创建它，并把开关设为 `running`。

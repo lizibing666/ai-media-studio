@@ -1,14 +1,16 @@
 # 研发体系交付报告
 
-修订：2026-12-29。这是第二轮整改的开发自检记录，并转录了独立审查者的结论。它不是最终验收。
+修订：2026-12-29。这是第四轮整改的开发自检记录。它不是最终验收。
 
 ## 本轮整改
 
-- 后端测试说明统一要求经 `scripts/rnd/run-checks.sh --backend` 或 `scripts/rnd/with-isolated-test-db.sh`，Hook 拒绝直接运行 pytest。
-- 闭环顺序统一到 `docs/rnd/LOOP.md`。四份状态台账不计入指纹，远程审查结论可以导出并在开发侧导入。
-- 允许只快进的更新和在功能分支上合并 `origin/main`，并修复命令替换内 heredoc 的解析。
-- 收紧若干 Hook 绕过写法，保留审查包可执行位，统一授权说明长度。
-- `ade02bc` 的 GitHub Actions 三个任务已通过。之后提交的结果以 PR 页面为准。
+- `latest.json` 必须包含 run id、逐项结果和每份日志的 SHA256。闸门、交付报告和审查打包都要求日志存在且哈希一致。`simulated` 必须是布尔 `false`。
+- 删除 `RND_CHECKS_INJECT`。端到端测试实际运行 `run-checks.sh --rnd`。本地文件无法抵抗恶意伪造，这是流程约束。
+- `max_tasks_per_day` 保持为 1，计入指纹。结清已合并任务发生在上限检查之前。达到上限时下一项保留到次日。
+- `status.sh` 先读共享状态；仓库台账标明为镜像。共享状态不可读时报错。
+- `record` / `import` 失败时不留下本地结论。`prepare-pr` 校验共享审查结论和开关。
+- 审查者使用 `record-review.sh export --no-push`。
+- LOOP 第 4 步在 `main` 已包含研发脚本后成立。当前 `main` 缺少脚本是因为 PR #8 尚未合并。
 
 ## 已验证（开发自测）
 
@@ -34,20 +36,20 @@
 <!-- rnd:auto:begin -->
 ## 自动生成的交付数据
 
-- 生成时间：2026-12-29 11:33:16 Asia/Shanghai
+- 生成时间：2026-12-29 16:17:12 Asia/Shanghai
 - 性质：开发自检记录。
-- 任务：RND-01 建设自主研发体系（待审查）
-- 独立审查：Cursor 独立审查者 `bc-872def09-efd6-5729-9744-913bf368d9ef` 对 `ade02bc` 结论为 approved，指纹与被审代码树一致。这不是 DeepSeek Codex 审查，也不是所有者最终验收。
+- 任务：RND-VERIFY 云端研发体系真实验证（待审查）
+- 独立审查：本工作区没有登记独立审查记录。
 
 ### 检查结果
 
-- 检查轮次：`20261229-113007-80422`（2026-12-29 11:33:13 Asia/Shanghai）
+- 检查轮次：`20261229-161331-145862`（2026-12-29 16:17:06 Asia/Shanghai）
 - 范围：`all`；结果：**PASS**
-- 检查时 HEAD：`c06587f50d563b72de6a53e2b75932971f614785`
-- 检查时指纹：`sha256:bcee381457a9f26f10a2a7264099e37189ce409ea47c05be0546cb5202b4202f`
-- rnd：PASS Ran 31 tests in 10.542s
+- 检查时 HEAD：`209f922e86cf2f589a8c5f885d4b1b9c9bdd1aeb`
+- 检查时指纹：`sha256:aaac42fb21fe500dee7cdec9b01d67e814e361085378a9d168e5a79d07a7eaad`
+- rnd：PASS Ran 77 tests in 28.763s
 - backend-prereq：PASS ffmpeg and ffprobe found
-- backend：PASS 543 passed, 1 warning in 155.40s (0:02:35)
+- backend：PASS 543 passed, 1 warning in 164.99s (0:02:44)
 - vitest：PASS Tests  111 passed (111)
 - typecheck：PASS
 - build：PASS
@@ -69,5 +71,4 @@
 - ISS-23（P3，开放）：Hook 的分支跟踪状态在整条命令中共用，跨 worktree 或切换失败的组合命令可能误判当前分支。
 - ISS-24（P3，开放）：main 的上游被改写后，部分只快进同步写法仍会放行；功能分支上的只快进合并接受任意目标。
 - ISS-25（P3，开放）：worktree 同步 origin/main 后，所有权检查会把上游文件误报为越权修改。
-- ISS-26（P3，开放）：闭环细节未写全：隔离库示例不产出指纹，仅在功能分支恢复开关会被新分支重置，合并后标记已完成未指明分支。
 <!-- rnd:auto:end -->

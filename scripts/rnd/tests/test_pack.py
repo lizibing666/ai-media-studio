@@ -70,6 +70,7 @@ class Pack(RepoCase):
         os.symlink("/etc/hostname", self.repo / "link.txt")
         self.write("src/app.py", "print('changed')\n")
         self.commit()
+        self.fake_checks()
         self.write("staged.pem", "stagedpem")
         self.git("add", "staged.pem")
         self.write("cover.png", "image-unstaged")
@@ -103,6 +104,7 @@ class Pack(RepoCase):
         self.git("switch", "-q", "-c", "feat/clean")
         self.write("conf.txt", "ok\n")
         self.commit()
+        self.fake_checks()
         res = self.pack(expect=2)
         self.assertIn("diffs/committed.diff", res.stderr)
         self.assertNotIn(secret_value(), res.stderr)
@@ -113,7 +115,7 @@ class Pack(RepoCase):
         self.fake_checks(run_id="new")
         with self.pack() as z:
             logs = sorted(n for n in z.namelist() if n.startswith("logs/"))
-            self.assertEqual(logs, ["logs/backend.txt", "logs/latest.json"])
+            self.assertEqual(logs, ["logs/latest.json", "logs/rnd.txt"])
             self.assertEqual(json.loads(z.read("logs/latest.json"))["run_id"], "new")
 
     def test_prepare(self):

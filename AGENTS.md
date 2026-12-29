@@ -4,14 +4,13 @@
 
 ## 每次开始
 
-1. 读 `docs/rnd/CONTROL.md`。`paused` 时不选新任务。
-2. 读 `docs/rnd/TASK_LEDGER.md`、`docs/rnd/STATUS.md` 和 `.cursor/rules/`。
+0. **Cursor Cloud（Linux）**：`scripts/rnd/cloud-bootstrap.sh`（幂等；Dashboard 未绑定 environment.json 时必跑）。
+1. 读 `docs/rnd/LOOP.md`。用 `scripts/rnd/rnd-state.sh show` 或 `scripts/rnd/status.sh` 读取共享开关和任务；`paused` 时不选新任务。调度前设置 `RND_AGENT_ID`，或使用 Cloud Agent 会话标识 `CURSOR_CONVERSATION_ID`。
+2. 任务状态和授权以 `origin/rnd-state` 为准。`docs/rnd/TASK_LEDGER.md` 是镜像。再读 `docs/rnd/STATUS.md` 和 `.cursor/rules/`。
 3. 先运行 `scripts/rnd/pack-review-zip.sh --prepare --task <任务编号>`，确认审查包流程可用并记下打包命令。
 4. 不读取 `.env`。
 
 ## 闭环
-
-读取状态 → 选择任务 → 新建功能分支 → 开发 → 提交 → 全量检查 → 回写状态台账 → 推送被审提交并打包 → 独立审查 → 导入结论并回写 → 创建或更新 PR → 为下一任务新建分支。
 
 完整顺序和分支同步方式见 `docs/rnd/LOOP.md`。整改时回到提交和检查步骤后重新送审。
 
@@ -42,6 +41,11 @@ scripts/rnd/record-review.sh import <结论文件>
 scripts/rnd/record-review.sh verify
 scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/python -m pytest -q tests/test_assets.py
 scripts/rnd/prepare-pr.sh --task <编号>
+scripts/rnd/pr-pipeline.sh monitor-ci --branch <分支>
+scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号>
+scripts/rnd/bootstrap-from-git.sh
+scripts/rnd/rnd-state.sh show
+scripts/rnd/invoke-ai-review.sh validate
 scripts/rnd/ledger.sh --help
 scripts/rnd/set-control.sh pause "原因"
 scripts/rnd/set-control.sh resume --owner-authorization "所有者授权说明"

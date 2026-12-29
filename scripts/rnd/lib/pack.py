@@ -94,7 +94,7 @@ CODEX_TEXT = """# 外部独立审查说明
 - 分支：{branch}
 - HEAD：{head}
 - merge-base：{base}
-- 代码树指纹：{fp}（不含状态台账 docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md）
+- 代码树指纹：{fp}（不含状态台账 docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md；任务状态列和授权列不进入指纹）
 - 任务：{task}
 
 ## 建议审查顺序
@@ -110,7 +110,8 @@ CODEX_TEXT = """# 外部独立审查说明
 1. 克隆仓库并检出 `meta/HEAD.txt` 中的提交，保持工作区干净。
 2. 运行 `scripts/rnd/record-review.sh fingerprint`，确认结果等于 `meta/FINGERPRINT.txt`。
 3. 导出可携带的结论文件：
-   `scripts/rnd/record-review.sh export --task {task} --developer <开发者> --reviewer <审查者> --conclusion <approved|changes_requested|rejected> --fingerprint <指纹> --output /tmp/review-result.json --notes <摘要>`
+   `scripts/rnd/record-review.sh export --task {task} --developer <开发者> --reviewer <审查者> --conclusion <approved|changes_requested|rejected> --fingerprint <指纹> --output /tmp/review-result.json --notes <摘要> --no-push`
+   审查者必须使用 `--no-push` 或 `--output-only`，只写本地文件，不推送共享状态。
 4. 把结论文件连同问题分级和复现证据交回开发侧。
 5. 开发侧运行 `scripts/rnd/record-review.sh import /tmp/review-result.json --task {task}`。导入时会按被审提交复算并核对指纹。
 
@@ -166,6 +167,10 @@ def main(argv: list[str]) -> int:
         r.die("审查包名称只能包含字母、数字、点、下划线和连字符。")
     out.mkdir(parents=True, exist_ok=True)
     fp = r.fingerprint(root)
+    checks = r.read_json(r.log_dir(root) / "latest.json")
+    problems = r.check_record_integrity(checks, root)
+    if problems:
+        r.die("拒绝：" + "；".join(problems), 2)
     stage = Path(tempfile.mkdtemp(prefix="rnd-review."))
     try:
         for d in ("repo", "meta", "diffs", "logs"):

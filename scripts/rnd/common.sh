@@ -69,6 +69,20 @@ rnd_extend_path() {
   fi
 }
 
+# Prefer plain docker; on Cursor Cloud the agent user may need sudo for the socket.
+rnd_docker() {
+  if docker info >/dev/null 2>&1; then
+    docker "$@"
+    return $?
+  fi
+  if command -v sudo >/dev/null 2>&1 && sudo docker info >/dev/null 2>&1; then
+    sudo docker "$@"
+    return $?
+  fi
+  echo "docker is required but not usable (socket permission or daemon down)" >&2
+  return 1
+}
+
 # Run a module from scripts/rnd/lib with Python 3.12.
 rnd_lib() {
   local module="$1" py root
