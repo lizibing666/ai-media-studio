@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "control": {
+    "mode": "paused",
+    "updated": "2026-12-29 16:55:51 Asia/Shanghai",
+    "last_reason": "AMS-19 验收初始化",
+    "owner_authorization": "项目所有者 2026-12-29 授权：合并 PR #9 后仅创建 paused 共享状态，不启用研发"
+  },
+  "active": null,
+  "day": "",
+  "tasks_started_today": 0,
+  "usage": {
+    "day": "",
+    "calls": 0,
+    "spent_usd": 0.0
+  },
+  "review": null,
+  "tasks": {
+    "RND-01": {
+      "id": "RND-01",
+      "title": "建设自主研发体系",
+      "priority": "P0",
+      "status": "已完成",
+      "auth": "已授权",
+      "note": "独立审查已对 ade02bc 给出 approved，等待项目所有者决定是否合并 PR #7。"
+    },
+    "RND-02": {
+      "id": "RND-02",
+      "title": "为本体系 PR 安排独立复审",
+      "priority": "P0",
+      "status": "已完成",
+      "auth": "指派审查",
+      "note": "bc-872def09-efd6-5729-9744-913bf368d9ef 完成复审并导出结论文件，开发侧已导入。性质为 Cursor 独立审查。"
+    },
+    "P-03-SUB": {
+      "id": "P-03-SUB",
+      "title": "字幕生成和字幕管理",
+      "priority": "P1",
+      "status": "待授权",
+      "auth": "未授权",
+      "note": "产品下一批。需要项目所有者确认后才能开工。"
+    },
+    "P-03-FFMPEG": {
+      "id": "P-03-FFMPEG",
+      "title": "审核通过的图片、配音和字幕进入 FFmpeg 成片",
+      "priority": "P1",
+      "status": "待授权",
+      "auth": "未授权",
+      "note": "依赖字幕。不得把任务 `ready` 或配音完成写成成片成功。"
+    },
+    "P-02-PAID-IMAGE": {
+      "id": "P-02-PAID-IMAGE",
+      "title": "真实出图验收",
+      "priority": "P1",
+      "status": "待授权",
+      "auth": "未授权",
+      "note": "等待产品负责人在本机 `.env` 填写 `IMAGE_*`。Agent 不代填、不调用。"
+    },
+    "P-03-PAID-TTS": {
+      "id": "P-03-PAID-TTS",
+      "title": "真实配音验收",
+      "priority": "P1",
+      "status": "待授权",
+      "auth": "未授权",
+      "note": "等待产品负责人在本机 `.env` 填写 `TTS_*`。Agent 不代填、不调用。"
+    },
+    "OI-05": {
+      "id": "OI-05",
+      "title": "租约、心跳和回收器人工验收",
+      "priority": "P1",
+      "status": "待授权",
+      "auth": "未授权",
+      "note": "保持部分解决，等待人工验收后才能关闭。"
+    },
+    "P-03-REVIEW": {
+      "id": "P-03-REVIEW",
+      "title": "成片审核",
+      "priority": "P2",
+      "status": "待授权",
+      "auth": "未授权",
+      "note": "后置，需要项目所有者单独授权。"
+    },
+    "P-03-PUBLISH": {
+      "id": "P-03-PUBLISH",
+      "title": "发布",
+      "priority": "P2",
+      "status": "待授权",
+      "auth": "未授权",
+      "note": "后置。禁止擅自公开发布。"
+    },
+    "N8N-01": {
+      "id": "N8N-01",
+      "title": "n8n 编排",
+      "priority": "P2",
+      "status": "待授权",
+      "auth": "未授权",
+      "note": "`workflows/n8n/` 仍只有占位。需要项目所有者单独授权。"
+    },
+    "RND-VERIFY": {
+      "id": "RND-VERIFY",
+      "title": "云端研发体系真实验证",
+      "priority": "P0",
+      "status": "待审查",
+      "auth": "已授权",
+      "note": "闸门与持久化整改完成，待独立审查"
+    }
+  }
+}
