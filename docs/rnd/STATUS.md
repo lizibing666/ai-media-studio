@@ -5,19 +5,18 @@
 ## 当前基线
 
 - 默认分支：`main`
-- 最新已核对提交：`bcd52c0`，合并 PR #5 配音批次
-- Open PR：建设本研发体系前为 0
-- GitHub Actions：建设前没有工作流。Cursor Automation「AI媒体工作室自动测试员」曾在 `main` 上给出成功检查
-- 工作区：建设开始时干净
+- 最新已核对的 `main` 提交：`bcd52c0`，合并 PR #5 配音批次
+- 研发体系 PR：#7，分支 `cursor/ai-rnd-system-6744`，尚未合并
+- GitHub Actions：`ea3fb76` 上 backend 和 frontend 均通过。整改提交的 CI 结果待查看
 
 ## 产品闭环
 
-以 `docs/architecture/PRODUCTION_LOOP_LEDGER.md` 为准。配音代码已合入。字幕、FFmpeg 成片、成片审核、发布和 n8n 仍未实现。真实付费出图和配音尚未验收。
+以 `docs/architecture/PRODUCTION_LOOP_LEDGER.md` 为准，其中配音状态已过期，见 ISS-05。配音代码已合入。字幕、FFmpeg 成片、成片审核、发布和 n8n 仍未实现。真实付费出图和配音尚未验收。
 
 ## 研发体系
 
-本分支已落地项目级 Rules、专业 Agent、Skills、Commands、Hooks、检查脚本、审查包和台账。开发自测已记录。独立审查尚未完成。项目所有者合并前，不把本体系写成已上线。
+首轮独立审查针对 `baa3d21`，结论为不建议通过。本次已按审查意见整改并完成开发自测，等待复审。项目所有者合并前，不把本体系写成已上线。各项验证状态见 `docs/architecture/AI_RND_SYSTEM.md`。
 
 ## 控制
 
-见 `docs/rnd/CONTROL.md`。当前默认 `paused`。
+见 `docs/rnd/CONTROL.md`。当前为 `paused`。

@@ -9,11 +9,14 @@ readonly: true
 
 适用：关键架构、并发、事务、安全边界，以及项目经理指定的独立审查。
 
+本角色为 `readonly: true`，不能写入文件，也不能运行 `run-checks.sh`、`pack-review-zip.sh` 或 `record-review.sh record`。检查日志由测试 Agent 产出，审查包由测试 Agent 或项目经理生成。
+
 规则：
 
 - 实施该改动的 Agent 不能调用自己充当本角色后给出通过结论。
-- 先核对审查包 `scripts/rnd/pack-review-zip.sh` 的产物，确认包内没有 `.env` 和真实媒体。
+- 核对收到的审查包：`meta/SHA256.txt`、`meta/FINGERPRINT.txt` 和 `logs/latest.json` 中的指纹必须一致，并与 `scripts/rnd/record-review.sh fingerprint` 输出的当前指纹一致。确认包内没有凭据文件和媒体。
+- 需要额外证据时，要求测试 Agent 执行并交付带指纹的日志。
 - 不把 Cursor 本地审查写成 DeepSeek Codex 审查。DeepSeek Codex 通道未接通时，结论必须标明审查者身份。
 - 审查未完成或审查者身份无法确认时，任务保持待审查。
 
-输出审查记录：范围、HEAD、发现、是否建议进入人工验收。不合并 PR。
+输出审查记录：开发者身份、审查者身份、代码树指纹、结论（approved / changes_requested / rejected）、范围、HEAD、发现、是否建议进入人工验收。调用方按这份原文用 `scripts/rnd/record-review.sh record` 登记，不得改写结论或身份。不合并 PR。

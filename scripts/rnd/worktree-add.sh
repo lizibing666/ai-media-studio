@@ -1,27 +1,8 @@
 #!/usr/bin/env bash
-# Create a git worktree for isolated agent work.
-# Usage: scripts/rnd/worktree-add.sh <branch-name> [start-point]
-
+# Create a new-branch worktree. Usage: worktree-add.sh <branch> --owner NAME --paths a,b [--start REF]
 set -euo pipefail
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-BRANCH="${1:-}"
-START="${2:-origin/main}"
-if [[ -z "$BRANCH" ]]; then
-  echo "usage: scripts/rnd/worktree-add.sh <branch-name> [start-point]" >&2
-  exit 1
-fi
-
-PARENT="$(dirname "$ROOT")"
-SAFE_NAME="${BRANCH//\//-}"
-DEST="$PARENT/${SAFE_NAME}-worktree"
-
-git -C "$ROOT" fetch origin main
-if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$BRANCH"; then
-  git -C "$ROOT" worktree add "$DEST" "$BRANCH"
-else
-  git -C "$ROOT" worktree add -b "$BRANCH" "$DEST" "$START"
-fi
-
-(cd "$DEST" && bash scripts/rnd/setup-worktree.sh)
-echo "$DEST"
+# shellcheck source=scripts/rnd/common.sh
+source "$ROOT/scripts/rnd/common.sh"
+PY="$(rnd_python)"
+exec "$PY" -B "$ROOT/scripts/rnd/lib/worktree.py" add "$@"

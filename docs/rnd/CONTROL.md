@@ -3,6 +3,7 @@
 mode: paused
 updated: 2026-12-29 10:42:49 Asia/Shanghai
 last_reason: 默认暂停，等待本体系独立审查和所有者确认
+owner_authorization: none
 
 本文件是自动研发的暂停与恢复开关。Agent 每次启动闭环前必须先读这里。
 
@@ -22,7 +23,9 @@ scripts/rnd/set-control.sh pause "项目所有者要求暂停"
 ## 恢复
 
 ```bash
-scripts/rnd/set-control.sh resume "项目所有者批准继续"
+scripts/rnd/set-control.sh resume --owner-authorization "项目所有者、时间和授权范围"
 ```
+
+缺少 `--owner-authorization` 时脚本拒绝恢复。授权说明由调用方自报，脚本无法验证真人身份。`scripts/rnd/next-task.sh` 在非 `running` 状态下拒绝选择任务。
 
 恢复后仍须遵守安全规则：不自动合并、不 force push、不操作正式库、不调用真实付费 API。

@@ -1,26 +1,48 @@
 #!/usr/bin/env bash
 # Start a throwaway PostgreSQL for tests, export DATABASE_URL, run a command, then clean up.
 # Never binds 5432 and never reads the studio .env.
-# Usage: scripts/rnd/with-isolated-test-db.sh -- command [args...]
+# Usage: scripts/rnd/with-isolated-test-db.sh [--cwd <repo-relative-dir>] -- command [args...]
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/rnd/common.sh
+source "$ROOT/scripts/rnd/common.sh"
 
+WORKDIR="$PWD"
+if [[ "${1:-}" == "--cwd" ]]; then
+  [[ -n "${2:-}" ]] || { echo "--cwd needs a directory" >&2; exit 1; }
+  WORKDIR="$(cd "$ROOT/$2" && pwd)"
+  case "$WORKDIR/" in
+    "$ROOT"/*) ;;
+    *) echo "--cwd must stay inside the repository" >&2; exit 1 ;;
+  esac
+  shift 2
+fi
 if [[ "${1:-}" == "--" ]]; then
   shift
 fi
 if [[ $# -eq 0 ]]; then
-  echo "usage: scripts/rnd/with-isolated-test-db.sh -- command [args...]" >&2
+  echo "usage: scripts/rnd/with-isolated-test-db.sh [--cwd dir] -- command [args...]" >&2
   exit 1
 fi
 
+PY="$(rnd_python)"
 if ! command -v docker >/dev/null 2>&1; then
   echo "docker is required for the isolated test database" >&2
   exit 1
 fi
+API_PY="$ROOT/apps/api/.venv/bin/python"
+if [[ ! -x "$API_PY" ]]; then
+  echo "apps/api/.venv is missing" >&2
+  exit 1
+fi
+"$API_PY" -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) else 1)' || {
+  echo "apps/api/.venv must use Python 3.12" >&2
+  exit 1
+}
 
-PORT="$(python3 - <<'PY'
+PORT="$("$PY" - <<'PYCODE'
 import socket
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
@@ -28,41 +50,49 @@ with socket.socket() as sock:
 if port == 5432 or port < 1024:
     raise SystemExit("refusing privileged or studio port")
 print(port)
-PY
+PYCODE
 )"
 NAME="ams-rnd-test-${PORT}"
 DB="ams_rnd_test"
-USER="ams_rnd"
-PASS="ams-rnd-test-only"
+DBUSER="ams_rnd"
+DBPASS="ams-rnd-test-only"
 
 cleanup() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 docker run --rm -d \
   --name "$NAME" \
-  -e POSTGRES_USER="$USER" \
-  -e POSTGRES_PASSWORD="$PASS" \
+  -e POSTGRES_USER="$DBUSER" \
+  -e POSTGRES_PASSWORD="$DBPASS" \
   -e POSTGRES_DB="$DB" \
   -p "127.0.0.1:${PORT}:5432" \
   postgres:16.16-alpine3.25 >/dev/null
 
-for _ in $(seq 1 40); do
-  if docker exec "$NAME" pg_isready -U "$USER" -d "$DB" >/dev/null 2>&1; then
-    break
-  fi
-  sleep 0.5
-done
-docker exec "$NAME" pg_isready -U "$USER" -d "$DB" >/dev/null
+rnd_extend_path
+rnd_mask_test_env
+export DATABASE_URL="postgresql+psycopg://${DBUSER}:${DBPASS}@127.0.0.1:${PORT}/${DB}"
 
-export DATABASE_URL="postgresql+psycopg://${USER}:${PASS}@127.0.0.1:${PORT}/${DB}"
-
-API_PY="$ROOT/apps/api/.venv/bin/python"
-if [[ ! -x "$API_PY" ]]; then
-  echo "apps/api/.venv is missing" >&2
-  exit 1
-fi
+# The image's init phase only listens on a Unix socket. Wait for TCP and a real query.
+"$API_PY" - <<'PYCODE'
+import os, sys, time
+import psycopg
+url = os.environ["DATABASE_URL"].replace("postgresql+psycopg://", "postgresql://", 1)
+deadline = time.monotonic() + 60
+last = None
+while time.monotonic() < deadline:
+    try:
+        with psycopg.connect(url, connect_timeout=2) as conn:
+            conn.execute("select 1").fetchone()
+        sys.exit(0)
+    except psycopg.Error as exc:
+        last = type(exc).__name__
+        time.sleep(0.5)
+sys.exit(f"isolated test database did not become ready over TCP: {last}")
+PYCODE
 
 (
   cd "$ROOT/apps/api"
@@ -70,4 +100,5 @@ fi
   "$API_PY" -m app.cli.init_workspace
 )
 
+cd "$WORKDIR"
 "$@"

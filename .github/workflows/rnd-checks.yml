@@ -6,9 +6,28 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
+concurrency:
+  group: rnd-checks-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  rnd:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run R&D script and hook regression tests
+        run: scripts/rnd/run-checks.sh --rnd
+
   backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: apps/api
@@ -24,27 +43,32 @@ jobs:
           sudo apt-get install -y ffmpeg
       - name: Create venv and install
         run: |
-          python -m venv .venv
+          python3.12 -m venv .venv
           .venv/bin/python -m pip install -U pip
           .venv/bin/python -m pip install -e ".[dev]"
       - name: Run pytest on an isolated database
         working-directory: .
-        run: scripts/rnd/with-isolated-test-db.sh -- bash -lc 'cd apps/api && .venv/bin/python -m pytest'
+        run: scripts/rnd/run-checks.sh --backend
+      - name: Show failing check log
+        if: failure()
+        working-directory: .
+        run: tail -n 200 tmp/rnd-logs/*/backend.txt || true
 
   frontend:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/web
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - name: Install, test, and build
-        run: |
-          npm ci
-          npm test
-          npm run build
+      - name: Install, test, typecheck, and build
+        run: scripts/rnd/run-checks.sh --frontend
+      - name: Show failing check log
+        if: failure()
+        run: tail -n 200 tmp/rnd-logs/*/*.txt || true

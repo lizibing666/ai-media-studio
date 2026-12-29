@@ -1,0 +1,114 @@
+"""Record the latest check run as machine-readable JSON."""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rndlib as r  # noqa: E402
+
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def failures(text: str) -> list[str]:
+    found: list[str] = []
+    pytest_re = re.compile(r"^(FAILED|ERROR)\s+(\S+::\S+|\S+\.py)(?:\s+-\s+(.*))?")
+    vitest_re = re.compile(r"^\s*(?:FAIL|×|❯)\s+(\S+\.(?:test|spec)\.[jt]sx?(?:\s*>\s*.*|\s*\(.*failed.*)?)")
+    tsc_re = re.compile(r"^(\S+\(\d+,\d+\)|\S+:\d+:\d+)\s*[:-]?\s*(error TS\d+:.*)")
+    unit_re = re.compile(r"^(FAIL|ERROR):\s+(\S+)\s+\((\S+)\)")
+    pyfile_re = re.compile(r'^\s*File "([^"]+)", line (\d+)')
+    last_py = None
+    in_unit = False
+    for raw in text.splitlines():
+        line = ANSI.sub("", raw)
+        m = pytest_re.match(line)
+        if m and (":" in m.group(2) or line.startswith("ERROR ")):
+            found.append(" ".join(p for p in (m.group(1), m.group(2), m.group(3) or "") if p)[:300])
+            continue
+        m = tsc_re.match(line)
+        if m:
+            found.append(f"{m.group(1)} {m.group(2)}"[:300])
+            continue
+        m = vitest_re.match(line)
+        if m:
+            found.append(m.group(1).strip()[:300])
+            continue
+        m = unit_re.match(line)
+        if m:
+            case = m.group(3) if m.group(3).endswith("." + m.group(2)) else f"{m.group(3)}.{m.group(2)}"
+            found.append(f"{m.group(1)} {case}")
+            in_unit = True
+            last_py = None
+            continue
+        m = pyfile_re.match(line)
+        if m and in_unit:
+            last_py = f"{m.group(1)}:{m.group(2)}"
+            continue
+        if in_unit and last_py and re.match(r"^\w*(Error|Exception)\b", line):
+            found[-1] += f" at {last_py}"
+            in_unit = False
+    unique = list(dict.fromkeys(found))
+    return unique[:100]
+
+
+def summary_line(text: str) -> str:
+    for raw in reversed(text.splitlines()):
+        line = ANSI.sub("", raw).strip()
+        if re.search(r"\b\d+ (passed|failed|error|errors)\b", line) or re.match(r"^Ran \d+ tests?", line):
+            return line.strip("= ")[:200]
+    return ""
+
+
+def main(argv: list[str]) -> int:
+    root = r.ROOT
+    cmd = argv[0]
+    if cmd == "fingerprint":
+        print(r.fingerprint(root))
+        return 0
+    if cmd != "finalize":
+        r.die("usage: checks.py fingerprint | finalize <run_id> <scope> <fingerprint>")
+    run_id, scope, before = argv[1:4]
+    run = r.log_dir(root) / run_id
+    checks = []
+    for line in (run / "checks.tsv").read_text(encoding="utf-8").splitlines():
+        name, status, code, logname, detail = (line.split("\t") + [""] * 5)[:5]
+        entry = {"name": name, "status": status, "exit_code": int(code), "log": logname or None, "detail": detail, "failures": []}
+        if logname and (run / logname).is_file():
+            text = (run / logname).read_text(encoding="utf-8", errors="replace")
+            entry["summary"] = summary_line(text)
+            if status != "PASS":
+                entry["failures"] = failures(text)
+                if not entry["failures"]:
+                    tail = [ANSI.sub("", t).strip() for t in text.splitlines() if t.strip()][-5:]
+                    entry["failures"] = [t[:300] for t in tail]
+        checks.append(entry)
+    after = r.fingerprint(root)
+    passed = bool(checks) and all(c["status"] == "PASS" for c in checks) and before == after
+    result = {
+        "run_id": run_id,
+        "finished_at": r.now(),
+        "scope": scope,
+        "result": "PASS" if passed else "FAIL",
+        "branch": r.branch(root),
+        "head": r.head_sha(root),
+        "fingerprint": after,
+        "tree_changed_during_run": before != after,
+        "checks": checks,
+        "failures": [
+            {"check": c["name"], "status": c["status"], "detail": c["detail"], "items": c["failures"]}
+            for c in checks if c["status"] != "PASS"
+        ],
+    }
+    r.write_json(run / "result.json", result)
+    lines = [f"{f['check']} {f['status']} {f['detail']}".rstrip() + "".join(f"\n  - {i}" for i in f["items"]) for f in result["failures"]]
+    if before != after:
+        lines.append("tree changed during the check run")
+    (run / "failures.txt").write_text(("\n".join(lines) or "none") + "\n", encoding="utf-8")
+    r.write_json(r.log_dir(root) / "latest.json", result)
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

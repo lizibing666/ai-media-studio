@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # Shared helpers for the AI R&D scripts. Never print secret values.
-
-set -euo pipefail
+# Compatible with macOS bash 3.2.
 
 rnd_repo_root() {
-  local here
-  here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-  printf '%s\n' "$here"
+  (cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 }
 
 rnd_python() {
@@ -36,21 +33,47 @@ rnd_now_shanghai() {
   TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S Asia/Shanghai'
 }
 
-rnd_is_secret_path() {
-  local path="$1"
-  local base
-  base="$(basename "$path")"
-  case "$base" in
-    .env|.env.*|*.pem|*.p12|*.key|id_rsa|id_ed25519)
-      [[ "$base" == ".env.example" ]] && return 1
-      return 0
-      ;;
-  esac
-  case "$path" in
-    */.env|*/.env.*|*/storage/assets/*|*/storage/audio/*|*/storage/videos/*|*/storage/covers/*|*/storage/projects/*)
-      [[ "$base" == ".env.example" || "$base" == ".gitkeep" ]] && return 1
-      return 0
-      ;;
-  esac
-  return 1
+# Replace provider and workflow settings that could otherwise be read from the
+# local .env. Values equal the defaults in apps/api/app/core/config.py.
+rnd_mask_test_env() {
+  local name
+  for name in AI_PROVIDER AI_API_BASE_URL AI_API_KEY AI_MODEL \
+    IMAGE_PROVIDER IMAGE_API_BASE_URL IMAGE_API_KEY IMAGE_MODEL \
+    TTS_PROVIDER TTS_API_BASE_URL TTS_API_KEY TTS_MODEL TTS_SPEAKER \
+    DEEPSEEK_API_KEY OPENAI_API_KEY DASHSCOPE_API_KEY N8N_ENCRYPTION_KEY; do
+    export "$name="
+  done
+  export AI_DEEPSEEK_THINKING=disabled
+  export WORKFLOW_LEASE_MODE_ENABLED=false
+  export WORKFLOW_REAPER_ENABLED=false
+  export WORKFLOW_LEASE_TTL_SECONDS=120
+  export WORKFLOW_HEARTBEAT_INTERVAL_SECONDS=30
+  export WORKFLOW_REAPER_INTERVAL_SECONDS=15
+  export WORKFLOW_LEASE_MARGIN_SECONDS=10
+  export WORKFLOW_EXECUTION_LIMIT_SECONDS=3600
+  export APP_NAME="AI Media Studio"
+  export SERVICE_NAME=ai-media-studio-api
+  export API_PREFIX=/api/v1
+  export CORS_ORIGINS='["http://127.0.0.1:5173","http://localhost:5173"]'
+  export PROMPT_ROOT="$(rnd_repo_root)/prompts"
+  export ASSET_UPLOAD_MAX_BYTES=8388608
+  export VITE_API_BASE_URL=http://127.0.0.1:8000
+  for name in PGHOST PGPORT PGDATABASE PGUSER PGPASSWORD PGSERVICE PGSERVICEFILE PGPASSFILE; do
+    unset "$name"
+  done
+}
+
+rnd_extend_path() {
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    export PATH="$HOME/.local/bin:$PATH"
+  fi
+}
+
+# Run a module from scripts/rnd/lib with Python 3.12.
+rnd_lib() {
+  local module="$1" py root
+  shift
+  py="$(rnd_python)" || return 1
+  root="$(rnd_repo_root)"
+  PYTHONDONTWRITEBYTECODE=1 "$py" -B "$root/scripts/rnd/lib/$module.py" "$@"
 }

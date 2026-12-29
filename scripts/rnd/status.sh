@@ -22,3 +22,8 @@ if [[ -f "$ROOT/docs/rnd/TASK_LEDGER.md" ]]; then
   echo "=== TASK_LEDGER (head) ==="
   sed -n '1,60p' "$ROOT/docs/rnd/TASK_LEDGER.md"
 fi
+echo
+echo "=== CHECKS / REVIEW ==="
+rnd_lib checks fingerprint | sed 's/^/fingerprint: /'
+rnd_lib status
+if "$ROOT/scripts/rnd/next-task.sh"; then :; else echo "next-task exit: $?"; fi

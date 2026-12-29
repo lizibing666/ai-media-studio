@@ -1,27 +1,12 @@
 #!/usr/bin/env bash
-# Block reading local secret files.
-
-set -euo pipefail
-
-INPUT="$(cat)"
-PATH_VALUE="$(printf '%s' "$INPUT" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("file_path",""))')"
-BASE="$(basename "$PATH_VALUE")"
-
-deny() {
-  python3 -c 'import json,sys; print(json.dumps({"permission":"deny","user_message":sys.argv[1]}))' "$1"
+# Dispatch the read hook to the Python 3.12 policy. Fails closed.
+if [[ -x /opt/homebrew/bin/python3.12 ]]; then
+  PY=/opt/homebrew/bin/python3.12
+elif command -v python3.12 >/dev/null 2>&1; then
+  PY="$(command -v python3.12)"
+else
+  printf '%s\n' '{"permission":"deny","user_message":"Python 3.12 is required by repository hooks."}'
   exit 0
-}
-
-case "$BASE" in
-  .env|.env.local|.env.production)
-    deny "禁止读取本地 .env。只允许查看 .env.example。"
-    ;;
-esac
-
-case "$PATH_VALUE" in
-  */.env|*/.env.local|*/.env.production)
-    deny "禁止读取本地 .env。只允许查看 .env.example。"
-    ;;
-esac
-
-printf '%s\n' '{"permission":"allow"}'
+fi
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+exec "$PY" -I -B "$DIR/scripts/rnd/lib/hook_policy.py" read

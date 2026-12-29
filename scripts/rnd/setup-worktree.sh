@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-ROOT="$(pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/rnd/common.sh
 if [[ -f "$ROOT/scripts/rnd/common.sh" ]]; then
   source "$ROOT/scripts/rnd/common.sh"

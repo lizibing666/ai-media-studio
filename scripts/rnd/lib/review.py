@@ -1,0 +1,205 @@
+"""Independent-review record and PR readiness gate.
+
+Identities are self-reported by the caller. This is a process gate only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rndlib as r  # noqa: E402
+
+DISCLAIMER = "身份由调用方自报，脚本无法做密码学证明；这只是流程闸门。"
+CONCLUSIONS = ("approved", "changes_requested", "rejected")
+
+
+def identities(value: str) -> list[str]:
+    return [" ".join(part.split()).casefold() for part in re.split(r"[,，;]", value or "") if part.strip()]
+
+
+def record_path(root: Path) -> Path:
+    return r.state_dir(root) / "review.json"
+
+
+def validate(record: object, current: str) -> list[str]:
+    if not isinstance(record, dict):
+        return ["缺少独立审查记录"]
+    problems = []
+    devs = identities(str(record.get("developer", "")))
+    revs = identities(str(record.get("reviewer", "")))
+    if not devs:
+        problems.append("缺少开发者身份")
+    if not revs:
+        problems.append("缺少审查者身份")
+    if set(devs) & set(revs):
+        problems.append("审查者与开发者相同")
+    if record.get("conclusion") != "approved":
+        problems.append(f"独立审查结论不是 approved：{record.get('conclusion')}")
+    if record.get("fingerprint") != current:
+        problems.append("代码在审查后已改动，审查失效")
+    return problems
+
+
+def cmd_record(args) -> int:
+    root = r.ROOT
+    devs, revs = identities(args.developer), identities(args.reviewer)
+    if not devs:
+        r.die("拒绝：缺少开发者身份。", 2)
+    if not revs:
+        r.die("拒绝：缺少审查者身份。", 2)
+    if set(devs) & set(revs):
+        r.die("拒绝：审查者不能与开发者相同。", 2)
+    current = r.fingerprint(root)
+    if args.fingerprint != current:
+        r.die("拒绝：提交的指纹与当前代码树不一致。", 2)
+    record = {
+        "task": args.task,
+        "developer": args.developer.strip(),
+        "reviewer": args.reviewer.strip(),
+        "conclusion": args.conclusion,
+        "fingerprint": current,
+        "head": r.head_sha(root),
+        "branch": r.branch(root),
+        "recorded_at": r.now(),
+        "notes": args.notes,
+        "identity": "self-reported",
+        "disclaimer": DISCLAIMER,
+    }
+    state = r.state_dir(root)
+    state.mkdir(parents=True, exist_ok=True)
+    r.write_json(record_path(root), record)
+    with (state / "review-history.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    print(f"recorded: {record['conclusion']} {current}")
+    print(DISCLAIMER)
+    return 0
+
+
+def cmd_verify(_args) -> int:
+    root = r.ROOT
+    current = r.fingerprint(root)
+    problems = validate(r.read_json(record_path(root)), current)
+    print(f"fingerprint: {current}")
+    if problems:
+        for p in problems:
+            print(f"invalid: {p}", file=sys.stderr)
+        return 2
+    print("valid: approved")
+    print(DISCLAIMER)
+    return 0
+
+
+def open_prs(root: Path, source: str | None) -> list[dict]:
+    if source:
+        data = r.read_json(Path(source))
+    else:
+        try:
+            out = subprocess.run(
+                ["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", "number,title,body,headRefName,url"],
+                cwd=root, capture_output=True, text=True, timeout=60,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            r.die(f"无法查询 Open PR：{type(exc).__name__}", 3)
+        if out.returncode != 0:
+            r.die("无法查询 Open PR，闸门保持关闭。", 3)
+        try:
+            data = json.loads(out.stdout)
+        except ValueError:
+            data = None
+    if not isinstance(data, list):
+        r.die("Open PR 列表无效。", 3)
+    return data
+
+
+def prepare_pr(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="scripts/rnd/prepare-pr.sh")
+    parser.add_argument("--task", required=True)
+    parser.add_argument("--open-prs", help="JSON file of open PRs; default queries gh")
+    args = parser.parse_args(argv)
+    root = r.ROOT
+    current = r.fingerprint(root)
+    problems = []
+    if r.git_text(root, "status", "--porcelain").strip():
+        problems.append("工作区有未提交改动")
+    checks = r.read_json(r.log_dir(root) / "latest.json")
+    if not isinstance(checks, dict):
+        problems.append("缺少检查结果")
+    else:
+        if checks.get("result") != "PASS":
+            problems.append("最近一轮检查未通过")
+        if checks.get("scope") != "all":
+            problems.append("最近一轮检查不是全量 --all")
+        if checks.get("fingerprint") != current:
+            problems.append("检查结果与当前代码树指纹不一致")
+    review = r.read_json(record_path(root))
+    problems += validate(review, current)
+    if isinstance(review, dict) and review.get("task") != args.task:
+        problems.append("审查记录的任务编号与本次不一致")
+    if problems:
+        for p in problems:
+            print(f"blocked: {p}", file=sys.stderr)
+        return 2
+
+    branch = r.branch(root)
+    if branch in ("main", "master", "HEAD"):
+        r.die("blocked: 必须在功能分支上准备 PR。", 2)
+    pattern = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(args.task)}(?![A-Za-z0-9_-])")
+    prs = open_prs(root, args.open_prs)
+    same_task = [p for p in prs if pattern.search(f"{p.get('title', '')}\n{p.get('body', '')}\n{p.get('headRefName', '')}")]
+    same_branch = [p for p in prs if p.get("headRefName") == branch]
+    others = [p for p in same_task if p.get("headRefName") != branch]
+    if others:
+        for p in others:
+            print(f"blocked: 任务 {args.task} 已有 Open PR #{p.get('number')} {p.get('url', '')}", file=sys.stderr)
+        return 2
+    existing = same_branch[0] if same_branch else None
+    plan = {
+        "decision": "update" if existing else "create",
+        "task": args.task,
+        "branch": branch,
+        "base": "main",
+        "head": r.head_sha(root),
+        "fingerprint": current,
+        "pr": existing.get("number") if existing else None,
+        "url": existing.get("url") if existing else None,
+        "prepared_at": r.now(),
+        "disclaimer": DISCLAIMER,
+    }
+    r.write_json(r.state_dir(root) / "pr-plan.json", plan)
+    print(json.dumps(plan, ensure_ascii=False, indent=2))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if argv[:1] == ["prepare-pr"]:
+        return prepare_pr(argv[1:])
+    parser = argparse.ArgumentParser(prog="scripts/rnd/record-review.sh")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    rec = sub.add_parser("record")
+    rec.add_argument("--task", required=True)
+    rec.add_argument("--developer", default="")
+    rec.add_argument("--reviewer", default="")
+    rec.add_argument("--conclusion", required=True, choices=CONCLUSIONS)
+    rec.add_argument("--fingerprint", required=True)
+    rec.add_argument("--notes", default="")
+    sub.add_parser("verify")
+    sub.add_parser("fingerprint")
+    args = parser.parse_args(argv)
+    os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    if args.cmd == "record":
+        return cmd_record(args)
+    if args.cmd == "verify":
+        return cmd_verify(args)
+    print(r.fingerprint(r.ROOT))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

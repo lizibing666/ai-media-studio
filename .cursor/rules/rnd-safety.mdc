@@ -7,7 +7,9 @@ alwaysApply: true
 
 - 不自动合并 PR。
 - 不 force push。
-- 不执行 `git reset --hard`、`git clean`、`git stash`。
+- 不推送到 `main`。不执行 `git reset`、`git clean`、`git stash`，只允许 `git stash list` 和 `git stash show`。
+- 不用 `git restore` 或 `git checkout` 丢弃修改。
+- 仓库 Hooks 只是辅助防护。即使 Hook 未加载，本文件的约束仍然有效。非 Shell 的合并或读取工具同样受本规则约束。
 - 不删除用户已有修改或重要文件。
 - 不擅自操作 Mac 正式数据库，不擅自执行正式库迁移。测试只用一次性隔离库。
 - 不擅自调用真实付费 API，不发布内容。

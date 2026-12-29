@@ -13,14 +13,41 @@
 | 总说明 | `AGENTS.md` | 每次开工先读控制和台账 |
 | 规则 | `.cursor/rules/` | 流程、安全、前后端约定 |
 | 专业 Agent | `.cursor/agents/` | 项目经理、前端、后端、测试、审查 |
-| Skills / Commands | `.cursor/skills/`、`.cursor/commands/` | 可重复执行的研发动作 |
-| Hooks | `.cursor/hooks.json` | 拦截危险命令和密钥读取 |
-| 脚本 | `scripts/rnd/` | 状态、检查、打包、worktree、暂停恢复 |
-| 台账 | `docs/rnd/` | 状态、任务、问题、决策、交付、控制开关 |
+| Skills / Commands | `.cursor/skills/`、`.cursor/commands/` | 可重复执行的研发动作。两者名称不重复 |
+| Hooks | `.cursor/hooks.json` | 辅助拦截危险 Shell 命令和凭据读取 |
+| 脚本 | `scripts/rnd/` | 状态、检查、打包、审查闸门、台账、worktree、暂停恢复 |
+| 脚本实现与测试 | `scripts/rnd/lib/`、`scripts/rnd/tests/` | Python 3.12 标准库实现和回归测试 |
+| 台账 | `docs/rnd/` | 状态、任务、问题、决策、交付、控制开关、worktree 规则 |
 | Worktree | `.cursor/worktrees.json` | 隔离安装依赖，不复制 `.env` |
-| CI | `.github/workflows/rnd-checks.yml` | 在 GitHub runner 上跑检查 |
+| CI | `.github/workflows/rnd-checks.yml` | rnd、backend、frontend 三个检查任务 |
+| 运行产物 | `tmp/rnd-logs/`、`tmp/rnd-state/`、`tmp/review-packages/` | 检查日志、审查记录和审查包，不进入 Git |
 
 `agents/` 仍只存放内容生产职责，不承担编码编排。
+
+## Hooks
+
+- 官方文档说明 Cloud Agents 支持 `beforeShellExecution`、`beforeReadFile` 和 `stop`。项目 Hook 从项目根目录运行，命令路径写成 `.cursor/hooks/...`。Cloud Agent 早期的只读探索轮次不运行 Hook，环境可写后才开始。
+- 本仓库配置了 `beforeShellExecution` 和 `beforeReadFile`，均为 `failClosed`。判定逻辑在 `scripts/rnd/lib/hook_policy.py`，使用 Python 3.12。输入无效时拒绝。
+- Shell 判定按 `;`、`&&`、`||`、`|`、换行和子命令拆分，并递归检查 `bash -c`、命令替换和常见包装命令。
+- 未配置 `stop` Hook。它只能追加后续消息，自动续跑可能突破 `paused`。
+- 首轮独立审查的 Cloud Agent 会话没有触发旧 Hook。整改会话中两个 Hook 都实际生效。因此 Hooks 是辅助防护，不能保证每个会话都已加载。
+- Hook 看不到动态拼接的命令、已启动程序内部的操作和非 Shell 工具。
+
+## 闭环闸门
+
+- `scripts/rnd/run-checks.sh` 把最新结果写入 `tmp/rnd-logs/latest.json`，包含各项状态、失败明细和代码树指纹。测试进程用默认值覆盖可能来自 `.env` 的 AI、IMAGE、TTS、WORKFLOW 等配置。
+- `scripts/rnd/record-review.sh` 记录开发者、审查者、结论和指纹。审查者为空或与开发者相同时拒绝。代码树变化后记录失效。
+- `scripts/rnd/prepare-pr.sh` 只在工作区干净、全量检查通过、审查通过且指纹一致时给出创建或更新计划，并拒绝与其他分支同任务 Open PR 重复。它不直接创建 PR。
+- `scripts/rnd/ledger.sh` 维护台账，`scripts/rnd/next-task.sh` 只选择已授权的可执行任务。
+- 身份和授权说明都由调用方自报，无法做密码学证明。闸门是流程约束。
+
+## 验证状态
+
+| 状态 | 内容 |
+| --- | --- |
+| 已验证 | 研发脚本与 Hook 脚本的回归测试；整改会话中 Shell 和读取 Hook 的实际拦截；审查包过滤和密钥扫描；隔离库检查；worktree 脚本创建和安装 |
+| 仅配置，未在宿主中验证 | `.cursor/agents/`、`.cursor/skills/`、`.cursor/commands/` 的宿主加载；`.cursor/worktrees.json` 由 Agents Window 自动执行；macOS 上的实际运行；`stop` Hook 的执行情况（未配置） |
+| 未实现 | DeepSeek Codex 自动审查通道；改写或关闭 Cursor Automations；身份的密码学证明；自动创建 PR；非 Shell 工具拦截；台账回写不使指纹失效 |
 
 ## 明确不做
 

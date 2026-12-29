@@ -6,7 +6,7 @@
 
 1. 读 `docs/rnd/CONTROL.md`。`paused` 时不选新任务。
 2. 读 `docs/rnd/TASK_LEDGER.md`、`docs/rnd/STATUS.md` 和 `.cursor/rules/`。
-3. 先运行 `scripts/rnd/pack-review-zip.sh` 的准备命令，确认审查包流程可用。
+3. 先运行 `scripts/rnd/pack-review-zip.sh --prepare --task <任务编号>`，确认审查包流程可用并记下打包命令。
 4. 不读取 `.env`。
 
 ## 闭环
@@ -14,6 +14,8 @@
 读取状态 → 选择任务 → 拆解 → 开发 → 测试 → 修复 → 独立审查 → 整改 → 再审查 → 创建或更新 PR → 更新台账 → 选择下一任务。
 
 普通已授权任务完成后继续推进。需要产品授权、架构变更、正式库迁移、付费调用或发布时暂停。
+
+提交代码时不要在命令行里引用 `.env` 文件名或供应商域名，仓库 Hook 会把这类引用当作访问而拒绝。
 
 ## 角色
 
@@ -24,14 +26,19 @@
 - 代码审查：`.cursor/agents/code-reviewer.md`
 - 独立审查：`.cursor/agents/independent-reviewer.md`
 
-开发者不能自行充当独立审查者。
+开发者不能自行充当独立审查者。并行开发遵守 `docs/rnd/WORKTREES.md` 的文件所有权规则。
 
 ## 常用命令
 
 ```bash
 scripts/rnd/status.sh
+scripts/rnd/next-task.sh
 scripts/rnd/run-checks.sh --all
-scripts/rnd/pack-review-zip.sh
+scripts/rnd/pack-review-zip.sh --prepare --task <编号>
+scripts/rnd/record-review.sh fingerprint
+scripts/rnd/record-review.sh verify
+scripts/rnd/prepare-pr.sh --task <编号>
+scripts/rnd/ledger.sh --help
 scripts/rnd/set-control.sh pause "原因"
-scripts/rnd/set-control.sh resume "原因"
+scripts/rnd/set-control.sh resume --owner-authorization "所有者授权说明"
 ```
