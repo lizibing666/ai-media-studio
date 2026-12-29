@@ -13,11 +13,24 @@
 - LOOP 第 4 步在 `main` 已包含研发脚本后成立（PR #8 已合入）。
 - `init-paused` 可在远程分支不存在时创建 `paused` 的 `origin/rnd-state`。PR #9 合入后，已在真实 GitHub 执行 paused 初始化：状态提交 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，模式保持 `paused`，产品研发未启动。本交付报告仍是开发自检记录，不是独立审查。
 
+## 全新 Cloud Agent 验证（2026-12-29）
+
+这是开发侧在全新 Linux Cloud Agent 环境中的实际命令读回，不是独立审查，也不把 RND-VERIFY 标为已完成。完整命令、退出码和关键输出见 `docs/rnd/STATUS.md`。
+
+- `origin/main`：`a940fe808a8841c124e83fbe1f57126ab0835c13`；`origin/rnd-state`：`44be8a3378cfc5bfea822ccdc35a4afa40896857`；`control.mode`：`paused`
+- `rnd-state.sh show` / `bootstrap-from-git.sh` / `status.sh` 先展示共享状态；`TASK_LEDGER.md` 标明为镜像
+- 设置 `RND_AGENT_ID` 后，`dispatch.sh once` 与 `progress.sh boot` 退出码 3，`action: refuse`；调度前后 `active`、`tasks_started_today`、任务状态未被写成进行中
+- `LIMITS.json` 未改：`extra_budget_usd: 0`，`deepseek_real_calls: false`；`usage.calls` 仍为 0；`invoke-ai-review.sh validate` 因默认关闭退出 2，未执行 `run`
+- 读取失败探针：改坏 origin URL 后 `status.sh` / `dispatch.sh once` / `next-task.sh` 退出码 2，拒绝把失败当成空状态
+- 分支不可用探针：本地空 remote 上 `dispatch` / `boot` / `next-task` 因默认 paused 拒绝派工；探针后已恢复 origin，GitHub `rnd-state` SHA 未变
+- 总控 Automation：**不可以**安全启用。仍需所有者确认恢复研发与 Automations 页面开关；RND-VERIFY 仍待独立审查
+
 ## 已验证（开发自测）
 
 - 研发脚本和 Hook 脚本的回归测试，包括远程 checkout 导出、开发侧导入和状态回写后闸门仍有效。
 - 隔离库后端测试和前端检查，结果见下方自动生成的数据。
 - 审查包过滤、密钥扫描和可执行位保留。
+- 全新 Cloud Agent 环境中的 paused 读回、拒绝派发和 fail-closed 探针，见上一节。
 
 ## 仅配置，未在宿主中验证
 
