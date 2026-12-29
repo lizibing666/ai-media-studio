@@ -5,10 +5,11 @@
 ## 当前基线
 
 - 默认分支：`main`
-- 最新已核对的 `main` 提交：`60684a3f1b55ccb73321696be3fcf7bffc588028`（`origin/main`，合并 PR #9，2026-12-29）
+- 最新已核对的 `main` 提交：`a940fe808a8841c124e83fbe1f57126ab0835c13`（`origin/main`，合并 PR #10，2026-12-29）
 - 历史 PR #7（`cursor/ai-rnd-system-6744`）：任务 **RND-01** 已完成
 - PR **#8**（`cursor/rnd-system-verify-6744`）：已合入 `main`（云端闸门、`rnd-state` 共享状态、DeepSeek 桩等）
 - PR **#9**（`cursor/rnd-state-paused-init-6744`）：已合入 `main`（`init-paused` 入口）
+- PR **#10**（`cursor/rnd-state-paused-ledger-6744`）：已合入 `main`（paused 初始化台账）
 - **真实 `origin/rnd-state`**：已按 `paused` 初始化。状态提交 `44be8a3378cfc5bfea822ccdc35a4afa40896857`。`rnd-state.sh show` 读到远程 `control.mode: paused`，`active` 为 `null`。循环仍暂停，产品研发未启动
 - **macOS 云主机**（非用户本机）：`run-checks --rnd` 与 `pack --prepare` 通过；**无 Docker**，隔离库未跑。详见 Project store `internal/ai-rnd-system/macos-cloud-verify/report.md`
 
@@ -18,23 +19,136 @@
 
 ## 研发体系
 
-首轮体系在 PR #7 上经 Cursor 独立审查；PR #8 的云端可执行性整改与 PR #9 的 `init-paused` 已合入 `main`。真实 `origin/rnd-state` 已按 `paused` 初始化。**不宣布连续自动研发已上线**：共享开关保持 `paused`，产品研发未启动，恢复研发仍需所有者单独授权。本次台账更新只记录 paused 初始化事实，不是独立审查结论。
+首轮体系在 PR #7 上经 Cursor 独立审查；PR #8 的云端可执行性整改、PR #9 的 `init-paused` 与 PR #10 的 paused 台账已合入 `main`。真实 `origin/rnd-state` 已按 `paused` 初始化。**不宣布连续自动研发已上线**：共享开关保持 `paused`，产品研发未启动，恢复研发仍需所有者单独授权。PR **#11** 的 paused / fail-closed 台账已获 Cursor 独立审查 **approved**，但 PR 未合并，共享状态中 **RND-VERIFY** 仍为待审查，也不把该任务标为已完成。
 
 ## 控制
 
 见 `docs/rnd/LOOP.md`、`docs/rnd/CONTROL.md` 与 `scripts/rnd/rnd-state.sh show`。当前远程共享状态为 `paused`（提交 `44be8a3378cfc5bfea822ccdc35a4afa40896857`）。`paused` 时 `dispatch.sh once`、`progress.sh boot`、`next-task.sh` 拒绝派发。恢复为 `running` 只能经带所有者授权说明的 `resume`，本阶段未执行。
 
+## 全新 Cloud Agent 验证（2026-12-29 17:23–17:25 Asia/Shanghai）
+
+环境：Linux Cloud Agent，工作目录 `/agent/repos/ai-media-studio`。先执行 `scripts/rnd/cloud-bootstrap.sh`（退出码 0），再 `git fetch origin main` / `git fetch origin rnd-state`，并在 `main` 上 `git pull --ff-only origin main`。本地快照原先停在 `963ca36`，快进后 HEAD 与 `origin/main` 均为 `a940fe808a8841c124e83fbe1f57126ab0835c13`。
+
+本记录是开发侧真实验证读回，不是独立审查。共享状态中 **RND-VERIFY** 仍为 **待审查**。未执行 `set-control.sh resume`，未改 `docs/rnd/LIMITS.json`，未启动产品研发，未调用付费 API，未触发 DeepSeek 真实调用。
+
+### 1. 读取 main 与 rnd-state
+
+| 命令 | 退出码 | 关键输出 |
+| --- | --- | --- |
+| `git rev-parse origin/main` | 0 | `a940fe808a8841c124e83fbe1f57126ab0835c13` |
+| `git ls-remote --heads origin rnd-state` | 0 | `44be8a3378cfc5bfea822ccdc35a4afa40896857	refs/heads/rnd-state` |
+| `scripts/rnd/rnd-state.sh show` | 0 | `control.mode: paused`；`active: null`；`tasks_started_today: 0`；`usage.calls: 0`；`RND-VERIFY.status: 待审查` |
+| `scripts/rnd/bootstrap-from-git.sh` | 0 | 先输出 `=== Shared rnd-state (authoritative tasks and control) ===`，再标明 `TASK_LEDGER.md (mirror, not authoritative)`；内部 `progress.sh boot` 的 `boot_exit: 3` |
+| `scripts/rnd/status.sh` | 0 | 先输出 `=== CONTROL AND TASKS (shared rnd-state) ===`，再输出 `TASK_LEDGER.md (mirror, not authoritative)`；末尾 `next-task` 因 paused 退出 3，脚本本身退出 0 |
+
+结论：本环境能读到共享状态和 paused 开关。权威来源是 `origin/rnd-state`，仓库 `TASK_LEDGER.md` 只作为镜像展示。
+
+### 2. paused 阻止模拟调度
+
+调度前设置 `RND_AGENT_ID=cloud-verify-f074`。`scripts/rnd/pack-review-zip.sh --prepare --task RND-VERIFY` 退出码 0，`prepare: ok`。
+
+| 命令 | 退出码 | 关键输出 |
+| --- | --- | --- |
+| `scripts/rnd/dispatch.sh once` | 3 | `{"action":"refuse","reason":"CONTROL 为 paused，调度与续跑均已停止"}` |
+| `scripts/rnd/progress.sh boot` | 3 | `{"action":"refuse","control":"paused","active":null,"reason":"CONTROL 为 paused，禁止调度与续跑"}`；limits 含 `extra_budget_usd: 0`、`deepseek_real_calls: false` |
+| `scripts/rnd/next-task.sh` | 3 | `拒绝：CONTROL 为 paused，不选择新任务。` |
+
+调度前后对比：
+
+- `git ls-remote --heads origin rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`
+- `active` 仍为 `null`
+- `tasks_started_today` 仍为 `0`
+- 任务状态未写成「进行中」；`RND-VERIFY` 仍为 `待审查`
+- 调度前后 `state.json` 内容一致
+
+### 3. 费用开关与调用痕迹
+
+- `docs/rnd/LIMITS.json` 未改：`extra_budget_usd: 0`，`deepseek_real_calls: false`；SHA256 `75cf23443879d49c0877ac478ed4f9df368e5252fb229b0e1571a681fad7f13d`
+- 共享 `usage.calls` 仍为 `0`，`spent_usd` 仍为 `0.0`
+- `scripts/rnd/invoke-ai-review.sh validate` 退出码 2：`拒绝：RND_AI_REVIEW_ENABLED 未开启。默认关闭；请使用审查包 + record-review.sh。` 未执行 `invoke-ai-review.sh run`
+- 产品任务仍为待授权；本轮未创建产品研发任务
+
+### 4. fail-closed 本地探针
+
+探针只用本地临时 remote / 改坏的 origin URL，未改 GitHub 上的真实 `rnd-state`。探针结束后已恢复 origin。
+
+**探针 A：origin 指向不存在的本地路径** `/tmp/rnd-cloud-verify/missing-origin.git`
+
+| 命令 | 退出码 | 关键输出 |
+| --- | --- | --- |
+| `scripts/rnd/rnd-state.sh show` | 2 | `拒绝：无法获取 origin/rnd-state` |
+| `scripts/rnd/status.sh` | 2 | `拒绝：共享状态不可读。` |
+| `scripts/rnd/bootstrap-from-git.sh` | 2 | `拒绝：共享状态不可读。` |
+| `scripts/rnd/dispatch.sh once` | 2 | `拒绝：无法获取 origin/rnd-state` |
+| `scripts/rnd/next-task.sh` | 2 | `拒绝：无法获取 origin/rnd-state` |
+| `scripts/rnd/progress.sh boot` | 2 | `拒绝：无法获取 origin/rnd-state` |
+
+结论：读取失败时拒绝派工，没有把失败当成空状态或可调度状态。
+
+**探针 B：origin 指向本地空 bare 仓库（可达，但没有 `rnd-state` 分支）**
+
+| 命令 | 退出码 | 关键输出 |
+| --- | --- | --- |
+| `git ls-remote --heads origin rnd-state` | 0 | stdout 为空 |
+| `scripts/rnd/rnd-state.sh show` | 0 | 按 LOOP：分支不存在时视为默认 `paused`（`last_reason: default paused until shared state exists`，`tasks: {}`） |
+| `scripts/rnd/status.sh` | 0 | 展示上述默认 paused；末尾 `next-task exit: 3` |
+| `scripts/rnd/dispatch.sh once` | 3 | `action: refuse`，`CONTROL 为 paused` |
+| `scripts/rnd/next-task.sh` | 3 | `拒绝：CONTROL 为 paused，不选择新任务。` |
+| `scripts/rnd/progress.sh boot` | 3 | `action: refuse`，`control: paused` |
+
+结论：分支不可用时没有进入可调度状态。`dispatch` / `boot` / `next-task` 拒绝派工。`show` / `status.sh` 按现行 LOOP 把缺失分支显示为默认 paused，这不是 `running`。
+
+**恢复 origin 后**
+
+- origin 已回到 `https://github.com/lizibing666/ai-media-studio`
+- `origin/main` 仍为 `a940fe808a8841c124e83fbe1f57126ab0835c13`
+- `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`
+- `control.mode` 仍为 `paused`，`active` 仍为 `null`，`usage.calls` 仍为 `0`
+- 再次 `dispatch.sh once` / `progress.sh boot` / `next-task.sh` 退出码均为 3
+
+### 5. 总控 Automation 评估
+
+结论：**不可以**安全启用总控 Automation。
+
+依据：
+
+- 共享开关仍为 `paused`，所有者尚未授权 `resume`
+- `paused` 已挡住 `dispatch.sh once` 与 `progress.sh boot`
+- 共享状态读取失败时 fail-closed 成立
+- `extra_budget_usd` 仍为 0，`deepseek_real_calls` 仍为 false，`usage.calls` 仍为 0
+- PR #11 已获 Cursor 独立审查 approved，但这不表示可以 resume、合并或启用 Automation
+- `docs/rnd/AUTOMATIONS.md` 与 D-06 要求所有者在 Automations 页面确认；本环境不能创建或改写 Automation
+- 产品任务仍待授权
+- 共享状态中 **RND-VERIFY** 仍为待审查；审查结论未 import 到 `origin/rnd-state`
+
+还缺：所有者对恢复研发和启用总控 Automation 的明确确认；产品批次授权。本次未创建、未打开 Automation。
+
+### 6. CI、独立审查与合并闸门（2026-12-29 17:29–17:32 Asia/Shanghai）
+
+被审提交：`5b267010ef755ab077aaedb7a7bed257526541ab`。PR：https://github.com/lizibing666/ai-media-studio/pull/11 。未合并。
+
+| 项 | 结果 |
+| --- | --- |
+| CI `rnd-checks / rnd` | SUCCESS |
+| CI `rnd-checks / frontend` | SUCCESS |
+| CI `rnd-checks / backend` | SUCCESS |
+| 独立审查 | **approved**。审查者 `bc-92914332-c8d5-5a7b-95f1-6bcc99ffe40d`。性质为 Cursor 独立审查，不是 DeepSeek Codex。被审 HEAD `5b26701`。结论未写入共享状态 |
+| `scripts/rnd/pr-pipeline.sh merge-if-ready --task RND-VERIFY --pr 11` | 退出码 2。输出：`拒绝：CONTROL 为 paused，禁止合并。` 未加 `--execute` |
+| `origin/rnd-state` | 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`；`control.mode` 仍为 `paused`；`review` 仍为 `null`；RND-VERIFY 仍为待审查 |
+
+CI 通过和独立审查 approved 都不表示可以合并。本轮未 resume，未改 `rnd-state`，未 import 审查结论，未改 LIMITS，未启用 Automation，未启动产品开发。
+
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
 
-- 刷新时间：2026-12-29 16:56 Asia/Shanghai（与上文基线手工对齐；非 `ledger refresh-status` 产物）
-- 分支：`cursor/rnd-state-paused-ledger-6744`（台账回写：PR #9 已合入，`rnd-state` 已 paused 初始化）
-- 对照基线：`main` `60684a3f1b55ccb73321696be3fcf7bffc588028`（PR #9 已合入）
-- 控制开关：远程 `origin/rnd-state` 为 `paused`；状态提交 `44be8a3378cfc5bfea822ccdc35a4afa40896857`；`active` 为 `null`
-- 任务 / 问题 / 独立审查：任务镜像见共享 `state.json` 与 `docs/rnd/TASK_LEDGER.md`。本次未做独立审查，未启动产品任务
+- 刷新时间：2026-12-29 17:32 Asia/Shanghai（与上文基线手工对齐；非 `ledger refresh-status` 产物）
+- 分支：`cursor/cloud-paused-verify-f074`（台账回写：CI 通过、独立审查 approved、paused 禁止合并）
+- 对照基线：`main` `a940fe808a8841c124e83fbe1f57126ab0835c13`（PR #10 已合入）
+- 控制开关：远程 `origin/rnd-state` 为 `paused`；状态提交 `44be8a3378cfc5bfea822ccdc35a4afa40896857`；`active` 为 `null`；共享 `review` 仍为 `null`
+- 任务 / 问题 / 独立审查：任务镜像见共享 `state.json` 与 `docs/rnd/TASK_LEDGER.md`。RND-VERIFY 仍为待审查。PR #11 的 Cursor 独立审查结论为 approved，未 import 到共享状态，未启动产品任务
 
-### 最近一轮检查（paused 初始化验收读回）
+### 最近一轮检查（PR #11）
 
-- 范围：远程 `rnd-state` 读回与 paused 拒绝派发；完整 `--all` 不是本台账分支的目标
-- 说明：`show` 退出码 0；`progress.sh boot` / `dispatch.sh once` / `next-task.sh` 退出码 3。未执行 `resume`，未把模式设为 `running`
+- 范围：CI 三项 SUCCESS；独立审查 approved；`merge-if-ready` 因 paused 拒绝。完整 `--all` 不是本台账分支的目标
+- 说明：被审 HEAD `5b267010ef755ab077aaedb7a7bed257526541ab`。`merge-if-ready --task RND-VERIFY --pr 11` 退出码 2。PR #11 未合并。未执行 `resume`，未把模式设为 `running`
 <!-- rnd:auto:end -->
