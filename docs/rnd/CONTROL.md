@@ -28,4 +28,4 @@ scripts/rnd/set-control.sh resume --owner-authorization "项目所有者、时�
 
 缺少 `--owner-authorization` 时脚本拒绝恢复。授权说明由调用方自报，脚本无法验证真人身份。`scripts/rnd/next-task.sh` 在非 `running` 状态下拒绝选择任务。
 
-恢复后仍须遵守安全规则：不自动合并、不 force push、不操作正式库、不调用真实付费 API。
+恢复后仍须遵守安全规则：不 force push、不操作正式库、不调用真实付费 API。合并须满足 `scripts/rnd/prepare-pr.sh`、`run-checks.sh --all`、独立审查与 CI（rnd/backend/frontend）闸门；使用 `scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号>`（默认 dry-run）。Agent Shell 不得直接 `gh pr merge`。

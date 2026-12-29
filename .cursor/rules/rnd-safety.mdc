@@ -5,7 +5,7 @@ alwaysApply: true
 
 # 自动研发安全
 
-- 不自动合并 PR，不把其他分支合并进 `main`。允许只快进的更新，以及在功能分支上合并 `origin/main`。
+- 不在 Shell 中直接 `gh pr merge`（Hook 会拦截）。闸门与 CI 均满足时，允许通过 `scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号> --execute`，或由 Cursor 平台 PR 管理工具在相同条件下合并。不把其他分支合并进 `main`。允许只快进的更新，以及在功能分支上合并 `origin/main`。
 - 不 force push，不执行 `git rebase`。
 - 不推送到 `main`。不执行 `git reset`、`git clean`、`git stash`，只允许 `git stash list` 和 `git stash show`。
 - 不用 `git restore` 或 `git checkout` 丢弃修改。

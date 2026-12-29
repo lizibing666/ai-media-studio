@@ -52,8 +52,9 @@
 | --- | --- |
 | 已验证 | 研发脚本与 Hook 脚本的回归测试；整改会话中 Shell 和读取 Hook 的实际拦截；审查包过滤和密钥扫描；隔离库检查；worktree 脚本创建和安装 |
 | 仅配置，未在宿主中验证 | `.cursor/agents/`、`.cursor/skills/`、`.cursor/commands/` 的宿主加载；`.cursor/worktrees.json` 由 Agents Window 自动执行；macOS 上的实际运行；`stop` Hook 的执行情况（未配置） |
-| 部分实现 | `pr-pipeline.sh` 可创建/更新 PR、监控 CI、`merge-if-ready` 默认 dry-run；`invoke-ai-review.sh` 仅校验 `AI_*` 环境；`bootstrap-from-git.sh` 重启后读 Git 台账 |
-| 未实现 | 自动上传审查 ZIP 到 DeepSeek/Codex；改写或关闭 Cursor Automations；身份的密码学证明；Agent 自动合并 PR；非 Shell 工具拦截；跨 checkout 的统一暂停开关 |
+| 已验证（Linux Cloud） | `cloud-bootstrap.sh` 幂等；`pr-pipeline` 单测；DeepSeek 桩端到端；`PROGRESS`/`REVIEW_SNAPSHOT` 恢复；Hook 拦截 `gh pr merge` |
+| 部分实现 | `pr-pipeline.sh` 创建/更新 PR（解析 URL）、CI 监控、闸门后 `merge-if-ready --match-head-commit`；`dispatch.sh`；`invoke-ai-review.sh run`（预算>0 + 桩） |
+| 未实现 | Dashboard 自动绑定 `environment.json`；Automations 改写；macOS 云主机 Docker（见 internal macos-cloud-verify）；非 Shell 工具拦截 |
 
 ## 明确不做
 

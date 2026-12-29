@@ -5,9 +5,10 @@
 ## 当前基线
 
 - 默认分支：`main`
-- 最新已核对的 `main` 提交：`bcd52c0`，合并 PR #5 配音批次
-- 研发体系 PR：#7，分支 `cursor/ai-rnd-system-6744`，尚未合并
-- GitHub Actions：`ade02bc` 上 rnd、backend、frontend 均已通过。后续提交以 PR 页面的检查结果为准
+- 最新已核对的 `main` 提交：`1a9f091`（`origin/main` 截至 2026-12-29）
+- 研发体系验证 PR：**#8**，分支 `cursor/rnd-system-verify-6744`（送审中）
+- 历史 PR #7（`cursor/ai-rnd-system-6744`）：任务 **RND-01** 已标为已完成；能力在 #8 延续
+- **macOS 云主机**（非用户本机）：`run-checks --rnd` 与 `pack --prepare` 通过；**无 Docker**，隔离库未跑。详见 Project store `internal/ai-rnd-system/macos-cloud-verify/report.md`
 
 ## 产品闭环
 
@@ -15,7 +16,7 @@
 
 ## 研发体系
 
-`baa3d21` 首轮审查和 `b27bce8` 复审都未建议合并。第二轮整改修正了后端测试隔离说明，统一了闭环顺序，增加了远程审查结论的导出导入，并放开了受限的分支同步。独立审查者 `bc-872def09-efd6-5729-9744-913bf368d9ef` 于 11:37（上海时间）对 `ade02bc` 给出 approved，建议所有者考虑合并。项目所有者合并前，不把本体系写成已上线。
+首轮体系在 PR #7 上经 Cursor 独立审查；当前轮次在 **PR #8** 做云端可执行性整改（`cloud-bootstrap`、`pr-pipeline` 闸门、`PROGRESS`/`REVIEW_SNAPSHOT`、DeepSeek 桩）。**不宣布体系已上线**，待 #8 独立审查与所有者合并。
 
 ## 控制
 
@@ -24,22 +25,22 @@
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
 
-- 刷新时间：2026-12-29 14:39:37 Asia/Shanghai
-- 分支：`cursor/rnd-system-verify-6744`；刷新时 HEAD：`77220d819dd52ab8c393b61dde77112b3a84c969`
+- 刷新时间：2026-12-29 14:49:26 Asia/Shanghai
+- 分支：`cursor/rnd-system-verify-6744`；刷新时 HEAD：`672ce015bf1af825bca01876363984cd2143fae6`
 - 控制开关：`paused`
-- 任务：进行中 1，待审查 1，待授权 8，已完成 1
+- 任务：待审查 1，待授权 8，已完成 2
 - 问题：开放 16，已关闭 10
 - 独立审查：本工作区没有登记独立审查记录。
 
 ### 最近一轮检查
 
-- 检查轮次：`20261229-143603-14987`（2026-12-29 14:39:31 Asia/Shanghai）
+- 检查轮次：`20261229-144559-25903`（2026-12-29 14:49:22 Asia/Shanghai）
 - 范围：`all`；结果：**PASS**
-- 检查时 HEAD：`77220d819dd52ab8c393b61dde77112b3a84c969`
-- 检查时指纹：`sha256:5f55aafe6baa0e5f102c4204aa7d48d2b2999ac5fd6105bebcf86cfbc129244f`
-- rnd：PASS Ran 35 tests in 12.599s
+- 检查时 HEAD：`672ce015bf1af825bca01876363984cd2143fae6`
+- 检查时指纹：`sha256:709ffad3cbe3f98311c3fac1dc3ce44bf8940f131df2eaa960dda810fb65c849`
+- rnd：PASS Ran 44 tests in 13.235s
 - backend-prereq：PASS ffmpeg and ffprobe found
-- backend：PASS 543 passed, 1 warning in 174.40s (0:02:54)
+- backend：PASS 543 passed, 1 warning in 167.02s (0:02:47)
 - vitest：PASS Tests  111 passed (111)
 - typecheck：PASS
 - build：PASS

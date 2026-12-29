@@ -4,6 +4,7 @@
 
 ## 每次开始
 
+0. **Cursor Cloud（Linux）**：`scripts/rnd/cloud-bootstrap.sh`（幂等；Dashboard 未绑定 environment.json 时必跑）。
 1. 读 `docs/rnd/CONTROL.md`。`paused` 时不选新任务。
 2. 读 `docs/rnd/TASK_LEDGER.md`、`docs/rnd/STATUS.md` 和 `.cursor/rules/`。
 3. 先运行 `scripts/rnd/pack-review-zip.sh --prepare --task <任务编号>`，确认审查包流程可用并记下打包命令。

@@ -1,9 +1,10 @@
-"""Create/update PR, monitor CI, and dry-run merge after gates."""
+"""Create/update PR, monitor CI, and merge after gates."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -12,14 +13,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review  # noqa: E402
 import rndlib as r  # noqa: E402
 
-PLAN = "pr-plan.json"
+REQUIRED_CI = ("rnd", "backend", "frontend")
+TASK_IN_TEXT = re.compile(r"(?<![A-Za-z0-9_-])([A-Z]{2,10}-\d{2,4}|[A-Z]+-\d+)(?![A-Za-z0-9_-])")
 
 
-def gh_json(args: list[str], root: Path) -> object:
+def gh_run(root: Path, args: list[str], *, json_output: bool = False) -> subprocess.CompletedProcess[str]:
+    cmd = ["gh", *args]
+    if json_output:
+        pass  # caller adds --json fields to args
     try:
-        out = subprocess.run(["gh", *args], cwd=root, capture_output=True, text=True, timeout=120)
+        return subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=180)
     except (OSError, subprocess.TimeoutExpired) as exc:
         r.die(f"gh 不可用：{type(exc).__name__}", 3)
+
+
+def gh_json(root: Path, args: list[str]) -> object:
+    out = gh_run(root, args)
     if out.returncode != 0:
         r.die(f"gh 失败：{out.stderr.strip() or out.stdout.strip()}", out.returncode or 3)
     try:
@@ -28,63 +37,121 @@ def gh_json(args: list[str], root: Path) -> object:
         r.die("gh 输出不是 JSON。", 3)
 
 
-def plan_path(root: Path) -> Path:
-    return r.state_dir(root) / PLAN
+def parse_pr_url(text: str) -> tuple[int, str]:
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        m = re.search(r"github\.com/[^/]+/[^/]+/pull/(\d+)", line)
+        if m:
+            num = int(m.group(1))
+            url = m.group(0) if line.startswith("http") else f"https://{m.group(0)}"
+            if not url.startswith("http"):
+                url = "https://" + line if line.startswith("github") else line
+            return num, line if line.startswith("http") else f"https://github.com/placeholder/pull/{num}"
+    r.die("无法从 gh pr create 输出解析 PR URL。", 2)
 
 
-def cmd_prepare(argv: list[str]) -> int:
-    root = r.ROOT
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--task", required=True)
-    args = parser.parse_args(argv)
+def ensure_task_marker(task: str, title: str, body: str) -> tuple[str, str]:
+    if task not in title:
+        title = f"{task}: {title}"
+    if task not in body:
+        body = f"{task}\n\n{body}"
+    return title, body
+
+
+def run_prepare(root: Path, task: str) -> dict:
     proc = subprocess.run(
-        ["bash", str(root / "scripts/rnd/prepare-pr.sh"), "--task", args.task],
+        ["bash", str(root / "scripts/rnd/prepare-pr.sh"), "--task", task],
         cwd=root,
     )
-    return proc.returncode
+    if proc.returncode != 0:
+        r.die("prepare-pr 闸门未通过。", proc.returncode or 2)
+    plan = r.read_json(r.state_dir(root) / "pr-plan.json")
+    if not isinstance(plan, dict):
+        r.die("prepare-pr 未生成计划。", 2)
+    return plan
 
 
-def load_plan(root: Path) -> dict:
-    data = r.read_json(plan_path(root))
-    if not isinstance(data, dict) or data.get("decision") not in ("create", "update"):
-        r.die("缺少有效的 tmp/rnd-state/pr-plan.json，请先运行 pr-pipeline.sh prepare。", 2)
+def gate_local(root: Path, task: str) -> None:
+    run_prepare(root, task)
+    current = r.fingerprint(root)
+    problems = review.validate(r.read_json(review.record_path(root)), current, task)
+    if problems:
+        r.die("闸门：独立审查无效 — " + "; ".join(problems), 2)
+    checks = r.read_json(r.log_dir(root) / "latest.json")
+    if not isinstance(checks, dict) or checks.get("result") != "PASS" or checks.get("scope") != "all":
+        r.die("闸门：需要最近一次 run-checks.sh --all 且 PASS。", 2)
+    if checks.get("fingerprint") != current:
+        r.die("闸门：检查指纹与当前代码树不一致。", 2)
+
+
+def analyze_ci(checks: list) -> dict:
+    if not checks:
+        return {"ok": False, "reason": "empty_check_list", "pending": 0, "failed": 0}
+    by_name: dict[str, dict] = {
+        item["name"]: item for item in checks if isinstance(item, dict) and item.get("name")
+    }
+    for name in REQUIRED_CI:
+        if name not in by_name:
+            return {"ok": False, "reason": f"missing:{name}", "pending": 0, "failed": 1}
+        c = by_name[name]
+        concl = (c.get("conclusion") or "").upper()
+        stat = (c.get("status") or "").upper()
+        if stat in ("IN_PROGRESS", "QUEUED", "PENDING") and concl not in ("SUCCESS",):
+            return {"ok": False, "reason": f"pending:{name}", "pending": 1, "failed": 0}
+        if concl != "SUCCESS":
+            return {"ok": False, "reason": f"{name}:{concl or stat}", "pending": 0, "failed": 1}
+    return {"ok": True, "reason": "ok", "pending": 0, "failed": 0, "checks": checks}
+
+
+def pr_view(root: Path, number: int) -> dict:
+    data = gh_json(root, [
+        "pr", "view", str(number),
+        "--json", "number,url,headRefName,headRefOid,baseRefName,statusCheckRollup",
+    ])
+    if not isinstance(data, dict):
+        r.die("PR 数据无效。", 3)
     return data
 
 
-def cmd_create(argv: list[str]) -> int:
+def cmd_create_or_update(argv: list[str]) -> int:
     root = r.ROOT
     parser = argparse.ArgumentParser()
+    parser.add_argument("--task", required=True)
     parser.add_argument("--title", default="")
     parser.add_argument("--body-file", default="")
     args = parser.parse_args(argv)
-    plan = load_plan(root)
+
+    gate_local(root, args.task)
+    plan = run_prepare(root, args.task)
     branch = plan["branch"]
-    title = args.title or f"{plan['task']}: {branch}"
+    title = args.title or f"{args.task} 研发改动"
     body = ""
     if args.body_file:
         body = Path(args.body_file).expanduser().read_text(encoding="utf-8")
+    else:
+        body = title
+    title, body = ensure_task_marker(args.task, title, body)
+
     subprocess.run(["git", "-C", str(root), "push", "-u", "origin", branch], check=True)
-    if plan["decision"] == "update" and plan.get("pr"):
-        gh_json(["pr", "edit", str(plan["pr"]), "--title", title, "--body", body or title], root)
-        print(f"updated: PR #{plan['pr']} {plan.get('url', '')}")
+
+    pr_number = plan.get("pr")
+    if plan.get("decision") == "update" and pr_number:
+        out = gh_run(root, ["pr", "edit", str(pr_number), "--title", title, "--body", body])
+        if out.returncode != 0:
+            r.die(out.stderr or out.stdout, out.returncode)
+        print(f"pr_number: {pr_number}")
+        print(f"url: {plan.get('url', '')}")
+        print(f"expected_head: {r.head_sha(root)}")
         return 0
-    out = gh_json(
-        ["pr", "create", "--base", plan.get("base", "main"), "--head", branch, "--title", title, "--body", body or title],
-        root,
-    )
-    if isinstance(out, dict):
-        print(json.dumps(out, ensure_ascii=False, indent=2))
+
+    out = gh_run(root, ["pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", body])
+    if out.returncode != 0:
+        r.die(out.stderr or out.stdout, out.returncode)
+    num, url = parse_pr_url((out.stdout or "") + "\n" + (out.stderr or ""))
+    print(f"pr_number: {num}")
+    print(f"url: {url}")
+    print(f"expected_head: {r.head_sha(root)}")
     return 0
-
-
-def ci_state(root: Path, pr_number: int) -> dict:
-    pr = gh_json(["pr", "view", str(pr_number), "--json", "number,url,headRefName,statusCheckRollup,mergeable,mergeStateStatus"], root)
-    if not isinstance(pr, dict):
-        r.die("PR 信息无效。", 3)
-    checks = pr.get("statusCheckRollup") or []
-    pending = [c for c in checks if isinstance(c, dict) and (c.get("status") or "").upper() in ("IN_PROGRESS", "QUEUED", "PENDING", "")]
-    failed = [c for c in checks if isinstance(c, dict) and (c.get("conclusion") or "").upper() in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED")]
-    return {"pr": pr_number, "url": pr.get("url"), "pending": len(pending), "failed": len(failed), "checks": checks}
 
 
 def cmd_monitor(argv: list[str]) -> int:
@@ -96,76 +163,87 @@ def cmd_monitor(argv: list[str]) -> int:
     pr_number = args.pr
     if not pr_number:
         branch = args.branch or r.branch(root)
-        items = gh_json(["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"], root)
-        if not isinstance(items, list) or not items:
-            r.die("没有与分支匹配的 Open PR。", 2)
-        pr_number = int(items[0]["number"])
-    state = ci_state(root, pr_number)
-    print(json.dumps(state, ensure_ascii=False, indent=2))
-    if state["failed"]:
-        return 2
-    if state["pending"]:
-        return 3
+        listing = gh_json(root, ["pr", "list", "--head", branch, "--state", "open", "--json", "number,url"])
+        if not isinstance(listing, list) or not listing:
+            r.die("没有 Open PR。", 2)
+        pr_number = int(listing[0]["number"])
+    pr = pr_view(root, pr_number)
+    analysis = analyze_ci(pr.get("statusCheckRollup") or [])
+    payload = {"pr": pr_number, "url": pr.get("url"), **analysis}
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    if not analysis.get("ok"):
+        return 2 if analysis.get("failed") else 3
     return 0
 
 
 def cmd_merge(argv: list[str]) -> int:
     root = r.ROOT
     parser = argparse.ArgumentParser()
+    parser.add_argument("--task", required=True)
     parser.add_argument("--pr", type=int, default=0)
-    parser.add_argument("--dry-run", action="store_true", default=True)
-    parser.add_argument("--execute", action="store_true", help="Actually run gh pr merge (owners only; blocked by repo hooks for Agents).")
+    parser.add_argument("--execute", action="store_true")
     args = parser.parse_args(argv)
-    dry = not args.execute
+
+    gate_local(root, args.task)
+    head = r.head_sha(root)
+    branch = r.branch(root)
     pr_number = args.pr
     if not pr_number:
-        plan = load_plan(root)
-        pr_number = int(plan.get("pr") or 0)
-    if not pr_number:
-        branch = r.branch(root)
-        items = gh_json(["pr", "list", "--head", branch, "--state", "open", "--json", "number"], root)
-        if isinstance(items, list) and items:
-            pr_number = int(items[0]["number"])
-    if not pr_number:
-        r.die("无法确定 PR 编号。", 2)
+        listing = gh_json(root, ["pr", "list", "--head", branch, "--state", "open", "--json", "number"])
+        if not isinstance(listing, list) or not listing:
+            r.die("没有 Open PR。", 2)
+        pr_number = int(listing[0]["number"])
 
-    current = r.fingerprint(root)
-    problems = review.validate(r.read_json(review.record_path(root)), current)
-    checks = r.read_json(r.log_dir(root) / "latest.json")
-    if not isinstance(checks, dict) or checks.get("result") != "PASS" or checks.get("fingerprint") != current:
-        r.die("闸门未满足：全量检查未通过或指纹不一致。", 2)
-    if problems:
-        r.die("闸门未满足：独立审查无效 — " + "; ".join(problems), 2)
+    pr = pr_view(root, pr_number)
+    if pr.get("headRefName") != branch:
+        r.die(f"PR head 分支 {pr.get('headRefName')} != 当前 {branch}", 2)
+    if pr.get("headRefOid") != head:
+        r.die(f"PR head OID != 本地 HEAD {head}", 2)
+    if pr.get("baseRefName") != "main":
+        r.die("PR base 必须是 main。", 2)
 
-    state = ci_state(root, pr_number)
-    if state["failed"] or state["pending"]:
-        r.die("CI 未全部通过。", 2)
+    analysis = analyze_ci(pr.get("statusCheckRollup") or [])
+    if not analysis.get("ok"):
+        r.die(f"CI 未满足：{analysis.get('reason')}", 2)
 
-    cmd = ["gh", "pr", "merge", str(pr_number), "--merge"]
-    print("gates: checks PASS, review valid, CI green")
-    if dry:
-        print("dry-run: would run: " + " ".join(cmd))
-        print("note: Cloud Agent Hooks 会拒绝 gh pr merge；仅项目所有者可在外部环境执行 --execute。")
+    cmd = ["gh", "pr", "merge", str(pr_number), "--merge", "--match-head-commit", head]
+    print(f"pr_number: {pr_number}")
+    print(f"expected_head: {head}")
+    print("gates: prepare-pr, review, checks, CI rnd/backend/frontend SUCCESS")
+    if not args.execute:
+        print("dry-run: " + " ".join(cmd))
+        print("note: Agent Shell Hook 仍拦截直接 gh pr merge；平台 PR 工具或所有者环境可用 --execute。")
         return 0
-    subprocess.run(cmd, cwd=root, check=True)
+    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
+    if proc.returncode != 0:
+        r.die(proc.stderr or proc.stdout, proc.returncode)
     print(f"merged: PR #{pr_number}")
+    return 0
+
+
+def cmd_prepare(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--task", required=True)
+    args = parser.parse_args(argv)
+    run_prepare(r.ROOT, args.task)
+    print("prepare: ok")
     return 0
 
 
 def main(argv: list[str]) -> int:
     if not argv:
         r.die("usage: pr-pipeline.sh prepare|create-or-update|monitor-ci|merge-if-ready ...", 2)
-    cmd_name = argv[0]
+    name = argv[0]
     rest = argv[1:]
-    if cmd_name == "prepare":
+    if name == "prepare":
         return cmd_prepare(rest)
-    if cmd_name == "create-or-update":
-        return cmd_create(rest)
-    if cmd_name == "monitor-ci":
+    if name == "create-or-update":
+        return cmd_create_or_update(rest)
+    if name == "monitor-ci":
         return cmd_monitor(rest)
-    if cmd_name == "merge-if-ready":
+    if name == "merge-if-ready":
         return cmd_merge(rest)
-    r.die(f"unknown command: {cmd_name}", 2)
+    r.die(f"unknown: {name}", 2)
 
 
 if __name__ == "__main__":

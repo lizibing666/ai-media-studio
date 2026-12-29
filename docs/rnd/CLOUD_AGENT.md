@@ -4,8 +4,8 @@
 
 ## 环境
 
-- 配置文件：`.cursor/environment.json`（与 Dashboard 的 environment 指向同一文件时，以仓库为准）。
-- `install` 调用 `scripts/rnd/setup-worktree.sh`，与 `.cursor/worktrees.json` 的本机 worktree 安装一致。
+- 个人环境若 Dashboard 的 `environmentJsonPath` 为 null，**以仓库为准或手动执行** `scripts/rnd/cloud-bootstrap.sh`（幂等）。
+- `.cursor/environment.json` 的 `install` 即 `cloud-bootstrap.sh`：apt 依赖、Docker 组/`setfacl`、socket 就绪、`setup-worktree.sh`。
 - 隔离测试库：不在 Build 里常驻数据库。`start` 会启动 `dockerd` 并配置本机 socket，供 `scripts/rnd/with-isolated-test-db.sh` 与 `apps/api/tests/conftest.py` 中的 `workflow_pg` 夹具调用 `docker`。详见 `docs/TECHNICAL_ARCHITECTURE.md` 的 Cloud 小节。
 
 ## 重启后恢复状态

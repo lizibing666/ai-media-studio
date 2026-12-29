@@ -31,7 +31,30 @@ scripts/rnd/pack-review-zip.sh --prepare --task <编号>
 - 不要把 Codex 或 DeepSeek 的本地配置文件复制成项目 `.env`。
 - 审查不合并 PR。
 
-## 可选 `AI_*` 辅助脚本
+## 云端 DeepSeek 审查（可选）
+
+默认 **`docs/rnd/LIMITS.json` 中 `extra_budget_usd` 为 0**，`invoke-ai-review.sh run` 会拒绝，避免意外费用。开启时需：
+
+1. 项目所有者在 Cursor **Cloud Agents Secrets** 注入 `AI_PROVIDER`、`AI_API_BASE_URL`、`AI_API_KEY`、`AI_MODEL`（与产品 `AI_*` 同名约定；**不读取**仓库 `.env`）。
+2. 将 `RND_AI_REVIEW_ENABLED=true` 写入 Agent 环境，并在 `LIMITS.json` 中显式提高预算（仍建议先用本地 HTTP 桩验收）。
+3. 默认由**另一个 Cloud Agent** 担任独立审查；DeepSeek 只做辅助，结论仍须 `record-review.sh import` 或写入 `docs/rnd/REVIEW_SNAPSHOT.json` 后 `progress.sh recover-review`。
+
+命令：
+
+```bash
+scripts/rnd/invoke-ai-review.sh run --task <编号> --developer <开发者> --reviewer <审查者> --output tmp/review.json
+```
+
+只发送过滤后的 `git diff`（与审查包相同排除规则），解析 JSON 结论，受 `max_deepseek_calls_per_day` 限制。
+
+参考价格（官方，USD / 百万 token，随缓存命中浮动）：
+
+| 模型 | 输入 | 输出 |
+| --- | --- | --- |
+| deepseek-flash | $0.15–$0.30 | $0.6–$1.2 |
+| deepseek-v4-pro | $0.66–$1.32 | $1.98–$3.96 |
+
+## 可选 `AI_*` 校验脚本
 
 `scripts/rnd/invoke-ai-review.sh` 与产品适配层共用 `AI_PROVIDER`、`AI_API_BASE_URL`、`AI_API_KEY`、`AI_MODEL` 命名约定，但：
 

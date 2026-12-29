@@ -34,20 +34,20 @@
 <!-- rnd:auto:begin -->
 ## 自动生成的交付数据
 
-- 生成时间：2026-12-29 14:39:37 Asia/Shanghai
+- 生成时间：2026-12-29 14:49:27 Asia/Shanghai
 - 性质：开发自检记录。
-- 任务：RND-VERIFY 云端研发体系真实验证（进行中）
+- 任务：RND-VERIFY 云端研发体系真实验证（待审查）
 - 独立审查：本工作区没有登记独立审查记录。
 
 ### 检查结果
 
-- 检查轮次：`20261229-143603-14987`（2026-12-29 14:39:31 Asia/Shanghai）
+- 检查轮次：`20261229-144559-25903`（2026-12-29 14:49:22 Asia/Shanghai）
 - 范围：`all`；结果：**PASS**
-- 检查时 HEAD：`77220d819dd52ab8c393b61dde77112b3a84c969`
-- 检查时指纹：`sha256:5f55aafe6baa0e5f102c4204aa7d48d2b2999ac5fd6105bebcf86cfbc129244f`
-- rnd：PASS Ran 35 tests in 12.599s
+- 检查时 HEAD：`672ce015bf1af825bca01876363984cd2143fae6`
+- 检查时指纹：`sha256:709ffad3cbe3f98311c3fac1dc3ce44bf8940f131df2eaa960dda810fb65c849`
+- rnd：PASS Ran 44 tests in 13.235s
 - backend-prereq：PASS ffmpeg and ffprobe found
-- backend：PASS 543 passed, 1 warning in 174.40s (0:02:54)
+- backend：PASS 543 passed, 1 warning in 167.02s (0:02:47)
 - vitest：PASS Tests  111 passed (111)
 - typecheck：PASS
 - build：PASS

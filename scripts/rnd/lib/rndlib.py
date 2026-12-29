@@ -244,6 +244,8 @@ STATUS_LEDGERS = frozenset({
     "docs/rnd/DELIVERY_REPORT.md",
     "docs/rnd/TASK_LEDGER.md",
     "docs/rnd/ISSUE_LEDGER.md",
+    "docs/rnd/PROGRESS.md",
+    "docs/rnd/REVIEW_SNAPSHOT.json",
 })
 MIN_AUTHORIZATION = 8
 

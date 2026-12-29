@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Optional DeepSeek / OpenAI-compatible independent review helper.
-# Default: disabled. Never reads .env. Keys only from process environment.
-# Does not call paid APIs unless RND_AI_REVIEW_ALLOW_NETWORK=1 (not set in CI or Cloud Agents).
-# Usage: invoke-ai-review.sh [--task ID] [--validate-only]
+# DeepSeek / OpenAI-compatible review helper. Default off; never reads .env.
+# Usage: invoke-ai-review.sh validate | run --task ID --developer NAME [--output path]
 
 set -euo pipefail
 
@@ -10,4 +8,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/rnd/common.sh
 source "$ROOT/scripts/rnd/common.sh"
 PY="$(rnd_python)"
-exec "$PY" -B "$ROOT/scripts/rnd/lib/ai_review.py" "$@"
+CMD="${1:-validate}"
+shift || true
+case "$CMD" in
+  validate) exec "$PY" -B "$ROOT/scripts/rnd/lib/ai_review.py" "$@" ;;
+  run) exec "$PY" -B "$ROOT/scripts/rnd/lib/deepseek_review.py" run "$@" ;;
+  *) echo "usage: invoke-ai-review.sh validate|run ..." >&2; exit 2 ;;
+esac

@@ -27,7 +27,11 @@ echo "- tmp/rnd-state/review.json — re-import with scripts/rnd/record-review.s
 echo "- tmp/rnd-logs/latest.json — re-run scripts/rnd/run-checks.sh --all"
 echo "- tmp/review-packages/ — rebuild with pack-review-zip.sh"
 echo
+echo "=== Progress boot ==="
+bash "$ROOT/scripts/rnd/progress.sh" boot 2>/dev/null || true
+echo
 echo "=== Next steps ==="
-echo "1. scripts/rnd/status.sh"
-echo "2. Read docs/rnd/CONTROL.md; if paused, next-task exits 3"
-echo "3. scripts/rnd/next-task.sh  # only when running and tasks are 已授权"
+echo "1. Linux Cloud: scripts/rnd/cloud-bootstrap.sh"
+echo "2. scripts/rnd/status.sh"
+echo "3. scripts/rnd/dispatch.sh once  # 总控调度"
+echo "4. 审查恢复: scripts/rnd/progress.sh recover-review"

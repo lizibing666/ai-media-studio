@@ -15,7 +15,7 @@
 9. **推送并打包。** 提交状态台账并推送被审提交，然后执行第 3 步的打包命令。
 10. **独立审查。** 未参与开发的审查者检出被审提交，复算指纹并导出结论文件，见 `docs/rnd/CODEX_REVIEW.md`。开发侧用 `scripts/rnd/record-review.sh import` 导入。
 11. **整改或登记结论。** 未通过则整改并回到第 6 步。通过后再次运行 `refresh-status` 和 `delivery-report`，把结论写回状态台账，提交并推送。
-12. **准备 PR。** 运行 `scripts/rnd/prepare-pr.sh --task <编号>`，再用 `scripts/rnd/pr-pipeline.sh create-or-update` 按 `tmp/rnd-state/pr-plan.json` 创建或更新 PR。`scripts/rnd/pr-pipeline.sh monitor-ci` 轮询 CI；闸门和 CI 均满足时，`merge-if-ready` 默认 dry-run，由项目所有者决定是否在外部执行 `--execute`。Cloud Agent 不得自行合并。
+12. **准备 PR。** `scripts/rnd/pr-pipeline.sh create-or-update --task <编号>`（内部重新执行 `prepare-pr`；标题/正文须含任务编号）。`monitor-ci` 要求 rnd/backend/frontend 均 SUCCESS 且检查列表非空。`merge-if-ready --task <编号> --match-head-commit`（通过 `--execute` 执行；默认 dry-run）。进度写入 `docs/rnd/PROGRESS.md`；审查结论可恢复自 `docs/rnd/REVIEW_SNAPSHOT.json`。
 13. **收尾与下一任务。** PR 由所有者合并后，再把任务标为 `已完成`。继续下一项时重新读取开关，回到第 1 步，并新建独立的功能分支，不在上一项未合并的分支上继续开发。
 
 ## 指纹范围

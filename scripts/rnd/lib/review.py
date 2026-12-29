@@ -66,6 +66,9 @@ def store(root: Path, record: dict) -> None:
     state = r.state_dir(root)
     state.mkdir(parents=True, exist_ok=True)
     r.write_json(record_path(root), record)
+    snap = root / "docs" / "rnd" / "REVIEW_SNAPSHOT.json"
+    if record.get("format") == FORMAT:
+        r.write_json(snap, record)
     with (state / "review-history.jsonl").open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -183,6 +186,16 @@ def open_prs(root: Path, source: str | None) -> list[dict]:
     return data
 
 
+def _dirty_outside_ledgers(root: Path) -> bool:
+    for line in r.git_text(root, "status", "--porcelain").splitlines():
+        if not line.strip():
+            continue
+        path = line[3:].split(" -> ")[-1].strip()
+        if path not in r.STATUS_LEDGERS:
+            return True
+    return False
+
+
 def prepare_pr(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="scripts/rnd/prepare-pr.sh")
     parser.add_argument("--task", required=True)
@@ -191,7 +204,7 @@ def prepare_pr(argv: list[str]) -> int:
     root = r.ROOT
     current = r.fingerprint(root)
     problems = []
-    if r.git_text(root, "status", "--porcelain").strip():
+    if _dirty_outside_ledgers(root):
         problems.append("工作区有未提交改动")
     checks = r.read_json(r.log_dir(root) / "latest.json")
     if not isinstance(checks, dict):
