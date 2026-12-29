@@ -19,4 +19,8 @@ readonly: true
 - 不把 Cursor 本地审查写成 DeepSeek Codex 审查。DeepSeek Codex 通道未接通时，结论必须标明审查者身份。
 - 审查未完成或审查者身份无法确认时，任务保持待审查。
 
-输出审查记录：开发者身份、审查者身份、代码树指纹、结论（approved / changes_requested / rejected）、范围、HEAD、发现、是否建议进入人工验收。调用方按这份原文用 `scripts/rnd/record-review.sh record` 登记，不得改写结论或身份。不合并 PR。
+- 审查 `docs/rnd/STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`、`ISSUE_LEDGER.md` 时注意它们不计入指纹。
+
+输出审查记录：任务编号、开发者身份、审查者身份、代码树指纹、结论（approved / changes_requested / rejected）、范围、HEAD、发现、是否建议进入人工验收。
+
+在远程 checkout 中独立工作时，审查者用 `scripts/rnd/record-review.sh export` 生成结论文件，交回开发侧用 `record-review.sh import` 导入。作为只读子 Agent 时，调用方按输出原文用 `record-review.sh record` 登记，不得改写结论或身份。不合并 PR。

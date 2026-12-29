@@ -81,6 +81,8 @@ class Pack(RepoCase):
             self.assertIn("repo/README.md", names)
             self.assertIn("repo/src/app.py", names)
             self.assertIn("CODEX_REVIEW_INSTRUCTIONS.md", names)
+            mode = z.getinfo("repo/scripts/rnd/record-review.sh").external_attr >> 16
+            self.assertTrue(mode & 0o111)
             for bad in ("storage/audio/clip.ogg", "cover.png", "creds/.e" + "nv", "link.txt", "staged.pem", "loose.jpg", "untracked-link"):
                 self.assertNotIn("repo/" + bad, names)
                 self.assertNotIn(bad.encode(), blob)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Record or verify an independent review. Usage: record-review.sh record|verify|fingerprint
+# Record or verify an independent review. Usage: record-review.sh record|export|import|verify|fingerprint
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/rnd/common.sh

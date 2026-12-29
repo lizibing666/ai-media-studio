@@ -49,3 +49,19 @@ Skills 保留 rnd-* 名称供流程自动发现，Commands 改用动词开头的
 ## D-12 测试进程覆盖本机配置
 
 运行检查时用进程环境变量把 AI、IMAGE、TTS、WORKFLOW 等配置恢复为 Settings 默认值，使测试不继承本机 .env 中的真实配置。
+
+## D-13 状态台账不计入审查指纹
+
+docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md 排除出指纹，使检查结果和审查结论可以回写而不失效。代价是这四份文件在审查后的改动不受指纹保护，任务授权列也可能在审查后被修改。流程说明集中到 docs/rnd/LOOP.md，CONTROL.md、DECISIONS.md、规则、脚本和其他流程说明仍计入指纹。
+
+## D-14 远程审查通过可携带结论文件回传
+
+送审前必须提交并推送被审提交。远程审查者在同一提交的干净 checkout 中导出结论文件，开发侧导入时从该提交复算指纹。
+
+## D-15 允许只快进更新和向功能分支合并 origin/main
+
+用于同步 main 和解决冲突。仍禁止合并进 main、rebase 和 force push。
+
+## D-16 后端 pytest 只能经隔离库脚本运行
+
+conftest.py 的夹具是按需的，部分测试使用默认数据库配置。Hook 拒绝直接运行 pytest，CI 通过 scripts/rnd/run-checks.sh --backend 运行。

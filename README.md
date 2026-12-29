@@ -47,6 +47,13 @@ cd apps/api
 
 健康检查地址是 `http://127.0.0.1:8000/api/v1/health`。
 
+后端测试在仓库根目录经隔离库脚本运行：
+
+```bash
+scripts/rnd/run-checks.sh --backend
+scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/python -m pytest -q tests/test_assets.py
+```
+
 前端：
 
 ```bash

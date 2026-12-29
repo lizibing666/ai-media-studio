@@ -50,8 +50,33 @@ DENIED = [
     "git switch --discard-changes feat/a",
     "gh pr merge 7 --squash",
     "gh -R o/r pr merge 7",
-    "git merge origin/main",
+    "git merge feature/other",
     "git merge",
+    "git merge --squash origin/main",
+    "git pull",
+    "git pull --rebase",
+    "git pull --ff-only --rebase",
+    "git rebase origin/main",
+    "git switch main && git merge origin/x",
+    "git switch main; git merge origin/main",
+    "git switch -C main",
+    "git branch -D main",
+    "git worktree remove --force /tmp/x",
+    "export TARGET=main; git push origin HEAD:$TARGET",
+    "git push origin $BRANCH",
+    "python3.12 -m pytest -q",
+    "cd apps/api && .venv/bin/python -m pytest",
+    "cd apps/api && .venv/bin/pytest tests/test_assets.py",
+    "apps/api/.venv/bin/python -Im pytest apps/api/tests",
+    "pytest apps/api/tests/test_assets.py",
+    "scripts/rnd/with-isolated-test-db.sh -- true; pytest",
+    "scripts/rnd/with-isolated-test-db.sh -- DATABASE_URL=x pytest",
+    "scripts/rnd/with-isolated-test-db.sh -- git push -f",
+    "python3.12 -Im alembic upgrade head",
+    "python3.12 -Bmalembic upgrade head",
+    "alembic revision --autogenerate -m x",
+    ".venv/bin/python -m app.cli.init_workspace",
+    "echo \"$(cat <<'EOF'\nIt's\nEOF\n)\"; git reset",
     "gh api -X PUT repos/o/r/pulls/7/merge",
     "gh api graphql -f query='mutation { mergePullRequest(input:{}) }'",
     "docker compose down -v",
@@ -130,7 +155,17 @@ ALLOWED = [
     "scripts/rnd/with-isolated-test-db.sh -- bash -c 'cd apps/api && .venv/bin/python -m pytest'",
     "rg -n 'process.env' apps/web/src",
     "rg import.meta.env apps/web",
-    "python3.12 -m pytest -q",
+    "python3.12 -m unittest discover -s scripts/rnd/tests",
+    "scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/python -m pytest -q tests/test_assets.py",
+    "bash scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/pytest -q",
+    "scripts/rnd/run-checks.sh --backend",
+    "git merge origin/main",
+    "git merge --ff-only origin/main",
+    "git merge --abort",
+    "git pull --ff-only",
+    "git pull --ff-only origin feat/work",
+    "git commit -m \"$(cat <<'EOF'\nIt's a (test\nEOF\n)\"",
+    "git push origin \"$(git branch --show-current)\"",
     "npm test && npm run build",
     "env FOO=1 git status",
     "printenv HOME",
@@ -194,6 +229,16 @@ class HookPolicyTest(unittest.TestCase):
             self.assertEqual(self.decide("git push", d), "deny")
             self.assertEqual(self.decide("git push origin HEAD", d), "deny")
             self.assertEqual(self.decide(f"git -C {d} push"), "deny")
+            self.assertEqual(self.decide("git merge origin/main", d), "deny")
+            self.assertEqual(self.decide("git merge --ff-only feat/x", d), "deny")
+            self.assertEqual(self.decide("git pull --ff-only origin feat/x", d), "deny")
+            self.assertEqual(self.decide("git merge --ff-only origin/main", d), "allow")
+
+    def test_pytest_message(self):
+        with self.assertRaises(hp.Deny) as caught:
+            hp.shell_decision({"command": "python3.12 -m pytest", "cwd": self.repo})
+        self.assertIn("with-isolated-test-db.sh", str(caught.exception))
+        self.assertEqual(self.decide("cd apps/api && pytest", str(ROOT)), "deny")
 
     def test_checkout_existing_path(self):
         (Path(self.repo) / "file.txt").write_text("x")

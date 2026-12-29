@@ -77,7 +77,7 @@ def latest_logs(root: Path) -> list[Path]:
 
 CODEX_TEXT = """# 外部独立审查说明
 
-本文件供 Codex 或其他外部审查者在没有原仓库的情况下独立阅读本审查包。
+本文件供 Codex 或其他外部审查者阅读本审查包。仅凭本包可以阅读源码和 diff；复算指纹和导出审查结论需要 git 仓库中的被审提交。
 
 ## 包内容
 
@@ -94,7 +94,7 @@ CODEX_TEXT = """# 外部独立审查说明
 - 分支：{branch}
 - HEAD：{head}
 - merge-base：{base}
-- 代码树指纹：{fp}
+- 代码树指纹：{fp}（不含状态台账 docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md）
 - 任务：{task}
 
 ## 建议审查顺序
@@ -103,12 +103,18 @@ CODEX_TEXT = """# 外部独立审查说明
 2. 阅读 `repo/AGENTS.md`、`repo/docs/TECHNICAL_ARCHITECTURE.md`、`repo/docs/rnd/`。
 3. 阅读 `diffs/`，并在 `repo/` 中追踪调用链、并发、事务和安全边界。
 4. 核对 `logs/latest.json` 的 `fingerprint` 是否与上面的指纹一致。开发自测日志只作参考。
-5. 需要复跑时，在隔离环境中参考 `repo/.github/workflows/rnd-checks.yml`。不要接入正式数据库或真实密钥。
+5. 需要复跑时，克隆并检出上面的 HEAD，再按 `.github/workflows/rnd-checks.yml` 运行 `scripts/rnd/run-checks.sh`。`repo/` 快照不是 git 仓库。不要接入正式数据库或真实密钥。
 
 ## 回传结论
 
-请写明：审查者身份、开发者身份、被审查的代码树指纹、结论（approved 或 changes_requested）、问题分级和复现证据。
-回到仓库后由审查者用 `scripts/rnd/record-review.sh record` 登记。代码在审查后若再改动，指纹会变化，该结论自动失效。
+1. 克隆仓库并检出 `meta/HEAD.txt` 中的提交，保持工作区干净。
+2. 运行 `scripts/rnd/record-review.sh fingerprint`，确认结果等于 `meta/FINGERPRINT.txt`。
+3. 导出可携带的结论文件：
+   `scripts/rnd/record-review.sh export --task {task} --developer <开发者> --reviewer <审查者> --conclusion <approved|changes_requested|rejected> --fingerprint <指纹> --output /tmp/review-result.json --notes <摘要>`
+4. 把结论文件连同问题分级和复现证据交回开发侧。
+5. 开发侧运行 `scripts/rnd/record-review.sh import /tmp/review-result.json --task {task}`。导入时会按被审提交复算并核对指纹。
+
+无法导出时，由开发侧按审查者书面结论原样用 `record-review.sh record` 登记。代码在审查后若再改动，结论自动失效。
 
 审查结论不等于项目所有者验收，也不授权合并。
 """
@@ -199,6 +205,7 @@ def main(argv: list[str]) -> int:
             dst = stage / "repo" / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(data)
+            dst.chmod(0o755 if os.access(src, os.X_OK) else 0o644)
 
         for log in latest_logs(root):
             shutil.copyfile(log, stage / "logs" / log.name)

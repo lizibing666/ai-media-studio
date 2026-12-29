@@ -5,13 +5,13 @@ alwaysApply: true
 
 # 自动研发安全
 
-- 不自动合并 PR。
-- 不 force push。
+- 不自动合并 PR，不把其他分支合并进 `main`。允许只快进的更新，以及在功能分支上合并 `origin/main`。
+- 不 force push，不执行 `git rebase`。
 - 不推送到 `main`。不执行 `git reset`、`git clean`、`git stash`，只允许 `git stash list` 和 `git stash show`。
 - 不用 `git restore` 或 `git checkout` 丢弃修改。
 - 仓库 Hooks 只是辅助防护。即使 Hook 未加载，本文件的约束仍然有效。非 Shell 的合并或读取工具同样受本规则约束。
 - 不删除用户已有修改或重要文件。
-- 不擅自操作 Mac 正式数据库，不擅自执行正式库迁移。测试只用一次性隔离库。
+- 不擅自操作 Mac 正式数据库，不擅自执行正式库迁移。测试只用一次性隔离库。后端 pytest 必须经 `scripts/rnd/run-checks.sh --backend` 或 `scripts/rnd/with-isolated-test-db.sh`。
 - 不擅自调用真实付费 API，不发布内容。
 - 不读取、复制或提交 `.env`、真实密钥、令牌和账号。
 - 同一 Agent 不得既开发又宣布独立审查通过。

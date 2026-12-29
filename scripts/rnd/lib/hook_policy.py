@@ -66,10 +66,14 @@ class Segment:
         self.piped_from_prev = False
 
 
+HEREDOC_OP = re.compile(r"<<(-?)[ \t]*((?:'[^']*'|\"[^\"]*\"|\\.|[^\s;&|<>()])+)")
+
+
 def _balanced(src: str, start: int, open_ch: str, close_ch: str) -> int:
     depth = 1
     i = start
     quote = None
+    heredocs: list[tuple[str, bool]] = []
     while i < len(src):
         ch = src[i]
         if ch == "\\" and quote != "'":
@@ -78,6 +82,32 @@ def _balanced(src: str, start: int, open_ch: str, close_ch: str) -> int:
         if quote:
             if ch == quote:
                 quote = None
+        elif open_ch == "(" and src.startswith("<<", i):
+            if src.startswith("<<<", i):
+                i += 3
+                continue
+            m = HEREDOC_OP.match(src, i)
+            if m:
+                delim = re.sub(r"['\"\\]", "", m.group(2))
+                heredocs.append((delim, m.group(1) == "-"))
+                i = m.end()
+                continue
+        elif ch == "\n" and heredocs:
+            i += 1
+            while heredocs:
+                delim, strip = heredocs.pop(0)
+                while i < len(src):
+                    end = src.find("\n", i)
+                    end = len(src) if end == -1 else end
+                    line = src[i:end]
+                    i = min(end + 1, len(src))
+                    if (line.lstrip("\t") if strip else line) == delim:
+                        break
+            continue
+        elif ch == "#" and open_ch == "(" and (i == start or src[i - 1] in " \t\n;"):
+            end = src.find("\n", i)
+            i = len(src) if end == -1 else end
+            continue
         elif ch in "'\"":
             quote = ch
         elif ch == open_ch:
@@ -408,8 +438,24 @@ class Context:
     def __init__(self, cwd: str) -> None:
         self.cwd = cwd if cwd and os.path.isdir(cwd) else os.getcwd()
         self.env: dict[str, str] = {}
-        self.current_branch: str | None = None
-        self.checked_out_main = False
+        self.switched: str | None = None
+        self.isolated = False
+
+    def git_out(self, cwd: str, *args: str) -> str:
+        try:
+            out = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=2)
+            return out.stdout.strip() if out.returncode == 0 else ""
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    def current(self, cwd: str) -> str:
+        return self.switched if self.switched is not None else self.branch(cwd)
+
+    def is_default(self, cwd: str, ref: str) -> bool:
+        if is_protected(ref):
+            return True
+        remote_head = self.git_out(cwd, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
+        return bool(remote_head) and ref == remote_head.split("/", 1)[-1]
 
     def branch(self, cwd: str | None = None) -> str:
         try:
@@ -546,15 +592,14 @@ def check_git(args: list[str], ctx: Context, depth: int) -> None:
     elif sub == "checkout":
         check_checkout(rest, cwd, ctx)
     elif sub == "switch":
-        if any(long_opt(a, "force", "discard-changes") or short_has(a, "f", "cC") for a in rest):
-            raise Deny("禁止用 git switch 丢弃修改。")
-        for a in rest:
-            if is_protected(a):
-                ctx.checked_out_main = True
+        check_switch(rest, ctx)
     elif sub == "merge":
-        raise Deny("禁止 git merge。合并只能由项目所有者执行。")
+        check_merge(rest, cwd, ctx)
     elif sub == "pull":
-        raise Deny("禁止 git pull，它会合并远端改动。请改用 git fetch。")
+        check_pull(rest, cwd, ctx)
+    elif sub == "worktree" and rest[:1] == ["remove"]:
+        if any(long_opt(a, "force") or short_has(a, "f") for a in rest[1:]):
+            raise Deny("禁止强制移除 worktree。")
     elif sub == "rebase":
         raise Deny("禁止 git rebase，以免改写历史。")
     elif sub in ("rm", "checkout-index", "read-tree"):
@@ -566,8 +611,12 @@ def check_git(args: list[str], ctx: Context, depth: int) -> None:
         if any(is_protected(a) for a in rest if not a.startswith("-")):
             raise Deny("禁止直接改写 main 分支引用。")
     elif sub == "branch":
-        if any(long_opt(a, "force") or short_has(a, "fCM", "") for a in rest) and any(is_protected(a) for a in rest):
-            raise Deny("禁止强制改写 main 分支。")
+        names = [a for a in rest if not a.startswith("-")]
+        changes = any(long_opt(a, "force", "delete", "move", "copy") or short_has(a, "dfDmMcC", "u") for a in rest)
+        if changes and any(ctx.is_default(cwd, a) for a in names):
+            raise Deny("禁止删除、改名或强制改写 main 分支。")
+        if any(long_opt(a, "move") or short_has(a, "mM", "u") for a in rest) and ctx.is_default(cwd, ctx.current(cwd)):
+            raise Deny("禁止改写 main 分支。")
     elif sub == "config":
         lowered = [a.lower() for a in rest]
         reading = any(a in ("--get", "--get-all", "--list", "-l", "--get-regexp", "get", "list") for a in lowered)
@@ -589,6 +638,102 @@ def check_git(args: list[str], ctx: Context, depth: int) -> None:
             key = "foreach" if "foreach" in rest else "run"
             inner = [a for a in rest[rest.index(key) + 1:] if a not in ("--recursive", "--quiet")]
             check_command(" ".join(inner), ctx, depth + 1)
+
+
+CURRENT_BRANCH_EXPRS = {
+    "$(git branch --show-current)", "$(git rev-parse --abbrev-ref HEAD)",
+    "$(git symbolic-ref --short HEAD)", "$(git symbolic-ref --short -q HEAD)",
+}
+MAIN_UPSTREAM = {"origin/main", "refs/remotes/origin/main"}
+FF_SAFE_OPTS = {"--ff-only", "-q", "--quiet", "-v", "--verbose", "--no-stat", "-n", "--stat", "--no-edit"}
+SYNC_OPTS = FF_SAFE_OPTS | {"--no-ff", "--ff", "--no-commit", "--commit", "--edit", "-e"}
+
+
+def _feature_branch(cwd: str, ctx: Context) -> str:
+    current = ctx.current(cwd)
+    if not current or ctx.is_default(cwd, current):
+        return ""
+    return current
+
+
+def check_merge(args: list[str], cwd: str, ctx: Context) -> None:
+    feature = _feature_branch(cwd, ctx)
+    if args in (["--abort"], ["--continue"]) and feature:
+        return
+    opts, refs = [], []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-m", "--message"):
+            opts.append("-m")
+            i += 2
+            continue
+        if a.startswith("--message="):
+            opts.append("-m")
+        elif a.startswith("-"):
+            opts.append(a)
+        else:
+            refs.append(a)
+        i += 1
+    if len(refs) != 1 or "$" in refs[0]:
+        raise Deny("禁止该 git merge。同步功能分支请用 git merge origin/main。")
+    target = refs[0]
+    own = {f"origin/{ctx.current(cwd)}", f"refs/remotes/origin/{ctx.current(cwd)}", "@{u}", "@{upstream}"}
+    if "--ff-only" in opts and set(opts) <= FF_SAFE_OPTS and "-m" not in opts:
+        if feature or target in MAIN_UPSTREAM | own:
+            return
+        raise Deny("禁止把其他分支合并进 main。")
+    if feature and target in MAIN_UPSTREAM and set(opts) <= SYNC_OPTS | {"-m"}:
+        return
+    raise Deny("禁止该 git merge。只允许 --ff-only，或在功能分支上执行 git merge origin/main。")
+
+
+def check_pull(args: list[str], cwd: str, ctx: Context) -> None:
+    opts = [a for a in args if a.startswith("-")]
+    refs = [a for a in args if not a.startswith("-")]
+    if "--ff-only" not in opts or not set(opts) <= FF_SAFE_OPTS | {"--no-rebase", "--prune"}:
+        raise Deny("git pull 只允许 --ff-only。同步 main 请用 git fetch origin main 后在功能分支上 git merge origin/main。")
+    current = ctx.current(cwd)
+    if not refs:
+        upstream = ctx.git_out(cwd, "rev-parse", "--abbrev-ref", f"{current}@{{upstream}}") if current else ""
+        if not current or (upstream and upstream not in (f"origin/{current}",) and ctx.is_default(cwd, current)):
+            raise Deny("无法确认 pull 的上游分支。")
+        return
+    if len(refs) == 1 and refs[0] == "origin" and current:
+        return
+    if len(refs) == 2 and refs[0] == "origin":
+        ref = refs[1].removeprefix("refs/heads/")
+        if "$" in ref or ":" in ref or ref.startswith("+"):
+            raise Deny("请明确写出要拉取的分支。")
+        if ref == current or (_feature_branch(cwd, ctx) and ref == "main"):
+            return
+    raise Deny("git pull --ff-only 只允许拉取当前分支的上游，或向功能分支拉取 main。")
+
+
+def check_switch(args: list[str], ctx: Context) -> None:
+    positional = []
+    created = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if long_opt(a, "force", "discard-changes", "force-create", "merge") or short_has(a, "fCm", "c"):
+            raise Deny("禁止用 git switch 丢弃修改或重置分支。")
+        if a in ("-c", "--create", "--orphan"):
+            created = args[i + 1] if i + 1 < len(args) else ""
+            i += 2
+            continue
+        if a.startswith(("--create=", "--orphan=")):
+            created = a.split("=", 1)[1]
+        elif a.startswith("-c") and not a.startswith("--"):
+            created = a[2:]
+        elif a.startswith("--detach") or a == "-d":
+            created = ""
+        elif not a.startswith("-") or a == "-":
+            positional.append(a)
+        i += 1
+    target = created if created is not None else (positional[0] if positional else None)
+    if target is not None:
+        ctx.switched = "" if target == "-" or "$" in target else target
 
 
 def check_push(args: list[str], cwd: str, ctx: Context) -> None:
@@ -617,12 +762,16 @@ def check_push(args: list[str], cwd: str, ctx: Context) -> None:
         positional.append(arg)
         i += 1
     refspecs = positional if repo is not None else positional[1:]
-    current = "main" if ctx.checked_out_main else ctx.branch(cwd)
+    current = ctx.current(cwd)
     if not refspecs:
-        if is_protected(current):
+        if not current or ctx.is_default(cwd, current):
             raise Deny("禁止推送到 main。")
         return
     for spec in refspecs:
+        if spec in CURRENT_BRANCH_EXPRS:
+            spec = "HEAD"
+        elif "$" in spec or "`" in spec:
+            raise Deny("推送目标不能使用变量。请写出明确的分支名。")
         if spec.startswith("+"):
             raise Deny("禁止 +refspec 强制推送。")
         if spec == ":" or spec.startswith(":"):
@@ -631,18 +780,16 @@ def check_push(args: list[str], cwd: str, ctx: Context) -> None:
         dst = dst or src_ref
         if dst in ("HEAD", "@"):
             dst = current
-        if "$" in spec:
-            # Allow pushing the current branch via substitution only off main.
-            if is_protected(current):
-                raise Deny("禁止推送到 main。")
-            continue
-        if is_protected(dst) or "*" in dst:
+            if not dst:
+                raise Deny("无法确认当前分支，拒绝推送。")
+        if ctx.is_default(cwd, dst) or "*" in dst:
             raise Deny("禁止推送到 main。")
 
 
 def check_checkout(args: list[str], cwd: str, ctx: Context) -> None:
     positional: list[str] = []
     new_branch = False
+    created = ""
     i = 0
     while i < len(args):
         arg = args[i]
@@ -652,10 +799,18 @@ def check_checkout(args: list[str], cwd: str, ctx: Context) -> None:
             break
         if long_opt(arg, "force", "ours", "theirs", "patch", "overlay", "pathspec-from-file", "merge", "conflict", "orphan-force"):
             raise Deny("禁止用 git checkout 丢弃修改。")
-        if arg in ("-b", "-B", "--orphan"):
+        if arg.startswith("-b") and len(arg) > 2:
+            arg = "-b"
+            args = args[:i] + ["-b", args[i][2:]] + args[i + 1:]
+        if arg == "--orphan" or arg.startswith("--orphan="):
+            new_branch, created = True, args[i + 1] if arg == "--orphan" and i + 1 < len(args) else arg.split("=", 1)[-1]
+            i += 2 if arg == "--orphan" else 1
+            continue
+        if arg in ("-b", "-B"):
             if arg == "-B":
                 raise Deny("禁止 git checkout -B 重置分支。")
             new_branch = True
+            created = args[i + 1] if i + 1 < len(args) else ""
             i += 2
             continue
         if short_has(arg, "fpBm", "b"):
@@ -668,14 +823,25 @@ def check_checkout(args: list[str], cwd: str, ctx: Context) -> None:
     if new_branch:
         if len(positional) > 1:
             raise Deny("禁止用 git checkout 覆盖工作区文件。")
+        ctx.switched = "" if "$" in created else created
+        return
+    if any(long_opt(a, "track") or a == "-t" for a in args) and positional:
+        ctx.switched = positional[0].split("/", 1)[-1]
+        return
+    if any(long_opt(a, "detach") for a in args):
+        ctx.switched = ""
         return
     if len(positional) > 1:
         raise Deny("禁止用 git checkout 覆盖工作区文件。")
     for target in positional:
         if target in (".", "./", "..", ":/", "*", ":") or any(c in target for c in "*?["):
             raise Deny("禁止用 git checkout 丢弃修改。")
-        if is_protected(target):
-            ctx.checked_out_main = True
+        if target == "-" or "$" in target:
+            ctx.switched = ""
+        elif ctx.git_out(cwd, "rev-parse", "--verify", "-q", f"refs/heads/{target}") or is_protected(target):
+            ctx.switched = target
+        else:
+            ctx.switched = ""
         if target != "-" and os.path.lexists(os.path.join(cwd, target)):
             try:
                 is_ref = subprocess.run(["git", "-C", cwd, "rev-parse", "--verify", "-q", f"refs/heads/{target}"],
@@ -790,10 +956,34 @@ def isolated_db(url: str) -> bool:
     )
 
 
-def check_alembic(args: list[str], env: dict[str, str]) -> None:
-    if any(a in ("upgrade", "downgrade", "stamp") for a in args):
-        if not isolated_db(env.get("DATABASE_URL", "")):
-            raise Deny("禁止数据库迁移。只有在同一命令中用 DATABASE_URL 明确指定 127.0.0.1 高端口隔离测试库时才允许。")
+def db_isolated(ctx: Context, env: dict[str, str]) -> bool:
+    return ctx.isolated or isolated_db(env.get("DATABASE_URL", ""))
+
+
+def check_alembic(args: list[str], env: dict[str, str], ctx: Context) -> None:
+    touches = any(a in ("upgrade", "downgrade", "stamp", "current", "check", "ensure_version", "--autogenerate")
+                  for a in args)
+    if touches and not db_isolated(ctx, env):
+        raise Deny("禁止数据库迁移或连接配置库的 Alembic 操作。只有经 scripts/rnd/with-isolated-test-db.sh，"
+                   "或在同一命令中用 DATABASE_URL 明确指定 127.0.0.1 高端口隔离测试库时才允许。")
+
+
+def check_pytest(args: list[str], ctx: Context) -> None:
+    """apps/api is this repository's pytest suite, so every direct run is refused."""
+    if ctx.isolated or args in (["--version"], ["-V"], ["--help"], ["-h"]):
+        return
+    raise Deny("禁止直接运行后端 pytest。请在仓库根目录使用 scripts/rnd/run-checks.sh --backend，"
+               "或 scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/python -m pytest -q tests/test_assets.py。")
+
+
+def check_module(module: str, args: list[str], ctx: Context, env: dict[str, str]) -> None:
+    head = module.split(".")[0]
+    if head == "alembic":
+        check_alembic(args, env, ctx)
+    elif head == "pytest":
+        check_pytest(args, ctx)
+    elif module.startswith("app.cli") and not db_isolated(ctx, env):
+        raise Deny("禁止直接运行后端管理命令。需要时请经 scripts/rnd/with-isolated-test-db.sh 运行。")
 
 
 def check_env_cmd(args: list[str], ctx: Context, depth: int, env: dict[str, str]) -> None:
@@ -887,39 +1077,63 @@ def strip_wrapper(cmd: str, args: list[str]) -> list[str] | None:
     return args[i:]
 
 
+def check_python(args: list[str], ctx: Context, depth: int, env: dict[str, str]) -> None:
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--check-hash-based-pycs":
+            i += 2
+            continue
+        if a.startswith("--"):
+            i += 1
+            continue
+        if a.startswith("-") and len(a) > 1:
+            flags = a[1:]
+            step = 1
+            for pos, flag in enumerate(flags):
+                if flag not in "mcWX":
+                    continue
+                value = flags[pos + 1:]
+                if not value:
+                    value = args[i + 1] if i + 1 < len(args) else ""
+                    step = 2
+                if flag == "m":
+                    check_module(value, args[i + step:], ctx, env)
+                    return
+                if flag == "c":
+                    check_code(value, ctx, depth, env)
+                    return
+                break
+            i += step
+            continue
+        if a != "-":
+            target = base(a)
+            if target in ("pytest", "py.test", "alembic"):
+                check_simple(args[i:], env, ctx, depth + 1)
+            elif "init_workspace" in a and not db_isolated(ctx, env):
+                raise Deny("禁止直接运行后端管理命令。需要时请经 scripts/rnd/with-isolated-test-db.sh 运行。")
+        return
+
+
 def check_interpreter(cmd: str, args: list[str], ctx: Context, depth: int, env: dict[str, str]) -> None:
+    if cmd.startswith(("python", "pypy")):
+        check_python(args, ctx, depth, env)
+        return
     code_parts: list[str] = []
     i = 0
     while i < len(args):
         a = args[i]
-        if cmd.startswith(("python", "pypy")):
-            if a == "-m" and i + 1 < len(args):
-                module = args[i + 1]
-                if module.split(".")[0] == "alembic":
-                    check_alembic(args[i + 2:], env)
-                return
-            if a.startswith("-m") and len(a) > 2 and not a.startswith("--"):
-                if a[2:].split(".")[0] == "alembic":
-                    check_alembic(args[i + 1:], env)
-                return
-            if a in ("-W", "-X"):
+        if a in ("-e", "--eval", "-p", "--print", "-r", "-E", "-c") or (a.startswith("-") and not a.startswith("--") and a[-1:] in "eE"):
+            if i + 1 < len(args):
+                code_parts.append(args[i + 1])
                 i += 2
                 continue
-            if short_has(a, "c") and i + 1 < len(args):
-                code_parts.append(args[i + 1])
+        if a.startswith("--eval="):
+            code_parts.append(a.split("=", 1)[1])
+        if cmd.endswith("awk") and not a.startswith("-"):
+            if a != "-" and not code_parts:
+                code_parts.append(a)
                 break
-        else:
-            if a in ("-e", "--eval", "-p", "--print", "-r", "-E", "-c") or (a.startswith("-") and not a.startswith("--") and a[-1:] in "eE"):
-                if i + 1 < len(args):
-                    code_parts.append(args[i + 1])
-                    i += 2
-                    continue
-            if a.startswith("--eval="):
-                code_parts.append(a.split("=", 1)[1])
-            if cmd.endswith("awk") and not a.startswith("-"):
-                if a != "-" and not code_parts:
-                    code_parts.append(a)
-                    break
         if not a.startswith("-") and a != "-" and not cmd.endswith("awk"):
             break
         i += 1
@@ -941,7 +1155,7 @@ def check_code(code: str, ctx: Context, depth: int, env: dict[str, str]) -> None
     # Literal strings that look like shell commands.
     for lit in re.findall(r"[\"']([^\"'\n]+)[\"']", code):
         first = lit.strip().split(" ", 1)[0] if lit.strip() else ""
-        known = {"git", "gh", "docker", "docker-compose", "alembic", "psql", "pg_dump", "printenv", "env"} | SHELLS
+        known = {"git", "gh", "docker", "docker-compose", "alembic", "psql", "pg_dump", "printenv", "env", "pytest"} | SHELLS
         if first in known and " " in lit.strip():
             try:
                 check_command(lit, ctx, depth + 1)
@@ -952,8 +1166,12 @@ def check_code(code: str, ctx: Context, depth: int, env: dict[str, str]) -> None
         items = re.findall(r"[\"']([^\"'\n]*)[\"']", lst)
         if items and base(items[0]) in {"git", "gh", "docker", "docker-compose", "alembic", "psql", "pg_dump", "printenv"} | SHELLS:
             check_simple(items, env, ctx, depth + 1)
-    if re.search(r"alembic\.command|command\.(upgrade|downgrade|stamp)\(", code) and not isolated_db(env.get("DATABASE_URL", "")):
+    if re.search(r"alembic\.command|command\.(upgrade|downgrade|stamp)\(", code) and not db_isolated(ctx, env):
         raise Deny("禁止绕过隔离库执行数据库迁移。")
+    if re.search(r"pytest\.main\(|runpy.*pytest", code):
+        check_pytest([], ctx)
+    if "init_workspace" in code and not db_isolated(ctx, env):
+        raise Deny("禁止直接运行后端管理命令。")
 
 
 def check_shell(args: list[str], ctx: Context, depth: int, env: dict[str, str]) -> None:
@@ -981,6 +1199,8 @@ def check_shell(args: list[str], ctx: Context, depth: int, env: dict[str, str]) 
                 return
             i += 1
             continue
+        if base(a).endswith(".sh"):
+            check_simple(args[i:], env, ctx, depth + 1)
         return
 
 
@@ -997,6 +1217,8 @@ def check_simple(words: list[str], env: dict[str, str], ctx: Context, depth: int
     if depth > MAX_DEPTH:
         raise Deny("命令嵌套过深，无法检查。")
     env = dict(env)
+    if ctx.isolated and any(w.startswith(("DATABASE_URL=", "--unset=DATABASE_URL", "-uDATABASE_URL")) or w == "DATABASE_URL" for w in words):
+        raise Deny("隔离库脚本内部不能改写 DATABASE_URL。")
     i = 0
     while i < len(words):
         w = words[i]
@@ -1091,7 +1313,13 @@ def check_simple(words: list[str], env: dict[str, str], ctx: Context, depth: int
         check_docker(cmd, args, ctx, depth)
         return
     if cmd == "alembic":
-        check_alembic(args, env)
+        check_alembic(args, env, ctx)
+        return
+    if cmd in ("pytest", "py.test", "pytest-3"):
+        check_pytest(args, ctx)
+        return
+    if cmd == "with-isolated-test-db.sh":
+        check_isolated_wrapper(args, env, ctx, depth)
         return
     if cmd in ("psql", "pg_dump", "pg_dumpall", "pg_restore", "pgcli", "createdb", "dropdb", "psql-16"):
         check_postgres(cmd, args, env)
@@ -1128,7 +1356,25 @@ def check_simple(words: list[str], env: dict[str, str], ctx: Context, depth: int
         # Dynamic command names hide intent; inspect if the remaining words look like git.
         if args and args[0] in ("push", "reset", "clean", "stash", "restore", "merge", "checkout"):
             check_git(args, ctx, depth)
+        elif any(a.startswith("-") and "m" in a for a in args[:4]):
+            check_python(args, ctx, depth, env)
         return
+
+
+def check_isolated_wrapper(args: list[str], env: dict[str, str], ctx: Context, depth: int) -> None:
+    saved_cwd, saved_isolated, saved_env = ctx.cwd, ctx.isolated, ctx.env
+    top = ctx.git_out(ctx.cwd, "rev-parse", "--show-toplevel") or ctx.cwd
+    if args[:1] == ["--cwd"] and len(args) > 1:
+        ctx.cwd = os.path.join(top, args[1])
+        args = args[2:]
+    if args[:1] == ["--"]:
+        args = args[1:]
+    ctx.isolated = True
+    ctx.env = dict(env)
+    try:
+        check_simple(args, env, ctx, depth + 1)
+    finally:
+        ctx.cwd, ctx.isolated, ctx.env = saved_cwd, saved_isolated, saved_env
 
 
 def _segment_command(words: list[str]) -> str:

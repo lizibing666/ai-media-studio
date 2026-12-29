@@ -8,7 +8,15 @@
 cd apps/api
 /opt/homebrew/bin/python3.12 -m venv .venv
 .venv/bin/python -m pip install -e ".[dev]"
-.venv/bin/python -m pytest
+```
+
+后端测试必须通过隔离库脚本运行，需要 Docker、FFmpeg 和 ffprobe。多个测试模块直接使用默认数据库配置，直接运行 pytest 可能连到本机工作室数据库。在仓库根目录执行：
+
+```bash
+# 全量
+scripts/rnd/run-checks.sh --backend
+# 单个测试模块
+scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/python -m pytest -q tests/test_assets.py
 ```
 
 ## 开发运行
@@ -33,7 +41,7 @@ cd apps/api
 
 配音：`GET /api/v1/ai/voice-status`，`POST`、`GET /api/v1/shots/{shot_id}/voice-generations`，`GET /api/v1/voice-generations/{task_id}`，`POST /api/v1/voice-generations/{task_id}/retry`，`GET`、`POST /api/v1/video-productions/{job_id}/voiceovers`。未配置时返回 503，不写静音文件。配音完成不等于成片成功。
 
-初始化本地工作区，命令可以重复执行：
+初始化本地工作区，命令可以重复执行。它会写入本机配置的数据库，由项目所有者在本机执行；Agent 只在隔离测试库中使用：
 
 ```bash
 .venv/bin/python -m app.cli.init_workspace

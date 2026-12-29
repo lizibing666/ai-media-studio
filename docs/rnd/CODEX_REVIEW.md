@@ -12,7 +12,7 @@
 scripts/rnd/pack-review-zip.sh --prepare --task <编号>
 ```
 
-开发完成后执行输出的命令，把生成的 ZIP 交给独立审查者。包内有：
+按 `docs/rnd/LOOP.md` 完成全量检查和状态回写后，先提交并推送被审提交，再执行输出的命令，把生成的 ZIP 和被审提交 SHA 交给独立审查者。包内有：
 
 - `CODEX_REVIEW_INSTRUCTIONS.md`：面向外部审查者的说明
 - `repo/`：过滤后的完整仓库源码快照
@@ -23,7 +23,10 @@ scripts/rnd/pack-review-zip.sh --prepare --task <编号>
 ## 审查要求
 
 - 开发者不能审查自己的改动并宣布通过。
-- 结论回传后用 `scripts/rnd/record-review.sh record` 登记开发者、审查者、结论和指纹。
+- 远程审查者克隆仓库并检出被审提交，用 `scripts/rnd/record-review.sh fingerprint` 复算指纹。
+- 审查者用 `scripts/rnd/record-review.sh export --task <编号> --developer <开发者> --reviewer <审查者> --conclusion <结论> --fingerprint <指纹> --output /tmp/review-result.json` 生成可携带的结论文件。
+- 开发侧用 `scripts/rnd/record-review.sh import <结论文件> --task <编号>` 导入。导入会从该提交复算指纹并与当前代码树核对。
+- 无法导出时，开发侧按审查者书面结论原样执行 `record-review.sh record`。
 - Cursor 本地审查必须标明审查者，不能写成 DeepSeek Codex 审查。
 - 不要把 Codex 或 DeepSeek 的本地配置文件复制成项目 `.env`。
 - 审查不合并 PR。

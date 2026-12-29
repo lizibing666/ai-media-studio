@@ -6,8 +6,8 @@ Identities are self-reported by the caller. This is a process gate only.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
-import os
 import re
 import subprocess
 import sys
@@ -28,10 +28,12 @@ def record_path(root: Path) -> Path:
     return r.state_dir(root) / "review.json"
 
 
-def validate(record: object, current: str) -> list[str]:
+def validate(record: object, current: str, task: str | None = None) -> list[str]:
     if not isinstance(record, dict):
         return ["缺少独立审查记录"]
     problems = []
+    if task is not None and record.get("task") != task:
+        problems.append("审查记录的任务编号与本次不一致")
     devs = identities(str(record.get("developer", "")))
     revs = identities(str(record.get("reviewer", "")))
     if not devs:
@@ -47,37 +49,100 @@ def validate(record: object, current: str) -> list[str]:
     return problems
 
 
-def cmd_record(args) -> int:
-    root = r.ROOT
-    devs, revs = identities(args.developer), identities(args.reviewer)
+FORMAT = "ai-media-studio-review/1"
+
+
+def check_identities(developer: str, reviewer: str) -> None:
+    devs, revs = identities(developer), identities(reviewer)
     if not devs:
         r.die("拒绝：缺少开发者身份。", 2)
     if not revs:
         r.die("拒绝：缺少审查者身份。", 2)
     if set(devs) & set(revs):
         r.die("拒绝：审查者不能与开发者相同。", 2)
+
+
+def store(root: Path, record: dict) -> None:
+    state = r.state_dir(root)
+    state.mkdir(parents=True, exist_ok=True)
+    r.write_json(record_path(root), record)
+    with (state / "review-history.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def cmd_record(args) -> int:
+    root = r.ROOT
+    check_identities(args.developer, args.reviewer)
     current = r.fingerprint(root)
     if args.fingerprint != current:
         r.die("拒绝：提交的指纹与当前代码树不一致。", 2)
+    head = r.head_sha(root)
+    if args.cmd == "export":
+        if r.git_text(root, "status", "--porcelain").strip() or r.commit_fingerprint(root, head) != current:
+            r.die("拒绝：导出审查结论需要干净地检出被审提交。", 2)
     record = {
+        "format": FORMAT,
         "task": args.task,
         "developer": args.developer.strip(),
         "reviewer": args.reviewer.strip(),
         "conclusion": args.conclusion,
         "fingerprint": current,
-        "head": r.head_sha(root),
+        "head": head,
         "branch": r.branch(root),
         "recorded_at": r.now(),
         "notes": args.notes,
         "identity": "self-reported",
         "disclaimer": DISCLAIMER,
     }
-    state = r.state_dir(root)
-    state.mkdir(parents=True, exist_ok=True)
-    r.write_json(record_path(root), record)
-    with (state / "review-history.jsonl").open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-    print(f"recorded: {record['conclusion']} {current}")
+    if args.cmd == "export":
+        out = Path(args.output).expanduser()
+        if out.exists():
+            r.die(f"拒绝覆盖已有文件：{out}", 2)
+        resolved = out.resolve()
+        if root in resolved.parents and (root / "tmp") not in resolved.parents:
+            r.die("拒绝：结论文件请写到 tmp/ 或仓库之外。", 2)
+        r.write_json(out, record)
+        print(f"exported: {out}")
+    else:
+        store(root, record)
+        print(f"recorded: {record['conclusion']} {current}")
+    print(DISCLAIMER)
+    return 0
+
+
+def cmd_import(args) -> int:
+    root = r.ROOT
+    source = Path(args.file).expanduser()
+    data = r.read_json(source)
+    if not isinstance(data, dict) or data.get("format") != FORMAT:
+        r.die("拒绝：不是有效的审查结论文件。", 2)
+    fields = {k: data.get(k) for k in ("task", "developer", "reviewer", "conclusion", "fingerprint", "head", "notes", "recorded_at")}
+    if not all(isinstance(v, str) for v in fields.values()):
+        r.die("拒绝：审查结论文件字段不完整。", 2)
+    check_identities(fields["developer"], fields["reviewer"])
+    if fields["conclusion"] not in CONCLUSIONS:
+        r.die("拒绝：未知的审查结论。", 2)
+    if args.task and fields["task"] != args.task:
+        r.die("拒绝：审查结论的任务编号不一致。", 2)
+    head = fields["head"]
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        r.die("拒绝：被审提交 SHA 无效。", 2)
+    if r.commit_fingerprint(root, head) != fields["fingerprint"]:
+        r.die("拒绝：按被审提交复算的指纹与结论文件不一致，或本地没有该提交。", 2)
+    if subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", head, "HEAD"]).returncode != 0:
+        r.die("拒绝：被审提交不在当前分支历史中。", 2)
+    if r.fingerprint(root) != fields["fingerprint"]:
+        r.die("拒绝：当前代码树在被审提交之后已改动。", 2)
+    raw = source.read_bytes()
+    store(root, {
+        "format": FORMAT, **fields,
+        "branch": r.branch(root),
+        "imported_at": r.now(),
+        "imported_sha256": hashlib.sha256(raw).hexdigest(),
+        "identity": "self-reported",
+        "disclaimer": DISCLAIMER,
+    })
+    print(f"imported: {fields['conclusion']} {fields['fingerprint']}")
     print(DISCLAIMER)
     return 0
 
@@ -139,9 +204,7 @@ def prepare_pr(argv: list[str]) -> int:
         if checks.get("fingerprint") != current:
             problems.append("检查结果与当前代码树指纹不一致")
     review = r.read_json(record_path(root))
-    problems += validate(review, current)
-    if isinstance(review, dict) and review.get("task") != args.task:
-        problems.append("审查记录的任务编号与本次不一致")
+    problems += validate(review, current, args.task)
     if problems:
         for p in problems:
             print(f"blocked: {p}", file=sys.stderr)
@@ -191,10 +254,22 @@ def main(argv: list[str]) -> int:
     rec.add_argument("--notes", default="")
     sub.add_parser("verify")
     sub.add_parser("fingerprint")
+    exp = sub.add_parser("export")
+    exp.add_argument("--task", required=True)
+    exp.add_argument("--developer", default="")
+    exp.add_argument("--reviewer", default="")
+    exp.add_argument("--conclusion", required=True, choices=CONCLUSIONS)
+    exp.add_argument("--fingerprint", required=True)
+    exp.add_argument("--notes", default="")
+    exp.add_argument("--output", required=True)
+    imp = sub.add_parser("import")
+    imp.add_argument("file")
+    imp.add_argument("--task")
     args = parser.parse_args(argv)
-    os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
-    if args.cmd == "record":
+    if args.cmd in ("record", "export"):
         return cmd_record(args)
+    if args.cmd == "import":
+        return cmd_import(args)
     if args.cmd == "verify":
         return cmd_verify(args)
     print(r.fingerprint(r.ROOT))

@@ -3,7 +3,8 @@
 ## 前置条件
 
 - 已明确任务编号。
-- 最好已完成 `scripts/rnd/run-checks.sh --all`，包内会附带最近一轮日志。
+- 已完成 `scripts/rnd/run-checks.sh --all` 并回写状态台账。
+- 被审提交已提交并推送到远端，工作区干净。
 
 ## 步骤
 

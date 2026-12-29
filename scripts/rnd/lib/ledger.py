@@ -79,11 +79,11 @@ def control_mode() -> str:
 def task_status(args) -> None:
     table = Table(doc("TASK_LEDGER.md"))
     row = table.find(args.id)
-    if row["状态"] == "待授权" and args.status != "待授权" and not args.owner_authorization:
-        r.die("拒绝：把待授权任务改为其他状态需要 --owner-authorization 授权说明。", 2)
-    if args.status == "已完成" and args.require_review:
+    if args.owner_authorization is not None or (row["状态"] == "待授权" and args.status != "待授权"):
+        args.owner_authorization = r.authorization(args.owner_authorization)
+    if args.require_review:
         import review
-        problems = review.validate(r.read_json(review.record_path(r.ROOT)), r.fingerprint(r.ROOT))
+        problems = review.validate(r.read_json(review.record_path(r.ROOT)), r.fingerprint(r.ROOT), args.id)
         if problems:
             r.die("拒绝：" + "；".join(problems), 2)
     previous = row["状态"]
@@ -107,7 +107,9 @@ def add_task(args) -> None:
         r.die("任务编号格式无效。")
     if any(row["编号"] == args.id for row in table.rows):
         r.die(f"{args.id} 已存在。")
-    authorized = bool(args.owner_authorization)
+    authorized = args.owner_authorization is not None
+    if authorized:
+        args.owner_authorization = r.authorization(args.owner_authorization)
     note = cell(args.note)
     if authorized:
         note += f"（授权说明：{cell(args.owner_authorization)}）"
@@ -185,7 +187,8 @@ def review_line() -> str:
         return "- 独立审查：本工作区没有登记独立审查记录。"
     problems = review.validate(record, r.fingerprint(r.ROOT))
     state = "有效" if not problems else "无效（" + "；".join(problems) + "）"
-    return f"- 独立审查记录：{record.get('reviewer')} / {record.get('conclusion')}，登记时校验为{state}。"
+    return (f"- 独立审查记录：{record.get('task')}，开发者 {record.get('developer')}，审查者 {record.get('reviewer')}，"
+            f"结论 {record.get('conclusion')}，指纹 `{record.get('fingerprint')}`，回写时校验为{state}。身份为自报。")
 
 
 def refresh_status(_args) -> None:
@@ -253,9 +256,7 @@ def control(argv: list[str]) -> int:
     parser.add_argument("reason", nargs="?", default="")
     parser.add_argument("--owner-authorization", default="")
     args = parser.parse_args(argv)
-    auth = " ".join(args.owner_authorization.split())
-    if args.action == "resume" and len(auth) < 8:
-        r.die("拒绝：恢复自动研发必须提供 --owner-authorization \"<所有者授权说明>\"。该说明由调用方自报，脚本无法验证真人身份。", 2)
+    auth = r.authorization(args.owner_authorization) if args.action == "resume" else ""
     path = doc("CONTROL.md")
     lines = path.read_text(encoding="utf-8").split("\n")
     values = {"mode": "running" if args.action == "resume" else "paused", "updated": r.now()}

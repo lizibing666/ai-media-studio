@@ -57,6 +57,49 @@ class Review(RepoCase):
         self.fake_checks()
         self.prepare(expect=2)
 
+    def test_status_writeback_keeps_fingerprint(self):
+        before = self.fingerprint()
+        self.fake_checks()
+        self.record(task="RND-01")
+        self.run_script("ledger.sh", "refresh-status")
+        self.run_script("ledger.sh", "delivery-report", "--task", "RND-01")
+        self.run_script("ledger.sh", "add-issue", "--severity", "P3", "--problem", "p", "--action", "a")
+        self.run_script("ledger.sh", "task-status", "RND-02", "已完成", "--require-review", expect=2)
+        self.run_script("ledger.sh", "task-status", "RND-01", "已完成", "--require-review")
+        self.commit()
+        self.assertEqual(self.fingerprint(), before)
+        self.run_script("record-review.sh", "verify")
+        self.run_script("prepare-pr.sh", "--task", "RND-01", "--open-prs", self.prs([]))
+
+    def test_process_files_are_fingerprinted(self):
+        for name in ("docs/rnd/CONTROL.md", "docs/rnd/DECISIONS.md", "docs/rnd/CODEX_REVIEW.md",
+                     "docs/rnd/LOOP.md", ".cursor/rules/x.mdc", "scripts/rnd/status.sh"):
+            before = self.fingerprint()
+            path = self.repo / name
+            self.write(name, (path.read_text() if path.exists() else "") + "\n# changed\n")
+            self.assertNotEqual(self.fingerprint(), before, name)
+
+    def test_remote_export_import(self):
+        from pathlib import Path
+        remote = self.repo.parent / "remote"
+        self.git("clone", "-q", str(self.repo), str(remote))
+        out = str(self.repo.parent / "review-result.json")
+        self.run_script("record-review.sh", "export", "--task", "T-1", "--developer", "dev", "--reviewer", "rev",
+                        "--conclusion", "approved", "--fingerprint", self.fingerprint(), "--output", out, cwd=remote)
+        data = json.loads(Path(out).read_text())
+        bad = self.repo.parent / "bad.json"
+        bad.write_text(json.dumps(dict(data, fingerprint="sha256:" + "0" * 64)))
+        self.run_script("record-review.sh", "import", str(bad), expect=2)
+        self.run_script("record-review.sh", "import", out, "--task", "T-2", expect=2)
+        self.write("docs/rnd/STATUS.md", "status\n")
+        self.commit()
+        self.run_script("record-review.sh", "import", out, "--task", "T-1")
+        self.fake_checks()
+        self.prepare()
+        self.write("README.md", "later\n")
+        self.commit()
+        self.run_script("record-review.sh", "import", out, expect=2)
+
 
 class Ledger(RepoCase):
     def text(self, name):
@@ -80,6 +123,8 @@ class Ledger(RepoCase):
         self.run_script("ledger.sh", "task-status", "ZZ-2", "进行中")
         self.run_script("next-task.sh", expect=4)
         self.run_script("ledger.sh", "task-status", "ZZ-1", "未开始", expect=2)
+        self.run_script("ledger.sh", "task-status", "ZZ-1", "未开始", "--owner-authorization", "x", expect=2)
+        self.run_script("ledger.sh", "add-task", "ZZ-3", "t", "--note", "n", "--owner-authorization", "x", expect=2)
         self.run_script("ledger.sh", "task-status", "ZZ-1", "未开始", "--owner-authorization", "owner ok ZZ-1")
         self.assertEqual(json.loads(self.run_script("next-task.sh").stdout)["编号"], "ZZ-1")
 
@@ -178,5 +223,7 @@ class Worktree(RepoCase):
         self.add("feat/three", "apps/api")
         self.run_script("worktree-ownership.sh", "--check", cwd=dest)
         from pathlib import Path
+        (Path(dest) / "docs/rnd/STATUS.md").write_text("status\n")
+        self.run_script("worktree-ownership.sh", "--check", cwd=dest)
         (Path(dest) / "README.md").write_text("oops\n")
         self.run_script("worktree-ownership.sh", "--check", cwd=dest, expect=3)

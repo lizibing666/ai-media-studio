@@ -129,7 +129,8 @@ def main_check(argv: list[str]) -> int:
         r.die("当前 worktree 没有登记文件所有权。", 2)
     changed = set(r.nul_list(r.git(root, "diff", "--no-renames", "--name-only", "-z", entry["start"])))
     changed |= set(r.nul_list(r.git(root, "ls-files", "-z", "--others", "--exclude-standard")))
-    bad = sorted(c for c in changed if not any(c == p or c.startswith(p + "/") for p in entry["paths"]))
+    bad = sorted(c for c in changed - r.STATUS_LEDGERS
+                 if not any(c == p or c.startswith(p + "/") for p in entry["paths"]))
     if bad:
         for c in bad:
             print(f"越权修改：{c}", file=sys.stderr)

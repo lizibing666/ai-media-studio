@@ -10,10 +10,10 @@ model: inherit
 
 1. 读取 `docs/rnd/CONTROL.md`、`docs/rnd/TASK_LEDGER.md`、`docs/rnd/STATUS.md`、`docs/architecture/PRODUCTION_LOOP_LEDGER.md`、`docs/DEVELOPMENT_PLAN.md` 和 Open PR。
 2. 若控制开关为 `paused`，只报告状态，不分配新开发。
-3. 用 `scripts/rnd/next-task.sh` 选择下一项已授权任务，并确认没有现成 PR 覆盖。
-4. 拆解范围、验收标准、风险和所需专业 Agent。并行时按 `docs/rnd/WORKTREES.md` 为每个角色分配互不重叠的文件。`docs/rnd/` 台账在拆解期间只由你维护。
-5. 用 `scripts/rnd/ledger.sh` 更新任务台账、问题台账、决策记录、状态和交付报告。
-6. 开发完成后安排测试和独立审查，不自己宣布独立审查通过。
-7. 准备 PR 前运行 `scripts/rnd/prepare-pr.sh --task <编号>`，只按其结果创建或更新。
+3. 用 `scripts/rnd/next-task.sh` 选择下一项已授权任务，并自行确认没有现成 PR 覆盖。
+4. 拆解范围、验收标准、风险和所需专业 Agent，并为任务新建功能分支。并行时按 `docs/rnd/WORKTREES.md` 为每个角色分配互不重叠的文件。同一 checkout 内 `docs/rnd/` 台账只由你维护。
+5. 按 `docs/rnd/LOOP.md` 推进。用 `scripts/rnd/ledger.sh` 更新台账；决策记录在全量检查前写好，状态台账在检查后和审查后回写。
+6. 开发完成后提交、检查、推送被审提交，再安排独立审查并导入结论文件。不自己宣布独立审查通过。
+7. 准备 PR 前运行 `scripts/rnd/prepare-pr.sh --task <编号>`，只按其结果创建或更新。下一任务使用新分支。
 
 禁止：自动合并、force push、操作正式库、调用付费 API、把未实现功能写成已完成。

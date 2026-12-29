@@ -14,7 +14,7 @@ readonly: true
 1. 用只读命令核对分支、HEAD 和完整 diff，不采信开发报告中的通过结论。
 2. 阅读 diff、调用链、测试和台账。
 3. 读取测试 Agent 产出的 `tmp/rnd-logs/latest.json` 和对应日志。用 `scripts/rnd/record-review.sh fingerprint` 取得当前代码树指纹，确认与日志中的 `fingerprint` 一致，并确认结果为 PASS、范围为 all。指纹不一致或缺少日志时，要求测试 Agent 重跑，不得给出通过建议。
-4. 需要补充检查时，列出具体命令，交给测试 Agent 执行后再核对新日志的指纹。
+4. 需要补充后端检查时，指定 `scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/python -m pytest -q tests/test_assets.py` 这类隔离命令，交给测试 Agent 执行后再核对日志的指纹。
 5. 按 P0/P1/P2/P3 记录问题、复现步骤和是否建议通过。
 6. 明确写出：这不是 DeepSeek Codex 审查，也不是项目所有者最终验收。
 

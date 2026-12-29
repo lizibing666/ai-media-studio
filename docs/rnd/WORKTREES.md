@@ -20,6 +20,10 @@ scripts/rnd/worktree-add.sh feat/example --owner frontend --paths apps/web/src/v
 3. 共享路径一次只能由一个所有者持有：`AGENTS.md`、`docs/rnd`、`docs/TECHNICAL_ARCHITECTURE.md`、`packages/shared`、`.github`、`.cursor`、`scripts/rnd`、`apps/api/alembic`、`apps/api/app/models`。
 4. 前端只持有 `apps/web` 下的文件，后端只持有 `apps/api` 下的文件。跨端接口先确定共享契约的唯一所有者，再并行开发。
 5. 提交前在 worktree 内运行 `scripts/rnd/worktree-ownership.sh --check`。修改了未登记路径时退出码为 3。
+   - 例外：每个 worktree 都可以在自己的分支上更新四份状态台账 `docs/rnd/STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`、`ISSUE_LEDGER.md`，只写本任务相关条目。
+   - 前一个分支合并后，后一个分支用 `git merge origin/main` 同步，状态台账冲突时保留两边的条目，再重新运行 `ledger.sh refresh-status`。
+   - `docs/rnd` 中的 `CONTROL.md`、`DECISIONS.md` 和其他流程说明仍按上面的独占规则处理。
+   - `CONTROL.md` 只对当前 checkout 生效。要暂停所有并行工作，需在每个 checkout 分别暂停。
 6. 在同一 checkout 内并行的子 Agent 不经过登记表，由项目经理按同样规则分配互不重叠的文件。测试 Agent 和审查角色不修改业务代码。
 
 这是协作约束，不是文件系统权限隔离。

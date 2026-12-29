@@ -5,7 +5,7 @@ updated: 2026-12-29 10:42:49 Asia/Shanghai
 last_reason: 默认暂停，等待本体系独立审查和所有者确认
 owner_authorization: none
 
-本文件是自动研发的暂停与恢复开关。Agent 每次启动闭环前必须先读这里。
+本文件是自动研发的暂停与恢复开关。Agent 每次启动闭环前必须先读这里。它随分支提交，只对当前 checkout 生效，不会同步到其他 checkout 或 `main`。
 
 - `mode: running`：允许在已授权范围内继续拆解、开发、测试、修复、准备审查包和更新台账。
 - `mode: paused`：停止选择新任务。已经开始且不会扩大范围的检查可以收尾，但不得开新开发。

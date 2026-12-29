@@ -11,7 +11,9 @@
 
 ## 闭环
 
-读取状态 → 选择任务 → 拆解 → 开发 → 测试 → 修复 → 独立审查 → 整改 → 再审查 → 创建或更新 PR → 更新台账 → 选择下一任务。
+读取状态 → 选择任务 → 新建功能分支 → 开发 → 提交 → 全量检查 → 回写状态台账 → 推送被审提交并打包 → 独立审查 → 导入结论并回写 → 创建或更新 PR → 为下一任务新建分支。
+
+完整顺序和分支同步方式见 `docs/rnd/LOOP.md`。整改时回到提交和检查步骤后重新送审。
 
 普通已授权任务完成后继续推进。需要产品授权、架构变更、正式库迁移、付费调用或发布时暂停。
 
@@ -36,7 +38,9 @@ scripts/rnd/next-task.sh
 scripts/rnd/run-checks.sh --all
 scripts/rnd/pack-review-zip.sh --prepare --task <编号>
 scripts/rnd/record-review.sh fingerprint
+scripts/rnd/record-review.sh import <结论文件>
 scripts/rnd/record-review.sh verify
+scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/python -m pytest -q tests/test_assets.py
 scripts/rnd/prepare-pr.sh --task <编号>
 scripts/rnd/ledger.sh --help
 scripts/rnd/set-control.sh pause "原因"

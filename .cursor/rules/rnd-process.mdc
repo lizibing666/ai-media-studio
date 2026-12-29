@@ -5,22 +5,23 @@ alwaysApply: true
 
 # 自主研发流程
 
-开始任何研发任务前，先读 `docs/rnd/CONTROL.md`、`docs/rnd/TASK_LEDGER.md`、`docs/rnd/STATUS.md` 和 `AGENTS.md`。
+开始任何研发任务前，先读 `docs/rnd/CONTROL.md`、`docs/rnd/LOOP.md`、`docs/rnd/TASK_LEDGER.md` 和 `AGENTS.md`。
 
-`CONTROL.md` 为 `paused` 时，不选择新任务，不开新开发。恢复必须提供所有者授权说明。
+`CONTROL.md` 为 `paused` 时，不选择新任务，不开新开发。恢复必须提供所有者授权说明。该开关只对当前 checkout 生效。
 
-已授权范围内的普通任务按这个顺序推进，不要在完成一个普通步骤后空等用户：
+已授权范围内的普通任务按 `docs/rnd/LOOP.md` 推进，不要在完成一个普通步骤后空等用户：
 
-1. 运行 `scripts/rnd/status.sh`，读取项目状态、Open PR 和台账。
-2. 用 `scripts/rnd/next-task.sh` 选择下一项已授权且未被其他打开 PR 覆盖的任务。
-3. 拆解范围、文件所有权和验收标准，并行时遵守 `docs/rnd/WORKTREES.md`。
-4. 在独立分支或 worktree 开发。
-5. 运行 `scripts/rnd/run-checks.sh`，失败则读取 `tmp/rnd-logs/latest.json` 定位并修复。
-6. 用 `scripts/rnd/ledger.sh` 更新随代码交付的 `docs/rnd/` 台账，再确认全量检查结果对应当前代码树。
-7. 运行 `scripts/rnd/pack-review-zip.sh --task <编号>` 生成审查包。
-8. 把独立审查交给未参与本次开发的审查者，并用 `scripts/rnd/record-review.sh` 登记。开发者不得宣布独立审查通过。
-9. 按审查意见整改，再审查。审查后代码树再改动会使审查失效。
-10. 通过 `scripts/rnd/prepare-pr.sh --task <编号>` 后创建或更新 PR。已有同功能 PR 时只更新，不重复创建。
-11. 若 `CONTROL.md` 仍为 `running`，且下一项不需要新授权，继续选择下一任务。
+1. 运行 `scripts/rnd/status.sh`。
+2. 用 `scripts/rnd/next-task.sh` 选择下一项已授权的未开始任务，并自行检查 Open PR 是否已覆盖它。
+3. 为该任务从 `origin/main` 新建功能分支，并行时遵守 `docs/rnd/WORKTREES.md`。
+4. 开发并提交。
+5. 运行 `scripts/rnd/run-checks.sh --all`，失败则读取 `tmp/rnd-logs/latest.json` 定位并修复。
+6. 用 `scripts/rnd/ledger.sh` 回写状态台账并提交。
+7. 推送被审提交，再运行 `scripts/rnd/pack-review-zip.sh --task <编号>`。
+8. 交给未参与开发的审查者，导入其结论文件并回写状态台账。开发者不得宣布独立审查通过。
+9. 运行 `scripts/rnd/prepare-pr.sh --task <编号>`，按结果创建或更新 PR。
+10. 下一任务使用新的独立分支。
+
+同步分支只用 `git pull --ff-only`、`git merge --ff-only`，或在功能分支上 `git merge origin/main`。
 
 遇到架构变更、正式库迁移、删除、付费调用、生产发布、权限扩大或密钥操作时，暂停受影响任务。

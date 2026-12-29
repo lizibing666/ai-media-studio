@@ -238,10 +238,30 @@ def has_symlink(root: Path, rel: str) -> bool:
     return False
 
 
+# Status ledgers that may be written back after a check or review.
+STATUS_LEDGERS = frozenset({
+    "docs/rnd/STATUS.md",
+    "docs/rnd/DELIVERY_REPORT.md",
+    "docs/rnd/TASK_LEDGER.md",
+    "docs/rnd/ISSUE_LEDGER.md",
+})
+MIN_AUTHORIZATION = 8
+
+
+def authorization(value: str | None) -> str:
+    text = " ".join((value or "").split())
+    if len(text) < MIN_AUTHORIZATION:
+        die(f"拒绝：--owner-authorization 授权说明至少 {MIN_AUTHORIZATION} 个字符。"
+            "该说明由调用方自报，脚本无法验证真人身份。", 2)
+    return text
+
+
 def fingerprint(root: Path = ROOT) -> str:
-    """SHA-256 of the working tree content, including uncommitted and untracked files."""
+    """SHA-256 of the working tree content, excluding the status ledgers."""
     digest = hashlib.sha256()
     for rel in worktree_files(root):
+        if rel in STATUS_LEDGERS and not (root / rel).is_symlink():
+            continue
         path = root / rel
         if has_symlink(root, rel):
             content = ("link:" + os.readlink(path) if path.is_symlink() else "link-parent").encode()
@@ -257,6 +277,37 @@ def fingerprint(root: Path = ROOT) -> str:
         else:
             continue
         digest.update(os.fsencode(rel) + b"\0" + mode + b"\0" + hashlib.sha256(content).digest())
+    return "sha256:" + digest.hexdigest()
+
+
+def commit_fingerprint(root: Path, commit: str) -> str | None:
+    """Recompute the fingerprint from a commit's objects, or None if unknown."""
+    entries = nul_list(git(root, "ls-tree", "-r", "-z", commit, check=False))
+    if not entries:
+        return None
+    items = []
+    for entry in entries:
+        meta, _, rel = entry.partition("\t")
+        mode, kind, sha = meta.split()
+        if kind != "blob" or (rel in STATUS_LEDGERS and mode != "120000"):
+            continue
+        if is_secret_path(rel):
+            return None
+        items.append((rel, mode, sha))
+    items.sort()
+    blobs = subprocess.run(["git", "-C", str(root), "cat-file", "--batch"],
+                           input="".join(sha + "\n" for _, _, sha in items).encode(),
+                           capture_output=True, check=True).stdout
+    digest = hashlib.sha256()
+    pos = 0
+    for rel, mode, _ in items:
+        eol = blobs.index(b"\n", pos)
+        size = int(blobs[pos:eol].split()[2])
+        content = blobs[eol + 1:eol + 1 + size]
+        pos = eol + 2 + size
+        if mode == "120000":
+            content = b"link:" + content
+        digest.update(os.fsencode(rel) + b"\0" + mode.encode() + b"\0" + hashlib.sha256(content).digest())
     return "sha256:" + digest.hexdigest()
 
 
