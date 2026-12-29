@@ -22,6 +22,7 @@ _ALLOWED_EXT = {
     "gif": ("image/gif", "gif"),
 }
 _ALLOWED_MIME = frozenset({"image/png", "image/jpeg", "image/webp", "image/gif"})
+_AUDIO_MIME = frozenset({"audio/mpeg", "audio/wav"})
 
 
 class AssetFileInvalidError(Exception):
@@ -97,6 +98,28 @@ def validate_image_upload(
     return mime, stored_ext, digest
 
 
+def detect_audio(payload: bytes) -> tuple[str, str]:
+    if payload.startswith(b"ID3") or (
+        len(payload) >= 2 and payload[0] == 0xFF and payload[1] & 0xE0 == 0xE0
+    ):
+        return "audio/mpeg", "mp3"
+    if len(payload) >= 12 and payload[:4] == b"RIFF" and payload[8:12] == b"WAVE":
+        return "audio/wav", "wav"
+    raise AssetFileInvalidError
+
+
+def validate_audio_bytes(payload: bytes) -> tuple[str, str, str]:
+    if not payload:
+        raise AssetFileInvalidError
+    if len(payload) > max_upload_bytes():
+        raise AssetFileTooLargeError
+    mime, stored_ext = detect_audio(payload)
+    if mime not in _AUDIO_MIME:
+        raise AssetFileInvalidError
+    digest = hashlib.sha256(payload).hexdigest()
+    return mime, stored_ext, digest
+
+
 def relative_image_path(
     workspace_id: UUID,
     project_id: UUID,
@@ -104,6 +127,15 @@ def relative_image_path(
     extension: str,
 ) -> str:
     return f"assets/{workspace_id}/{project_id}/{asset_id}.{extension}"
+
+
+def relative_audio_path(
+    workspace_id: UUID,
+    project_id: UUID,
+    asset_id: UUID,
+    extension: str,
+) -> str:
+    return f"audio/{workspace_id}/{project_id}/{asset_id}.{extension}"
 
 
 def write_image_file(

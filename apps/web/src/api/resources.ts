@@ -239,6 +239,10 @@ export function readImageStatus() {
   return apiGet<{ configured: boolean; provider: string; model: string }>("/api/v1/ai/image-status")
 }
 
+export function readVoiceStatus() {
+  return apiGet<{ configured: boolean; provider: string; model: string; speaker: string }>("/api/v1/ai/voice-status")
+}
+
 export function createAsset(
   projectId: string,
   input: { kind: string; logical_name: string; storage_path: string; byte_size: number; format: string },

@@ -13,6 +13,7 @@ from app.models.shot_breakdown import ShotBreakdown
 from app.models.shot_material_requirement import ShotMaterialRequirement
 from app.models.task_execution import TaskExecution
 from app.models.video_production_job import VideoProductionJob
+from app.models.voice_generation_task import VoiceGenerationTask
 from app.models.video_task import VideoTask
 from app.models.workflow_definition import WorkflowDefinition
 from app.models.workflow_instance import WorkflowInstance
@@ -36,6 +37,7 @@ __all__ = [
     "TaskExecution",
     "VideoProductionJob",
     "VideoTask",
+    "VoiceGenerationTask",
     "WorkflowDefinition",
     "WorkflowInstance",
     "WorkflowStep",

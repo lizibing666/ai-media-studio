@@ -31,6 +31,8 @@ cd apps/api
 
 视频生产任务：`GET /api/v1/content-ideas/{idea_id}/video-production-readiness`，`POST /api/v1/content-ideas/{idea_id}/video-productions`，`GET /api/v1/projects/{project_id}/video-productions`，`GET /api/v1/video-productions/{job_id}`，`POST /api/v1/video-productions/{job_id}/refresh`，`POST /api/v1/video-productions/{job_id}/cancel`。`ready` 只表示必填镜头图片已通过，不表示已经生成视频。
 
+配音：`GET /api/v1/ai/voice-status`，`POST`、`GET /api/v1/shots/{shot_id}/voice-generations`，`GET /api/v1/voice-generations/{task_id}`，`POST /api/v1/voice-generations/{task_id}/retry`，`GET`、`POST /api/v1/video-productions/{job_id}/voiceovers`。未配置时返回 503，不写静音文件。配音完成不等于成片成功。
+
 初始化本地工作区，命令可以重复执行：
 
 ```bash

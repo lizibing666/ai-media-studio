@@ -1,6 +1,6 @@
 # 数据设计
 
-状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。P-02 第二批迁移 `d4a91c70e2b8` 增加镜头拆分、镜头、素材需求和镜头素材关联表。P-02 第三批迁移 `e7c2b19a4f31` 增加图片生成任务表，并为素材来源增加 `generate`。P-03 第一批迁移 `f3a81c6d2e90` 增加视频生产任务表。
+状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。P-02 第二批迁移 `d4a91c70e2b8` 增加镜头拆分、镜头、素材需求和镜头素材关联表。P-02 第三批迁移 `e7c2b19a4f31` 增加图片生成任务表，并为素材来源增加 `generate`。P-03 第一批迁移 `f3a81c6d2e90` 增加视频生产任务表。P-03 第二批迁移 `b9d2e4a71c08` 增加配音任务表，并为素材 MIME 增加音频类型。
 
 本文档是表结构的依据。技术选型仍以 `docs/TECHNICAL_ARCHITECTURE.md` 为准。
 
@@ -248,7 +248,7 @@ CHECK (
 | duration_ms | bigint | 可空，大于等于 0 | 音视频时长，由以后的 ffprobe 流程填写 |
 | content_idea_id | uuid | 可空 | 关联选题。有值时必须属于同一项目和工作区 |
 | shot_key | text | 可空 | 镜头键，如 `shot-01`。只允许字母、数字、点、下划线和短横线 |
-| mime_type | text | 可空 | 上传文件的 MIME。图片上传后填写 |
+| mime_type | text | 可空 | 文件 MIME。图片上传后填写。配音成功后填写 `audio/mpeg` 或 `audio/wav` |
 | created_at | timestamptz | 非空 | 创建时间 |
 | updated_at | timestamptz | 非空 | 更新时间 |
 
@@ -321,7 +321,25 @@ P-03 第一批增加 `video_production_jobs`。迁移 `f3a81c6d2e90` 可回滚�
 | status | `blocked`、`ready`、`cancelled` |
 | shot_count / required_shot_count / accepted_shot_count | 创建或刷新时的镜头图片快照 |
 
-`ready` 只表示必填镜头图片已审核通过。配音、字幕和成片文件仍未接入。
+`ready` 只表示必填镜头图片已审核通过。配音完成也不等于成片成功。字幕和成片文件仍未接入。
+
+## 配音任务
+
+P-03 第二批增加 `voice_generation_tasks`。迁移 `b9d2e4a71c08` 可回滚。降级删除该表，并把音频 MIME 约束恢复为仅图片。不清空验收数据。
+
+| 字段 | 说明 |
+| --- | --- |
+| shot_id | 所属镜头。同一镜头同时只允许一条 `queued` 或 `running` |
+| production_job_id | 可空。从生产任务发起时填写。查找、列表和批量生成按该字段区分新旧生产任务 |
+| status | `queued`、`running`、`succeeded`、`failed` |
+| narration | 提交给供应商的旁白快照。复用成功音频时必须与当前镜头旁白一致 |
+| speaker | 当时使用的音色。不保存密钥 |
+| provider / model | 当时使用的提供方和资源 ID。不保存密钥 |
+| asset_id | 成功落盘并入库后的音频素材 |
+| retry_count | 人工重试次数，最多 3 |
+| provider_call_count | 实际调用供应商次数 |
+
+密钥、基址和音频字节不入库。供应商音频在落盘完成前暂存在 `storage/`。只有校验通过的 hold 才能只保存重试；无效 hold 删除后可以重新合成。落库为 `queued` 的任务必须能被再次拉起。未配置时不写静音文件。已取消的生产任务不能继续生成或重试配音。取消后新建的生产任务使用自己的配音任务，不复用旧任务的失败、排队或取消状态。同一镜头若已有可用成功音频，且旁白仍与当前镜头一致，新任务只复用该音频，不二次调用供应商。旁白变更后旧音频不再视为当前成功配音。未绑定 `production_job_id` 的历史任务仍按原取消规则处理：该拆镜头下生产任务全部取消时拒绝继续生成。
 
 ## 状态机
 

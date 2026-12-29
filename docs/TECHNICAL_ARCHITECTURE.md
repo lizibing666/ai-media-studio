@@ -45,7 +45,7 @@ n8n --> 调用本机 API 或接收工作流结果
 
 - ORM 使用 SQLAlchemy 2，迁移使用 Alembic，请求和响应使用 Pydantic 2。
 - 数据库只有 PostgreSQL。连接串来自 `DATABASE_URL`。
-- 表结构以 `docs/DATABASE_DESIGN.md` 为准。迁移按 Alembic 链执行，当前 head 为 `f3a81c6d2e90`。
+- 表结构以 `docs/DATABASE_DESIGN.md` 为准。迁移按 Alembic 链执行，当前 head 为 `b9d2e4a71c08`。
 - 不设置 Redis、消息队列或独立缓存服务。
 - 提示词读取只面向本机上的单一本地工作区。进程启动时从服务端配置的绝对路径逐段打开根目录并持有该目录描述符；请求不能改根目录、路径或项目。默认根是仓库 `prompts/`。合同见 `docs/architecture/6D-4_RELIABILITY_IMPLEMENTATION_PLAN.md` 第 3 节。
 - 手动重试在返回响应前提交自己的事务。同一把幂等键回放已有的直接后继；提交结果不确定时不自动再写。隔离级别保持 PostgreSQL 默认的 `READ COMMITTED`。合同见同一计划第 1 节。
@@ -90,7 +90,17 @@ P-02 第三批把镜头图片需求接到独立图片任务。每个任务默认
 
 ## 视频生产任务
 
-P-03 第一批在已通过脚本和拆镜头之后建立最小生产任务。新表 `video_production_jobs` 绑定选题、已通过脚本、当前拆镜头结果和一条 `draft` 状态的 `video_tasks`。状态只有 `blocked`、`ready`、`cancelled`。`ready` 只表示每个必填镜头都有已通过图片，不是配音完成，也不是成片成功。同一选题同时只保留一条未取消任务。页面入口是 `/productions`。迁移 `f3a81c6d2e90` 可回滚。本批不配音、不生成字幕、不调用 FFmpeg、不调用真实付费 API。合同见 `docs/architecture/P-03_VIDEO_PRODUCTION_PLAN.md`。
+P-03 第一批在已通过脚本和拆镜头之后建立最小生产任务。新表 `video_production_jobs` 绑定选题、已通过脚本、当前拆镜头结果和一条 `draft` 状态的 `video_tasks`。状态只有 `blocked`、`ready`、`cancelled`。`ready` 只表示每个必填镜头都有已通过图片，不是配音完成，也不是成片成功。同一选题同时只保留一条未取消任务。页面入口是 `/productions`。迁移 `f3a81c6d2e90` 可回滚。合同见 `docs/architecture/P-03_VIDEO_PRODUCTION_PLAN.md`。
+
+语音合成与文本、图片分开配置：
+
+- `TTS_PROVIDER`
+- `TTS_API_BASE_URL`
+- `TTS_API_KEY`
+- `TTS_MODEL`
+- `TTS_SPEAKER`
+
+`GET /api/v1/ai/voice-status` 只报告是否已配置、提供方、模型名和音色，不返回密钥和基址。P-03 第二批通过独立语音适配层调用火山引擎 `POST {TTS_API_BASE_URL}/api/v3/tts/unidirectional`。成功后把 MP3 写入 `storage/audio/`，并登记 `kind=audio` 的素材。未配置时返回 503，不用静音文件冒充配音。本批没有后台工人，落库为 `queued` 的任务必须能被再次 start 或 retry 拉起。只有校验通过的 hold 才能只保存重试；无效音频删除 hold 后可以重新合成。已取消的生产任务不能再通过生成或重试调用供应商。取消后新建的生产任务按自己的 `production_job_id` 重新配音，不复用旧任务的失败、排队或取消记录；已有可用成功音频且旁白仍与当前镜头一致时只复用、不二次调用供应商。镜头旁白变更后，旧旁白音频不再视为当前成功配音，未确认不得重新调用供应商，确认后才生成新旁白音频。历史任务和素材保留。本阶段代码和测试只用本地桩，不调用真实付费 API。配音完成不等于成片成功。合同见 `docs/architecture/P-03_VOICEOVER_PLAN.md`。
 
 ## 容器
 

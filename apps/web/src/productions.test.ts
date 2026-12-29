@@ -111,7 +111,9 @@ describe("video production jobs", () => {
     })
     const wrapper = await open()
     expect(wrapper.text()).toContain("视频生产")
-    expect(wrapper.text()).toContain("任务就绪不等于成片成功")
+    expect(wrapper.text()).toContain("任务就绪或配音完成都不等于成片成功")
+    expect(wrapper.text()).toContain("真实 TTS 供应商尚未验收")
+    expect(wrapper.text()).toContain("本地桩成功不代表真实云端配音成功")
     expect(wrapper.text()).toContain("仍有镜头缺少已通过图片")
     expect(wrapper.text()).toContain("雾还没有散。")
     expect(wrapper.text()).not.toContain("成片已完成")
@@ -129,6 +131,29 @@ describe("video production jobs", () => {
       if (url.includes("/projects/project-1/video-productions")) {
         return json({ items: jobs, total: jobs.length, page: 1, page_size: 100 })
       }
+      if (url.includes("/video-productions/job-1/voiceovers")) {
+        return json({
+          job_id: "job-1",
+          configured: false,
+          shot_count: 1,
+          ready_count: 0,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: "missing",
+              asset_id: null,
+              task_id: null,
+              error_code: null,
+              error_message: null,
+              can_retry: false,
+              retry_requires_confirmation: false,
+            },
+          ],
+        })
+      }
       if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
       if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
       return json({ items: [], total: 0, page: 1, page_size: 20 })
@@ -142,6 +167,8 @@ describe("video production jobs", () => {
     expect(wrapper.text()).toContain("生产任务已建立")
     expect(wrapper.text()).toContain("验收选题 成片任务")
     expect(wrapper.text()).toContain("阻塞")
+    expect(wrapper.text()).toContain("配音尚未配置")
+    expect(wrapper.text()).toContain("未配音")
   })
 
   it("applies the idea query once and keeps a later idea selection", async () => {
@@ -151,6 +178,9 @@ describe("video production jobs", () => {
         return json({ ...blockedReadiness, content_idea_id: "idea-2" })
       }
       if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/voiceovers")) {
+        return json({ job_id: "job-1", configured: false, shot_count: 0, ready_count: 0, shots: [] })
+      }
       if (url.includes("/video-productions")) return json({ items: [], total: 0, page: 1, page_size: 100 })
       if (url.includes("/content-ideas")) return json({ items: [idea, ideaTwo], total: 2, page: 1, page_size: 100 })
       if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
@@ -181,6 +211,29 @@ describe("video production jobs", () => {
       if (url.includes("/video-production-readiness")) return json(blockedReadiness)
       if (url.includes("/projects/project-1/video-productions")) {
         return json({ items: jobs, total: jobs.length, page: 1, page_size: 100 })
+      }
+      if (url.includes("/voiceovers")) {
+        return json({
+          job_id: "job-1",
+          configured: false,
+          shot_count: 1,
+          ready_count: 0,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: "missing",
+              asset_id: null,
+              task_id: null,
+              error_code: null,
+              error_message: null,
+              can_retry: false,
+              retry_requires_confirmation: false,
+            },
+          ],
+        })
       }
       if (url.includes("/video-productions")) return json({ items: [], total: 0, page: 1, page_size: 100 })
       if (url.includes("/projects/project-2/content-ideas")) {
@@ -222,6 +275,9 @@ describe("video production jobs", () => {
         return json(blockedJob)
       }
       if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/voiceovers")) {
+        return json({ job_id: "job-1", configured: false, shot_count: 0, ready_count: 0, shots: [] })
+      }
       if (url.includes("/video-productions")) return json({ items: [], total: 0, page: 1, page_size: 100 })
       if (url.includes("/content-ideas")) return json({ items: [idea, ideaTwo], total: 2, page: 1, page_size: 100 })
       if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
@@ -240,5 +296,225 @@ describe("video production jobs", () => {
       (wrapper.findAll("label").find((item) => item.text().includes("选题"))!.find("select").element as HTMLSelectElement)
         .value,
     ).toBe("idea-2")
+  })
+
+  it("does not retry an unknown voiceover until the confirm dialog is accepted", async () => {
+    const retryCalls: Array<{ url: string; body: string }> = []
+    stub((url, init) => {
+      const method = init?.method || "GET"
+      if (url.includes("/voice-generations/task-1/retry") && method === "POST") {
+        retryCalls.push({ url, body: String(init?.body || "") })
+        return json({
+          id: "task-1",
+          shot_id: "shot-1",
+          status: "succeeded",
+          asset_id: "asset-1",
+          error_code: null,
+          error_message: null,
+          can_retry: false,
+          retry_requires_confirmation: false,
+        })
+      }
+      if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/projects/project-1/video-productions")) {
+        return json({ items: [blockedJob], total: 1, page: 1, page_size: 100 })
+      }
+      if (url.includes("/video-productions/job-1/voiceovers")) {
+        return json({
+          job_id: "job-1",
+          configured: true,
+          shot_count: 1,
+          ready_count: 0,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: "failed",
+              asset_id: null,
+              task_id: "task-1",
+              error_code: "voice_provider_result_unknown",
+              error_message: "供应商结果不明确，未确认前不会再次调用。",
+              can_retry: true,
+              retry_requires_confirmation: true,
+            },
+          ],
+        })
+      }
+      if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
+      if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
+      return json({ items: [], total: 0, page: 1, page_size: 20 })
+    })
+    const wrapper = await open()
+    const retry = wrapper.findAll("button").find((item) => item.text() === "确认后重试")
+    expect(retry).toBeTruthy()
+    await retry!.trigger("click")
+    await flushPromises()
+    expect(wrapper.text()).toContain("再次请求可能产生供应商费用")
+    expect(retryCalls).toEqual([])
+    await wrapper.findAll("button").find((item) => item.text() === "取消")!.trigger("click")
+    await flushPromises()
+    expect(retryCalls).toEqual([])
+    await wrapper.findAll("button").find((item) => item.text() === "确认后重试")!.trigger("click")
+    await flushPromises()
+    await wrapper.findAll("button").find((item) => item.text() === "确认重试")!.trigger("click")
+    await flushPromises()
+    for (let i = 0; i < 16; i += 1) await flushPromises()
+    expect(retryCalls).toHaveLength(1)
+    expect(retryCalls[0].body).toContain("\"confirm_unknown_result\":true")
+  })
+
+  it("disables voiceover retry after the production job is cancelled", async () => {
+    const retryCalls: string[] = []
+    const cancelledJob = { ...blockedJob, status: "cancelled" }
+    stub((url, init) => {
+      const method = init?.method || "GET"
+      if (url.includes("/voice-generations/task-1/retry") && method === "POST") {
+        retryCalls.push(url)
+        return json({ id: "task-1", status: "succeeded" })
+      }
+      if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/projects/project-1/video-productions")) {
+        return json({ items: [cancelledJob], total: 1, page: 1, page_size: 100 })
+      }
+      if (url.includes("/video-productions/job-1/voiceovers")) {
+        return json({
+          job_id: "job-1",
+          configured: true,
+          shot_count: 1,
+          ready_count: 0,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: "failed",
+              asset_id: null,
+              task_id: "task-1",
+              error_code: "voice_provider_error",
+              error_message: "语音合成供应商请求失败。",
+              can_retry: true,
+              retry_requires_confirmation: false,
+            },
+          ],
+        })
+      }
+      if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
+      if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
+      return json({ items: [], total: 0, page: 1, page_size: 20 })
+    })
+    const wrapper = await open()
+    expect(wrapper.text()).toContain("已取消的生产任务不能继续生成或重试配音")
+    const retry = wrapper.findAll("button").find((item) => item.text() === "重试配音")
+    expect(retry).toBeTruthy()
+    expect((retry!.element as HTMLButtonElement).disabled).toBe(true)
+    await retry!.trigger("click")
+    await flushPromises()
+    expect(retryCalls).toEqual([])
+  })
+
+  it("shows the new production job voiceover state after a cancelled job", async () => {
+    const newJob = { ...blockedJob, id: "job-2", title: "验收选题 新成片任务" }
+    let generated = false
+    const generateCalls: string[] = []
+    stub((url, init) => {
+      const method = init?.method || "GET"
+      if (url.includes("/video-productions/job-2/voiceovers") && method === "POST") {
+        generateCalls.push(url)
+        generated = true
+        return json({
+          job_id: "job-2",
+          configured: true,
+          shot_count: 1,
+          ready_count: 1,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: "succeeded",
+              asset_id: "asset-2",
+              task_id: "task-2",
+              error_code: null,
+              error_message: null,
+              can_retry: false,
+              retry_requires_confirmation: false,
+            },
+          ],
+        })
+      }
+      if (url.includes("/video-production-readiness")) return json(blockedReadiness)
+      if (url.includes("/projects/project-1/video-productions")) {
+        return json({ items: [newJob], total: 1, page: 1, page_size: 100 })
+      }
+      if (url.includes("/video-productions/job-2/voiceovers")) {
+        return json({
+          job_id: "job-2",
+          configured: true,
+          shot_count: 1,
+          ready_count: generated ? 1 : 0,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: generated ? "succeeded" : "missing",
+              asset_id: generated ? "asset-2" : null,
+              task_id: generated ? "task-2" : null,
+              error_code: null,
+              error_message: generated ? null : null,
+              can_retry: false,
+              retry_requires_confirmation: false,
+            },
+          ],
+        })
+      }
+      if (url.includes("/video-productions/job-1/voiceovers")) {
+        return json({
+          job_id: "job-1",
+          configured: true,
+          shot_count: 1,
+          ready_count: 0,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: "failed",
+              asset_id: null,
+              task_id: "task-1",
+              error_code: "voice_generation_failed",
+              error_message: "生产任务已取消，未调用供应商。",
+              can_retry: false,
+              retry_requires_confirmation: false,
+            },
+          ],
+        })
+      }
+      if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
+      if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
+      return json({ items: [], total: 0, page: 1, page_size: 20 })
+    })
+    const wrapper = await open()
+    expect(wrapper.text()).toContain("验收选题 新成片任务")
+    expect(wrapper.text()).toContain("未配音")
+    expect(wrapper.text()).not.toContain("已取消的任务不能继续制作")
+    expect(wrapper.text()).not.toContain("生产任务已取消，未调用供应商")
+    expect(wrapper.text()).not.toContain("已取消的生产任务不能继续生成或重试配音")
+    const generate = wrapper.findAll("button").find((item) => item.text() === "生成配音")
+    expect(generate).toBeTruthy()
+    expect((generate!.element as HTMLButtonElement).disabled).toBe(false)
+    await generate!.trigger("click")
+    await flushPromises()
+    for (let i = 0; i < 16; i += 1) await flushPromises()
+    expect(generateCalls).toHaveLength(1)
+    expect(wrapper.text()).toContain("已配音")
+    expect(wrapper.text()).not.toContain("已取消的任务不能继续制作")
+    expect(wrapper.text()).not.toContain("生产任务已取消，未调用供应商")
   })
 })
