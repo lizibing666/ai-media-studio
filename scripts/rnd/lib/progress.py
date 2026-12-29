@@ -30,11 +30,18 @@ def limits_path() -> Path:
 
 
 def load_limits() -> dict:
-    data = r.read_json(limits_path())
+    path = limits_path()
+    if not path.is_file():
+        r.die("拒绝：缺少 docs/rnd/LIMITS.json。", 2)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        r.die("拒绝：LIMITS.json 不是有效 JSON。", 2)
+    if not isinstance(data, dict):
+        r.die("拒绝：LIMITS.json 必须是对象。", 2)
     out = dict(DEFAULT_LIMITS)
-    if isinstance(data, dict):
-        out.update(data)
-    if "max_tasks_per_round" in (data or {}) and "max_tasks_per_day" not in (data or {}):
+    out.update(data)
+    if "max_tasks_per_round" in data and "max_tasks_per_day" not in data:
         out["max_tasks_per_day"] = data["max_tasks_per_round"]
     return out
 
@@ -61,28 +68,54 @@ def lease_expired(active: dict | None) -> bool:
     return datetime.now(r.SHANGHAI) >= parsed
 
 
-def agent_id() -> str:
+def agent_id(*, required: bool = False) -> str:
     import os
 
-    return os.environ.get("RND_AGENT_ID", "").strip() or "local-agent"
+    explicit = os.environ.get("RND_AGENT_ID", "").strip()
+    if explicit:
+        return explicit
+    session = os.environ.get("CURSOR_CONVERSATION_ID", "").strip()
+    if session:
+        return session
+    if required:
+        r.die("拒绝：缺少 RND_AGENT_ID，且没有 Cloud Agent 会话标识 CURSOR_CONVERSATION_ID。", 2)
+    return ""
+
+
+def retries_exhausted(attempt: object, max_retries: object) -> bool:
+    try:
+        return int(attempt or 0) >= int(max_retries)
+    except (TypeError, ValueError):
+        r.die("拒绝：max_retries 无效。", 2)
+    return True
 
 
 def update_progress(args) -> int:
     root = r.ROOT
     cg.require_running("写入进度", root)
+    me = agent_id(required=True)
+    current_branch = r.branch(root)
+    if args.branch and args.branch != current_branch:
+        r.die(f"拒绝：进度分支 {args.branch} 与当前分支 {current_branch} 不一致。", 2)
 
     def editor(state, review):
         state = dict(state)
         active = dict(state.get("active") or {})
         if active.get("task") and active.get("task") != args.task:
             r.die(f"拒绝：当前活动任务是 {active.get('task')}。", 2)
+        owner = str(active.get("owner") or "")
+        if owner and owner != me and not lease_expired(active):
+            r.die("拒绝：活动任务租约仍由其他 Agent 持有。", 2)
+        recorded_branch = str(active.get("branch") or "")
+        if recorded_branch and recorded_branch != current_branch:
+            r.die(f"拒绝：活动任务分支是 {recorded_branch}，当前分支是 {current_branch}。", 2)
         active.update({
             "task": args.task,
             "phase": args.phase,
-            "branch": args.branch or r.branch(root),
+            "branch": current_branch,
             "head": args.head or r.head_sha(root),
             "fingerprint": args.fingerprint or r.fingerprint(root),
-            "owner": agent_id(),
+            "owner": me,
             "lease_until": lease_until(),
             "attempt": int(active.get("attempt") or 0),
             "updated_at": r.now(),
@@ -120,17 +153,19 @@ def boot_hint(root: Path | None = None) -> dict:
     if active.get("phase") not in cg.RESUMABLE_PHASES:
         hint.update({"action": "blocked", "reason": "phase 不可续跑", "task": active["task"]})
         return hint
-    if int(active.get("attempt") or 0) >= int(limits.get("max_retries", 3)):
+    if retries_exhausted(active.get("attempt"), limits.get("max_retries", 3)):
         hint.update({"action": "blocked", "reason": "超过 max_retries", "task": active["task"]})
         return hint
+    branch_name = active.get("branch") or ""
     return {
         **hint,
         "action": "resume",
         "task": active["task"],
         "status": row.get("状态"),
         "phase": active.get("phase", "develop"),
-        "branch": active.get("branch"),
+        "branch": branch_name,
         "head": active.get("head"),
+        "checkout": f"git fetch origin {branch_name} && git switch {branch_name}" if branch_name else "",
         "next": "按 docs/rnd/LOOP.md 对应阶段继续",
     }
 
@@ -151,6 +186,10 @@ def cmd_recover(_args) -> int:
     data = state.get("review")
     if not isinstance(data, dict) or data.get("format") != "ai-media-studio-review/1":
         r.die("拒绝：共享状态中没有有效审查结论。", 2)
+    reviewed = str(data.get("head") or "")
+    local = r.head_sha(root)
+    if not r.is_exempt_only_descendant(root, reviewed, local):
+        r.die("拒绝：本地 HEAD 必须等于审查结论的 head，或处于只修改豁免文件的后代。", 2)
     out = root / "tmp" / "recovered-review.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     r.write_json(out, data)

@@ -20,7 +20,7 @@
 | 台账 | `docs/rnd/` | 状态、任务、问题、决策、交付、控制开关、worktree 规则 |
 | Worktree | `.cursor/worktrees.json` | 隔离安装依赖，不复制 `.env` |
 | Cloud 环境 | `.cursor/environment.json` | 仅 `install`：`scripts/rnd/cloud-bootstrap.sh`，见 `docs/rnd/CLOUD_AGENT.md` |
-| 共享调度状态 | orphan 分支 `rnd-state` | 开关、活动任务、租约、重试、日计数、审查结论；普通推送，禁止 force push |
+| 共享调度状态 | orphan 分支 `rnd-state` | 开关、任务状态与授权、活动任务、租约、重试、日计数、审查结论；普通推送，禁止 force push |
 | CI | `.github/workflows/rnd-checks.yml` | rnd、backend、frontend 三个检查任务 |
 | 运行产物 | `tmp/rnd-logs/`、`tmp/rnd-state/`、`tmp/review-packages/` | 检查日志、审查记录和审查包，不进入 Git |
 
@@ -42,7 +42,7 @@
 统一顺序见 `docs/rnd/LOOP.md`。
 
 - `scripts/rnd/run-checks.sh` 把最新结果写入 `tmp/rnd-logs/latest.json`，包含各项状态、失败明细和代码树指纹。测试进程用默认值覆盖可能来自 `.env` 的 AI、IMAGE、TTS、WORKFLOW 等配置。
-- `scripts/rnd/record-review.sh` 记录开发者、审查者、结论和指纹。审查者为空或与开发者相同时拒绝。`export` 生成可携带的结论文件，`import` 从被审提交复算指纹后导入。四份状态台账不计入树哈希；任务授权集合计入指纹。
+- `scripts/rnd/record-review.sh` 记录开发者、审查者、结论、HEAD 和指纹。审查者为空或与开发者相同时拒绝。`export` 生成可携带的结论文件，`import` 从被审提交复算指纹后导入。四份状态台账不计入树哈希；任务状态列和授权列也不进入指纹。
 - `scripts/rnd/prepare-pr.sh` 只在工作区干净、全量检查通过、审查通过且指纹一致时给出创建或更新计划，并拒绝与其他分支同任务 Open PR 重复。它不直接创建 PR。
 - `scripts/rnd/ledger.sh` 维护台账，`scripts/rnd/next-task.sh` 只选择已授权的可执行任务。
 - 身份和授权说明都由调用方自报，无法做密码学证明。闸门是流程约束。

@@ -19,7 +19,7 @@ import rndlib as r  # noqa: E402
 
 class Remediation(RepoCase):
     def resume(self):
-        self.run_script("set-control.sh", "resume", "--owner-authorization", "owner resume for tests 2026")
+        self.resume_control("owner resume for tests 2026")
 
     def test_P1_1_paused_boot_refuses_resume(self):
         res = self.run_script("progress.sh", "boot", expect=3)
@@ -41,18 +41,17 @@ class Remediation(RepoCase):
         self.resume()
         self.run_script("ledger.sh", "add-task", "ZZ-U", "未授权进行中", "--priority", "P0", "--note", "n")
         self.run_script("ledger.sh", "task-status", "ZZ-U", "进行中", "--owner-authorization", "owner force ZZ-U auth")
-        # Force unauthorized while in progress by rewriting ledger auth column.
-        text = (self.repo / "docs/rnd/TASK_LEDGER.md").read_text(encoding="utf-8")
-        text = text.replace("| ZZ-U | 未授权进行中 | P0 | 进行中 | 已授权 |",
-                            "| ZZ-U | 未授权进行中 | P0 | 进行中 | 未授权 |")
-        self.write("docs/rnd/TASK_LEDGER.md", text)
-        self.commit("unauth")
-
         def editor(state, review):
             state = dict(state)
+            tasks = dict(state.get("tasks") or {})
+            item = dict(tasks.get("ZZ-U") or {})
+            item["auth"] = "未授权"
+            item["status"] = "进行中"
+            tasks["ZZ-U"] = item
+            state["tasks"] = tasks
             state["active"] = {
                 "task": "ZZ-U", "phase": "develop", "branch": "feat/work",
-                "attempt": 0, "owner": "local-agent", "lease_until": "2099-01-01 00:00:00 Asia/Shanghai",
+                "attempt": 0, "owner": "test-agent", "lease_until": "2099-01-01 00:00:00 Asia/Shanghai",
             }
             return state, review
 
@@ -75,19 +74,21 @@ class Remediation(RepoCase):
         self.assertIn("paused", res.stderr)
 
     def test_P2_1_status_change_keeps_fingerprint(self):
+        self.resume()
         fp0 = self.fingerprint()
         self.run_script("ledger.sh", "task-status", "RND-01", "待审查")
         self.commit("status only")
         self.assertEqual(fp0, self.fingerprint())
 
-    def test_P2_1_auth_change_invalidates_fingerprint(self):
+    def test_P2_1_auth_change_keeps_fingerprint(self):
+        self.resume()
         fp0 = self.fingerprint()
         text = (self.repo / "docs/rnd/TASK_LEDGER.md").read_text(encoding="utf-8")
         text = text.replace("| RND-VERIFY | 云端研发体系真实验证 | P0 | 待审查 | 已授权 |",
                             "| RND-VERIFY | 云端研发体系真实验证 | P0 | 待审查 | 未授权 |")
         self.write("docs/rnd/TASK_LEDGER.md", text)
         self.commit("auth")
-        self.assertNotEqual(fp0, self.fingerprint())
+        self.assertEqual(fp0, self.fingerprint())
 
     def test_P2_2_rename_marks_dirty(self):
         import review as rev  # noqa: E402
@@ -101,6 +102,8 @@ class Remediation(RepoCase):
         self.assertIn("moved.py", porcelain)
 
     def test_P2_3_rnd_state_round_trip_and_conflict_reapply(self):
+        self.resume()
+
         def editor(s, rev):
             s = dict(s)
             usage = dict(s.get("usage") or {})
@@ -174,11 +177,114 @@ class Remediation(RepoCase):
         res = self.run_script("rnd-state.sh", "show", expect=2)
         self.assertIn("无法获取", res.stderr)
 
-    def test_fingerprint_uses_ledger_parser_column_order(self):
+    def test_P1_1_resume_creates_shared_branch(self):
+        missing = subprocess.run(
+            ["git", "-C", str(self.repo), "ls-remote", "--heads", "origin", "rnd-state"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(missing.stdout.strip(), "")
+        self.run_script("record-review.sh", "export", "--task", "T-1", "--developer", "dev",
+                        "--reviewer", "rev", "--conclusion", "approved",
+                        "--fingerprint", self.fingerprint(), "--output", str(self.repo / "tmp" / "x.json"),
+                        expect=2)
+        self.resume()
+        shown = json.loads(self.run_script("rnd-state.sh", "show").stdout)
+        self.assertEqual(shown["control"]["mode"], "running")
+        self.assertIn("RND-VERIFY", shown.get("tasks") or {})
+        heads = subprocess.run(
+            ["git", "-C", str(self.repo), "ls-remote", "--heads", "origin", "rnd-state"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertIn("refs/heads/rnd-state", heads.stdout)
+
+    def test_P1_2_inject_and_simulated_rejected(self):
+        env = dict(self.env, RND_CHECKS_INJECT=str(self.repo / "inject.json"))
+        (self.repo / "inject.json").write_text(json.dumps({"result": "PASS", "scope": "all"}))
+        res = subprocess.run(["bash", str(self.repo / "scripts/rnd/run-checks.sh"), "--all"],
+                             cwd=self.repo, env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("RND_CHECKS_INJECT", res.stderr)
+        self.resume()
+        self.fake_checks(simulated=True)
+        self.run_script("record-review.sh", "record", "--task", "T-1", "--developer", "dev-a",
+                        "--reviewer", "rev-b", "--conclusion", "approved",
+                        "--fingerprint", self.fingerprint())
+        blocked = self.run_script("prepare-pr.sh", "--task", "T-1", "--open-prs",
+                                  str(self._empty_prs()), expect=2)
+        self.assertIn("simulated", blocked.stderr)
+
+    def _empty_prs(self):
+        path = self.repo / "tmp" / "prs.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("[]")
+        return path
+
+    def test_P2_2_progress_update_rejects_other_owner(self):
+        self.resume()
+        self.run_script("ledger.sh", "add-task", "ZZ-L", "lease", "--priority", "P0", "--note", "n",
+                        "--owner-authorization", "owner authorized ZZ-L")
+
+        def editor(state, review):
+            state = dict(state)
+            state["active"] = {
+                "task": "ZZ-L", "phase": "develop", "branch": "feat/work",
+                "attempt": 0, "owner": "other-agent",
+                "lease_until": "2099-01-01 00:00:00 Asia/Shanghai",
+            }
+            return state, review
+
+        rnd_state.mutate(self.repo, editor)
+        res = self.run_script("progress.sh", "update", "--task", "ZZ-L", "--phase", "develop", expect=2)
+        self.assertIn("租约", res.stderr)
+
+    def test_P2_3_missing_agent_id_refuses_dispatch(self):
+        self.resume()
+        env = dict(self.env)
+        env.pop("RND_AGENT_ID", None)
+        env.pop("CURSOR_CONVERSATION_ID", None)
+        res = subprocess.run(
+            [sys.executable, str(self.repo / "scripts/rnd/lib/dispatch.py"), "once"],
+            cwd=self.repo, env=env, capture_output=True, text=True,
+        )
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("RND_AGENT_ID", res.stderr)
+
+    def test_P2_5_checks_must_bind_head(self):
+        self.resume()
+        self.fake_checks()
+        latest = json.loads((self.repo / "tmp/rnd-logs/latest.json").read_text())
+        latest["head"] = "0" * 40
+        self.write("tmp/rnd-logs/latest.json", json.dumps(latest))
+        self.run_script("record-review.sh", "record", "--task", "T-1", "--developer", "dev-a",
+                        "--reviewer", "rev-b", "--conclusion", "approved",
+                        "--fingerprint", self.fingerprint())
+        blocked = self.run_script("prepare-pr.sh", "--task", "T-1", "--open-prs",
+                                  str(self._empty_prs()), expect=2)
+        self.assertIn("HEAD", blocked.stderr)
+
+    def test_P3_scan_lowercase_token_and_api_key(self):
+        secret = secret_value()
+        self.assertTrue(r.scan_line(f"token = {secret}"))
+        self.assertTrue(r.scan_line(f"api_key: {secret}"))
+
+    def test_P3_limits_parse_failure_refuses(self):
+        self.write("docs/rnd/LIMITS.json", "{not json")
+        self.resume()
+        res = subprocess.run(
+            [sys.executable, str(self.repo / "scripts/rnd/lib/dispatch.py"), "once"],
+            cwd=self.repo, env=self.env, capture_output=True, text=True,
+        )
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("LIMITS", res.stderr)
+
+    def test_fingerprint_ignores_task_ledger_auth_and_status(self):
+        fp0 = self.fingerprint()
         text = (self.repo / "docs/rnd/TASK_LEDGER.md").read_text(encoding="utf-8")
-        bind = r._auth_bind_from_text(text)
-        self.assertIn(b"RND-VERIFY|", bind)
-        self.assertNotIn("待审查".encode("utf-8"), bind)
+        text = text.replace("| RND-VERIFY | 云端研发体系真实验证 | P0 | 待审查 | 已授权 |",
+                            "| RND-VERIFY | 云端研发体系真实验证 | P0 | 已完成 | 未授权 |")
+        self.write("docs/rnd/TASK_LEDGER.md", text)
+        self.commit("ledger mirror")
+        self.assertEqual(fp0, self.fingerprint())
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@
 
 ## 控制
 
-见 `docs/rnd/LOOP.md` 与 `scripts/rnd/rnd-state.sh show`。共享分支不存在时视为 `paused`。
+见 `docs/rnd/LOOP.md` 与 `scripts/rnd/rnd-state.sh show`。共享分支不存在时视为 `paused`。首次创建只能由带所有者授权说明的 resume 触发。
 
 <!-- rnd:auto:begin -->
 ## 自动刷新状态

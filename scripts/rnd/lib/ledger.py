@@ -81,36 +81,86 @@ def control_mode() -> str:
     return rnd_state.control_mode(r.ROOT)
 
 
-def task_status(args) -> None:
+def _require_shared() -> dict:
+    import rnd_state  # noqa: E402
+
+    if not rnd_state.fetch(r.ROOT):
+        r.die("拒绝：origin/rnd-state 尚未初始化。请先 set-control.sh resume。", 2)
+    return rnd_state.load_state(r.ROOT)
+
+
+def _mirror_task(task_id: str, item: dict) -> None:
     table = Table(doc("TASK_LEDGER.md"))
-    row = table.find(args.id)
-    if args.owner_authorization is not None or (row["状态"] == "待授权" and args.status != "待授权"):
+    found = False
+    for row in table.rows:
+        if row.get("编号") == task_id:
+            row["任务"] = item.get("title") or row.get("任务") or ""
+            row["优先级"] = item.get("priority") or row.get("优先级") or ""
+            row["状态"] = item.get("status") or ""
+            if "授权" in row:
+                row["授权"] = item.get("auth") or ""
+            if item.get("note"):
+                row["说明"] = item["note"]
+            found = True
+            break
+    if not found:
+        table.rows.append({
+            "编号": task_id,
+            "任务": item.get("title") or "",
+            "优先级": item.get("priority") or "P2",
+            "状态": item.get("status") or "",
+            "授权": item.get("auth") or "",
+            "说明": item.get("note") or "",
+        })
+    table.save()
+
+
+def task_status(args) -> None:
+    import rnd_state  # noqa: E402
+
+    state = _require_shared()
+    item = dict((state.get("tasks") or {}).get(args.id) or {})
+    if not item:
+        r.die(f"找不到编号 {args.id}。")
+    previous = item.get("status") or ""
+    if args.owner_authorization is not None or (previous == "待授权" and args.status != "待授权"):
         args.owner_authorization = r.authorization(args.owner_authorization)
     if args.require_review:
         import review
-        problems = review.validate(r.read_json(review.record_path(r.ROOT)), r.fingerprint(r.ROOT), args.id)
+        problems = review.validate(
+            r.read_json(review.record_path(r.ROOT)), r.fingerprint(r.ROOT), args.id, r.ROOT,
+        )
         if problems:
             r.die("拒绝：" + "；".join(problems), 2)
-    previous = row["状态"]
-    row["状态"] = args.status
-    if "授权" in row:
-        if args.status == "待授权":
-            row["授权"] = "未授权"
-        elif args.owner_authorization:
-            row["授权"] = "已授权"
+    item["status"] = args.status
+    if args.status == "待授权":
+        item["auth"] = "未授权"
+    elif args.owner_authorization:
+        item["auth"] = "已授权"
     if args.note:
-        row["说明"] = cell(args.note)
+        item["note"] = cell(args.note)
     if args.owner_authorization:
-        row["说明"] = f"{row['说明']}（授权说明：{cell(args.owner_authorization)}）"
-    table.save()
+        item["note"] = f"{item.get('note') or ''}（授权说明：{cell(args.owner_authorization)}）".strip()
+
+    def editor(shared, review):
+        shared = dict(shared)
+        tasks = dict(shared.get("tasks") or {})
+        tasks[args.id] = dict(item)
+        shared["tasks"] = tasks
+        return shared, review
+
+    rnd_state.mutate(r.ROOT, editor)
+    _mirror_task(args.id, item)
     print(f"{args.id}: {previous} -> {args.status}")
 
 
 def add_task(args) -> None:
-    table = Table(doc("TASK_LEDGER.md"))
+    import rnd_state  # noqa: E402
+
+    state = _require_shared()
     if not re.fullmatch(r"[A-Z0-9][A-Z0-9_-]*", args.id):
         r.die("任务编号格式无效。")
-    if any(row["编号"] == args.id for row in table.rows):
+    if args.id in (state.get("tasks") or {}):
         r.die(f"{args.id} 已存在。")
     authorized = args.owner_authorization is not None
     if authorized:
@@ -118,12 +168,26 @@ def add_task(args) -> None:
     note = cell(args.note)
     if authorized:
         note += f"（授权说明：{cell(args.owner_authorization)}）"
-    table.rows.append({
-        "编号": args.id, "任务": cell(args.title), "优先级": args.priority,
-        "状态": "未开始" if authorized else "待授权",
-        "授权": "已授权" if authorized else "未授权", "说明": note,
-    })
-    table.save()
+    item = {
+        "id": args.id,
+        "title": cell(args.title),
+        "priority": args.priority,
+        "status": "未开始" if authorized else "待授权",
+        "auth": "已授权" if authorized else "未授权",
+        "note": note,
+    }
+
+    def editor(shared, review):
+        shared = dict(shared)
+        tasks = dict(shared.get("tasks") or {})
+        if args.id in tasks:
+            r.die(f"{args.id} 已存在。")
+        tasks[args.id] = dict(item)
+        shared["tasks"] = tasks
+        return shared, review
+
+    rnd_state.mutate(r.ROOT, editor)
+    _mirror_task(args.id, item)
     print(f"added {args.id}")
 
 
@@ -190,14 +254,20 @@ def review_line() -> str:
     record = r.read_json(review.record_path(r.ROOT))
     if not isinstance(record, dict):
         return "- 独立审查：本工作区没有登记独立审查记录。"
-    problems = review.validate(record, r.fingerprint(r.ROOT))
+    problems = review.validate(record, r.fingerprint(r.ROOT), root=r.ROOT)
     state = "有效" if not problems else "无效（" + "；".join(problems) + "）"
     return (f"- 独立审查记录：{record.get('task')}，开发者 {record.get('developer')}，审查者 {record.get('reviewer')}，"
             f"结论 {record.get('conclusion')}，指纹 `{record.get('fingerprint')}`，回写时校验为{state}。身份为自报。")
 
 
 def refresh_status(_args) -> None:
-    tasks = Table(doc("TASK_LEDGER.md")).rows
+    import rnd_state  # noqa: E402
+
+    shared_tasks = rnd_state.load_state(r.ROOT).get("tasks") or {}
+    if shared_tasks:
+        tasks = [rnd_state.task_as_row(task_id, item) for task_id, item in shared_tasks.items() if isinstance(item, dict)]
+    else:
+        tasks = Table(doc("TASK_LEDGER.md")).rows
     issues = Table(doc("ISSUE_LEDGER.md")).rows
     tc = Counter(t["状态"] for t in tasks)
     ic = Counter(i["状态"] for i in issues)
@@ -222,7 +292,13 @@ def delivery(args) -> None:
         r.die("没有最新检查结果，不能生成交付报告。", 2)
     block = ["## 自动生成的交付数据", "", f"- 生成时间：{r.now()}", "- 性质：开发自检记录。"]
     if args.task:
-        row = Table(doc("TASK_LEDGER.md")).find(args.task)
+        import rnd_state  # noqa: E402
+
+        item = (rnd_state.load_state(r.ROOT).get("tasks") or {}).get(args.task)
+        if isinstance(item, dict):
+            row = rnd_state.task_as_row(args.task, item)
+        else:
+            row = Table(doc("TASK_LEDGER.md")).find(args.task)
         block.append(f"- 任务：{row['编号']} {row['任务']}（{row['状态']}）")
     block.append(review_line())
     block += ["", "### 检查结果", "", *check_lines(checks)]
@@ -234,13 +310,18 @@ def delivery(args) -> None:
 
 
 def select_next(args) -> int:
+    import rnd_state  # noqa: E402
+
     mode = control_mode()
     if mode != "running":
         print(f"拒绝：CONTROL 为 {mode}，不选择新任务。", file=sys.stderr)
         return 3
-    rows = Table(doc("TASK_LEDGER.md")).rows
+    tasks = rnd_state.load_state(r.ROOT).get("tasks") or {}
     ready = []
-    for index, row in enumerate(rows):
+    for index, (task_id, item) in enumerate(sorted(tasks.items())):
+        if not isinstance(item, dict):
+            continue
+        row = rnd_state.task_as_row(task_id, item)
         if row.get("状态") == "待授权" or row.get("授权") != "已授权":
             continue
         if row.get("状态") != "未开始":
@@ -267,8 +348,15 @@ def control(argv: list[str]) -> int:
     mode = "running" if args.action == "resume" else "paused"
     reason = " ".join(args.reason.split())
 
+    if args.action == "pause" and not rnd_state.fetch(r.ROOT):
+        print("CONTROL mode is now paused")
+        return 0
+
     def editor(state, review):
         state = dict(state)
+        creating = not (state.get("tasks") or {})
+        if args.action == "resume" and creating:
+            state["tasks"] = rnd_state.tasks_from_ledger(r.ROOT)
         state["control"] = {
             "mode": mode,
             "updated": r.now(),
@@ -277,7 +365,7 @@ def control(argv: list[str]) -> int:
         }
         return state, review
 
-    rnd_state.mutate(r.ROOT, editor)
+    rnd_state.mutate(r.ROOT, editor, allow_create=(args.action == "resume"))
     print(f"CONTROL mode is now {mode}")
     if args.action == "resume":
         print("授权说明由调用方自报，脚本无法验证真人身份。")

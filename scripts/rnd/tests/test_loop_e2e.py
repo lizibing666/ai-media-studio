@@ -89,13 +89,10 @@ class LoopE2E(RepoCase):
         self.env["GH_STUB_STORE"] = str(store)
         return store
 
-    def inject_checks(self):
-        payload = Path(self.tmp.name) / "inject.json"
-        payload.write_text(json.dumps({"result": "PASS", "scope": "all", "run_id": "inject"}))
-        env = dict(self.env, RND_CHECKS_INJECT=str(payload))
-        res = subprocess.run(["bash", str(self.repo / "scripts/rnd/run-checks.sh"), "--all"],
-                             cwd=self.repo, env=env, capture_output=True, text=True)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+    def write_checks(self):
+        sys.path.insert(0, str(self.repo / "scripts" / "rnd" / "lib"))
+        import checks
+        checks.write_latest(self.repo, result="PASS", scope="all", simulated=False, run_id="e2e")
 
     def test_loop_two_clones(self):
         self.install_gh()
@@ -107,12 +104,25 @@ class LoopE2E(RepoCase):
         self.commit("limits")
         self.git("push", "-u", "origin", "feat/work")
 
+        missing = subprocess.run(
+            ["git", "-C", str(self.repo), "ls-remote", "--heads", "origin", "rnd-state"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(missing.stdout.strip(), "")
+
         # paused refuses
         self.run_script("progress.sh", "boot", expect=3)
         self.run_script("dispatch.sh", "once", expect=3)
 
-        # resume without active task
+        # resume creates shared branch
         self.run_script("set-control.sh", "resume", "--owner-authorization", "owner resume e2e loop 2026-12-29")
+        created = subprocess.run(
+            ["git", "-C", str(self.repo), "ls-remote", "--heads", "origin", "rnd-state"],
+            env=self.env, capture_output=True, text=True, check=True,
+        )
+        self.assertIn("refs/heads/rnd-state", created.stdout)
+        shown = json.loads(self.run_script("rnd-state.sh", "show").stdout)
+        self.assertEqual(shown["control"]["mode"], "running")
         self.run_script("ledger.sh", "add-task", "ZZ-E2E", "e2e task", "--priority", "P0", "--note", "e2e",
                         "--owner-authorization", "owner authorized ZZ-E2E task")
         self.run_script("ledger.sh", "add-task", "ZZ-NEXT", "next task", "--priority", "P1", "--note", "next",
@@ -128,7 +138,7 @@ class LoopE2E(RepoCase):
         self.run_script("progress.sh", "update", "--task", "ZZ-E2E", "--phase", "develop")
         self.write("README.md", "developed\n")
         self.commit("develop")
-        self.inject_checks()
+        self.write_checks()
         self.run_script("ledger.sh", "task-status", "ZZ-E2E", "待审查")
         self.run_script("ledger.sh", "refresh-status")
         self.run_script("ledger.sh", "delivery-report", "--task", "ZZ-E2E")

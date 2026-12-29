@@ -1,6 +1,6 @@
 # 自动研发控制开关
 
-本文件只保留说明。权威开关在共享分支 `origin/rnd-state` 的 `state.json`，由 `scripts/rnd/set-control.sh` 读写。共享分支尚不存在时，脚本把开关视为 `paused`。
+本文件只保留说明。权威开关在共享分支 `origin/rnd-state` 的 `state.json`，由 `scripts/rnd/set-control.sh` 读写。共享分支尚不存在时，脚本把开关视为 `paused`。首次创建只能由带所有者授权说明的 `resume` 触发，创建后的初始模式是恢复后的 `running`。
 
 默认暂停。本研发体系变更尚未获得项目所有者合并；下一产品批次也需要单独授权。
 

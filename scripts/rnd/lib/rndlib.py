@@ -187,7 +187,8 @@ def scan_line(line: str) -> list[str]:
             findings.append("credentialed url")
     for match in _ASSIGN.finditer(body):
         name = match.group("name")
-        if not _SECRET_KEY.match(name):
+        token_assign = name.lower() == "token" and match.group("op") == "="
+        if not _SECRET_KEY.match(name) and not token_assign:
             continue
         value = match.group("value")
         quoted = value[:1] in "\"'"
@@ -195,16 +196,19 @@ def scan_line(line: str) -> list[str]:
         if is_placeholder(inner):
             continue
         if not quoted:
-            # Only environment-style uppercase assignments carry unquoted literals.
-            if not _UNQUOTED_ENV_KEY.match(name):
-                continue
             if match.group("op") == ":" and re.search(r"[(\[]", inner):
                 continue
             if re.fullmatch(r"[A-Za-z_][\w.]*\(.*", inner):
                 continue
             if inner.startswith(("os.environ", "os.getenv", "settings.")):
                 continue
+            # Lowercase names still count when the value looks like a literal secret.
+            if not _UNQUOTED_ENV_KEY.match(name):
+                if "." in inner or len(inner) < 8 or not re.search(r"\d", inner):
+                    continue
         elif not inner.strip():
+            continue
+        elif token_assign and not re.search(r"\d", inner):
             continue
         findings.append(f"secret assignment {name}")
     for match in _PAIRS.finditer(body):
@@ -277,36 +281,7 @@ def fingerprint(root: Path = ROOT) -> str:
         else:
             continue
         digest.update(os.fsencode(rel) + b"\0" + mode + b"\0" + hashlib.sha256(content).digest())
-    digest.update(b"task-auth\0" + hashlib.sha256(_task_auth_bind(root)).digest())
     return "sha256:" + digest.hexdigest()
-
-
-def _auth_bind_from_text(text: str) -> bytes:
-    from ledger import Table  # noqa: E402
-
-    table = Table(text=text)
-    rows = []
-    for row in table.rows:
-        task_id = (row.get("编号") or "").strip()
-        auth = (row.get("授权") or "").strip()
-        if task_id:
-            rows.append(f"{task_id}|{auth}")
-    rows.sort()
-    return "\n".join(rows).encode("utf-8")
-
-
-def _task_auth_bind(root: Path) -> bytes:
-    path = root / "docs/rnd/TASK_LEDGER.md"
-    if not path.is_file():
-        return b""
-    return _auth_bind_from_text(path.read_text(encoding="utf-8"))
-
-
-def _task_auth_bind_commit(root: Path, commit: str) -> bytes | None:
-    out = git(root, "show", f"{commit}:docs/rnd/TASK_LEDGER.md", check=False)
-    if not out:
-        return None
-    return _auth_bind_from_text(out.decode("utf-8", errors="replace"))
 
 
 def commit_fingerprint(root: Path, commit: str) -> str | None:
@@ -337,9 +312,6 @@ def commit_fingerprint(root: Path, commit: str) -> str | None:
         if mode == "120000":
             content = b"link:" + content
         digest.update(os.fsencode(rel) + b"\0" + mode.encode() + b"\0" + hashlib.sha256(content).digest())
-    bind = _task_auth_bind_commit(root, commit)
-    if bind is not None:
-        digest.update(b"task-auth\0" + hashlib.sha256(bind).digest())
     return "sha256:" + digest.hexdigest()
 
 
@@ -378,3 +350,50 @@ def head_sha(root: Path = ROOT) -> str:
 
 def branch(root: Path = ROOT) -> str:
     return git_text(root, "rev-parse", "--abbrev-ref", "HEAD").strip()
+
+
+def is_exempt_only_descendant(root: Path, reviewed: str, head: str) -> bool:
+    """True when head is reviewed, or a descendant that only changed status ledgers."""
+    if not reviewed or not head:
+        return False
+    if reviewed == head:
+        return True
+    anc = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", reviewed, head])
+    if anc.returncode != 0:
+        return False
+    names = git_text(root, "diff", "--name-only", f"{reviewed}..{head}").splitlines()
+    return all((not name) or name in STATUS_LEDGERS for name in names)
+
+
+def check_gate_problems(checks: object, root: Path, current: str) -> list[str]:
+    """Return gate failures for latest.json. Simulated results are always rejected."""
+    if not isinstance(checks, dict):
+        return ["缺少检查结果"]
+    problems: list[str] = []
+    if checks.get("simulated") is True:
+        problems.append("检查结果标记为 simulated，闸门拒绝")
+    if checks.get("result") != "PASS":
+        problems.append("最近一轮检查未通过")
+    if checks.get("scope") != "all":
+        problems.append("最近一轮检查不是全量 --all")
+    if checks.get("fingerprint") != current:
+        problems.append("检查结果与当前代码树指纹不一致")
+    checked = str(checks.get("head") or "")
+    current_head = head_sha(root)
+    if checked != current_head and not is_exempt_only_descendant(root, checked, current_head):
+        problems.append("检查结果未绑定当前 HEAD")
+    if checks.get("branch") != branch(root):
+        problems.append("检查结果未绑定当前分支")
+    return problems
+
+
+def redact_text(text: str, extra: tuple[str, ...] = ()) -> str:
+    """Replace known secret values and token-shaped substrings."""
+    out = text
+    for secret in extra:
+        if secret:
+            out = out.replace(secret, "[redacted]")
+    for _kind, pattern in _TOKENS:
+        out = pattern.sub("[redacted]", out)
+    out = _URL_CRED.sub(lambda m: m.group(0).replace(m.group("pw"), "[redacted]"), out)
+    return out

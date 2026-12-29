@@ -12,8 +12,8 @@
 
 | 来源 | 内容 |
 | --- | --- |
-| `origin/rnd-state` | 权威开关、活动任务、租约、重试、日计数、DeepSeek 用量、审查结论 |
-| `docs/rnd/TASK_LEDGER.md` | 任务状态与授权 |
+| `origin/rnd-state` | 权威开关、任务状态与授权、活动任务、租约、重试、日计数、DeepSeek 用量、审查结论 |
+| `docs/rnd/TASK_LEDGER.md` | 任务说明与镜像，状态和授权列不计入指纹 |
 | `docs/rnd/STATUS.md` | 自动刷新摘要 |
 | `docs/rnd/ISSUE_LEDGER.md`、`DECISIONS.md`、`DELIVERY_REPORT.md` | 问题、决策、交付 |
 | `docs/rnd/CONTROL.md` | 开关说明，不是权威状态 |

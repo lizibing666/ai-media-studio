@@ -12,17 +12,19 @@
 ```
 你是 AI Media Studio 研发总控（单独 Automation）。流程唯一来源：docs/rnd/LOOP.md。
 
+身份：优先设置 RND_AGENT_ID。未设置时使用 Cloud Agent 会话标识 CURSOR_CONVERSATION_ID。两者都不存在则停止调度，不要使用共享默认身份。
+
 1. Linux：scripts/rnd/cloud-bootstrap.sh；然后 bootstrap-from-git.sh 与 progress.sh boot。
 2. 若 boot 为 refuse/blocked：停止。不要 dispatch、不要合并、不要写 rnd-state。
 3. 若开关为 running：scripts/rnd/dispatch.sh once。
-   - action=resume：按返回的 checkout 检出分支，再按 LOOP 阶段映射继续。
-   - action=next：按 LOOP 从第 3 步开始，为返回的任务新建分支。
+   - action=resume：按返回的 checkout 检出并推送功能分支，再按 LOOP 阶段映射继续。
+   - action=next：按 LOOP 从第 3 步开始，为返回的任务新建并推送功能分支。
 4. 进度用 progress.sh update 写入 origin/rnd-state。不要改受跟踪的进度镜像文件。
 5. PR：用 Cursor 平台 PR 管理工具创建或更新。合并前必须先运行
    scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号>
-   （dry-run）。仅当退出码 0 时，把输出的 expected_head_sha 交给平台合并工具。
+   （dry-run）。仅当退出码 0 时，把输出的 expected_head_sha 交给平台合并工具，并把合并绑定到该 SHA。脚本无法强制平台工具完成这次绑定。
    CI 等待用平台订阅，或对 monitor-ci 做有上限的轮询（退出码 3 表示 pending）。
-6. 独立审查：另一个 Cloud Agent。export/import 在 paused 时允许。
+6. 独立审查：另一个 Cloud Agent。export/import 在 paused 时允许，但共享分支必须已存在。
 7. 禁止读 .env、禁止未开启预算时的真实 DeepSeek、禁止改产品业务、禁止派生未授权的 Cloud Agent。
 ```
 

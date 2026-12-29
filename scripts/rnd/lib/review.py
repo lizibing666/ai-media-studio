@@ -28,10 +28,12 @@ def record_path(root: Path) -> Path:
     return r.state_dir(root) / "review.json"
 
 
-def validate(record: object, current: str, task: str | None = None) -> list[str]:
+def validate(record: object, current: str, task: str | None = None, root: Path | None = None) -> list[str]:
     if not isinstance(record, dict):
         return ["缺少独立审查记录"]
     problems = []
+    if not str(record.get("task") or "").strip():
+        problems.append("审查记录缺少任务编号")
     if task is not None and record.get("task") != task:
         problems.append("审查记录的任务编号与本次不一致")
     devs = identities(str(record.get("developer", "")))
@@ -46,6 +48,16 @@ def validate(record: object, current: str, task: str | None = None) -> list[str]
         problems.append(f"独立审查结论不是 approved：{record.get('conclusion')}")
     if record.get("fingerprint") != current:
         problems.append("代码在审查后已改动，审查失效")
+    reviewed = str(record.get("head") or "")
+    if not re.fullmatch(r"[0-9a-f]{40}", reviewed):
+        problems.append("审查记录缺少被审提交")
+    if root is not None and re.fullmatch(r"[0-9a-f]{40}", reviewed):
+        local = r.head_sha(root)
+        if not r.is_exempt_only_descendant(root, reviewed, local):
+            problems.append("当前 HEAD 必须等于被审提交，或处于只修改豁免文件的后代")
+        commit_fp = r.commit_fingerprint(root, reviewed)
+        if commit_fp != record.get("fingerprint"):
+            problems.append("按被审提交复算的指纹与审查记录不一致")
     return problems
 
 
@@ -137,8 +149,8 @@ def cmd_import(args) -> int:
         r.die("拒绝：被审提交 SHA 无效。", 2)
     if r.commit_fingerprint(root, head) != fields["fingerprint"]:
         r.die("拒绝：按被审提交复算的指纹与结论文件不一致，或本地没有该提交。", 2)
-    if subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", head, "HEAD"]).returncode != 0:
-        r.die("拒绝：被审提交不在当前分支历史中。", 2)
+    if not r.is_exempt_only_descendant(root, head, r.head_sha(root)):
+        r.die("拒绝：本地 HEAD 必须等于被审提交，或处于只修改豁免文件的后代。", 2)
     if r.fingerprint(root) != fields["fingerprint"]:
         r.die("拒绝：当前代码树在被审提交之后已改动。", 2)
     raw = source.read_bytes()
@@ -158,7 +170,7 @@ def cmd_import(args) -> int:
 def cmd_verify(_args) -> int:
     root = r.ROOT
     current = r.fingerprint(root)
-    problems = validate(r.read_json(record_path(root)), current)
+    problems = validate(r.read_json(record_path(root)), current, root=root)
     print(f"fingerprint: {current}")
     if problems:
         for p in problems:
@@ -213,17 +225,9 @@ def prepare_pr(argv: list[str]) -> int:
     if _dirty_outside_ledgers(root):
         problems.append("工作区有未提交改动")
     checks = r.read_json(r.log_dir(root) / "latest.json")
-    if not isinstance(checks, dict):
-        problems.append("缺少检查结果")
-    else:
-        if checks.get("result") != "PASS":
-            problems.append("最近一轮检查未通过")
-        if checks.get("scope") != "all":
-            problems.append("最近一轮检查不是全量 --all")
-        if checks.get("fingerprint") != current:
-            problems.append("检查结果与当前代码树指纹不一致")
+    problems += r.check_gate_problems(checks, root, current)
     review = r.read_json(record_path(root))
-    problems += validate(review, current, args.task)
+    problems += validate(review, current, args.task, root)
     if problems:
         for p in problems:
             print(f"blocked: {p}", file=sys.stderr)

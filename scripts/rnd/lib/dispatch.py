@@ -13,7 +13,6 @@ import control_gate as cg  # noqa: E402
 import progress  # noqa: E402
 import rnd_state  # noqa: E402
 import rndlib as r  # noqa: E402
-from ledger import Table  # noqa: E402
 
 
 def _int_limit(limits: dict, key: str) -> int:
@@ -44,8 +43,8 @@ def open_prs(root: Path) -> list[dict]:
 
 
 def ledger_ids(root: Path) -> list[str]:
-    path = root / "docs" / "rnd" / "TASK_LEDGER.md"
-    return [row.get("编号", "") for row in Table(path).rows if row.get("编号")]
+    tasks = rnd_state.load_state(root).get("tasks") or {}
+    return [task_id for task_id in tasks if task_id]
 
 
 def pr_covers_task(pr: dict, task_id: str) -> bool:
@@ -73,9 +72,18 @@ def reconcile_merged(root: Path, state: dict) -> dict:
     if not (isinstance(items, list) and items):
         return state
 
+    task_id = str(active.get("task") or "")
+
     def editor(s, review):
         s = dict(s)
         s["active"] = None
+        if task_id:
+            tasks = dict(s.get("tasks") or {})
+            item = dict(tasks.get(task_id) or {})
+            if item:
+                item["status"] = "已完成"
+                tasks[task_id] = item
+                s["tasks"] = tasks
         return s, review
 
     return rnd_state.mutate(root, editor)
@@ -94,6 +102,7 @@ def dispatch(_args) -> int:
         print(json.dumps({"action": "refuse", "reason": f"CONTROL 为 {mode}，调度与续跑均已停止"}, ensure_ascii=False, indent=2))
         return 3
 
+    owner = progress.agent_id(required=True)
     max_conc = _int_limit(limits, "max_concurrent")
     max_day = _int_limit(limits, "max_tasks_per_day")
     max_retries = _int_limit(limits, "max_retries")
@@ -105,20 +114,23 @@ def dispatch(_args) -> int:
         r.die("拒绝：max_retries 无效。", 2)
 
     state = rnd_state.load_state(root)
-    state = reconcile_merged(root, state)
     hint = progress.boot_hint(root)
-    if hint.get("action") == "blocked":
-        print(json.dumps(hint, ensure_ascii=False, indent=2))
-        return 2
     if hint.get("action") == "resume":
         active = dict(state.get("active") or {})
-        owner = progress.agent_id()
+        if progress.retries_exhausted(active.get("attempt"), max_retries):
+            r.die("拒绝：超过 max_retries。", 2)
         if not progress.lease_expired(active) and active.get("owner") and active.get("owner") != owner:
             r.die("拒绝：活动任务租约仍由其他 Agent 持有。", 2)
+        task_id = str(active.get("task") or "")
+        for pr in open_prs(root):
+            if task_id and pr_covers_task(pr, task_id):
+                r.die(f"拒绝：任务 {task_id} 已有 Open PR #{pr.get('number')} {pr.get('headRefName')}", 2)
 
         def bump(s, review):
             s = dict(s)
             cur = dict(s.get("active") or {})
+            if progress.retries_exhausted(cur.get("attempt"), max_retries):
+                r.die("拒绝：超过 max_retries。", 2)
             cur["attempt"] = int(cur.get("attempt") or 0) + 1
             cur["owner"] = owner
             cur["lease_until"] = progress.lease_until()
@@ -128,8 +140,6 @@ def dispatch(_args) -> int:
 
         state = rnd_state.mutate(root, bump)
         active = state.get("active") or {}
-        if int(active.get("attempt") or 0) > max_retries:
-            r.die("拒绝：超过 max_retries。", 2)
         print(json.dumps({
             "action": "resume",
             "task": active.get("task"),
@@ -142,14 +152,21 @@ def dispatch(_args) -> int:
         }, ensure_ascii=False, indent=2))
         return 0
 
-    active = state.get("active")
-    if isinstance(active, dict) and active.get("task") and not progress.lease_expired(active):
-        r.die("拒绝：已有未过期租约的活动任务，达到并发上限。", 2)
-
     day = progress.today()
     started = int(state.get("tasks_started_today") or 0) if state.get("day") == day else 0
     if started >= max_day:
         r.die("拒绝：本日已达 max_tasks_per_day。", 2)
+
+    state = reconcile_merged(root, state)
+    hint = progress.boot_hint(root)
+    if hint.get("action") == "blocked":
+        print(json.dumps(hint, ensure_ascii=False, indent=2))
+        return 2
+    if hint.get("action") == "resume":
+        r.die("拒绝：合并结清后仍有可续跑任务，请重新 dispatch。", 2)
+    active = state.get("active")
+    if isinstance(active, dict) and active.get("task") and not progress.lease_expired(active):
+        r.die("拒绝：已有未过期租约的活动任务，达到并发上限。", 2)
 
     proc = subprocess.run(
         ["bash", str(root / "scripts/rnd/next-task.sh")],
@@ -180,7 +197,7 @@ def dispatch(_args) -> int:
             "branch": "",
             "head": "",
             "fingerprint": "",
-            "owner": progress.agent_id(),
+            "owner": owner,
             "lease_until": progress.lease_until(),
             "attempt": 0,
             "updated_at": r.now(),

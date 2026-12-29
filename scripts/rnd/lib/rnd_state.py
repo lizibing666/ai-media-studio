@@ -53,6 +53,7 @@ def empty_state() -> dict:
         "tasks_started_today": 0,
         "usage": {"day": "", "calls": 0, "spent_usd": 0.0},
         "review": None,
+        "tasks": {},
     }
 
 
@@ -92,6 +93,8 @@ def load_state(root: Path) -> dict:
         merged.update(data)
         if not isinstance(merged.get("control"), dict):
             merged["control"] = empty_state()["control"]
+        if not isinstance(merged.get("tasks"), dict):
+            merged["tasks"] = {}
         return merged
     return empty_state()
 
@@ -126,7 +129,7 @@ def _init_orphan_and_push(root: Path, state: dict) -> None:
         subprocess.run(["rm", "-rf", str(tmp)], check=False)
 
 
-def mutate(root: Path, editor) -> dict:
+def mutate(root: Path, editor, *, allow_create: bool = False) -> dict:
     """Read latest remote state, apply editor, ordinary push; retry on conflict."""
     last_err = ""
     for attempt in range(MAX_PUSH_TRIES):
@@ -135,24 +138,35 @@ def mutate(root: Path, editor) -> dict:
             current = _read_state_blob(root)
             base = empty_state()
             base.update(current)
+            if not isinstance(base.get("tasks"), dict):
+                base["tasks"] = {}
             parent = _git(root, "rev-parse", f"refs/remotes/origin/{BRANCH}").stdout.strip()
         else:
+            if not allow_create:
+                r.die("拒绝：origin/rnd-state 尚未初始化。只能由带所有者授权说明的 resume 创建。", 2)
             base = empty_state()
             parent = None
         review = base.get("review")
-        new_state, new_review = editor(dict(base), review)
+        try:
+            new_state, new_review = editor(dict(base), review)
+        except SystemExit:
+            raise
+        except Exception as exc:
+            r.die(f"拒绝：rnd-state 更新被拒绝：{exc}", 2)
         if not isinstance(new_state, dict):
             r.die("拒绝：rnd-state editor 必须返回状态对象。", 2)
         new_state = dict(new_state)
         new_state["review"] = new_review
         new_state.setdefault("version", 1)
+        if not isinstance(new_state.get("tasks"), dict):
+            new_state["tasks"] = dict(base.get("tasks") or {})
 
         tmp = Path(tempfile.mkdtemp(prefix="rnd-state-mut."))
         try:
             subprocess.run(["git", "init", "-q", str(tmp)], check=True, capture_output=True)
+            url = _git(root, "remote", "get-url", "origin").stdout.strip()
+            _git(tmp, "remote", "add", "origin", url)
             if parent:
-                url = _git(root, "remote", "get-url", "origin").stdout.strip()
-                _git(tmp, "remote", "add", "origin", url)
                 fetched = _git(tmp, "fetch", "origin", FETCH_REFSPEC, check=False)
                 if fetched.returncode != 0:
                     last_err = fetched.stderr or fetched.stdout
@@ -204,6 +218,39 @@ def point_origin_at(root: Path, bare: Path) -> None:
         _git(root, "remote", "add", "origin", str(bare))
     else:
         _git(root, "remote", "set-url", "origin", str(bare))
+
+
+def tasks_from_ledger(root: Path) -> dict:
+    from ledger import Table  # noqa: E402
+
+    path = root / "docs" / "rnd" / "TASK_LEDGER.md"
+    if not path.is_file():
+        return {}
+    tasks = {}
+    for row in Table(path).rows:
+        task_id = (row.get("编号") or "").strip()
+        if not task_id:
+            continue
+        tasks[task_id] = {
+            "id": task_id,
+            "title": row.get("任务") or "",
+            "priority": row.get("优先级") or "P9",
+            "status": row.get("状态") or "",
+            "auth": row.get("授权") or "",
+            "note": row.get("说明") or "",
+        }
+    return tasks
+
+
+def task_as_row(task_id: str, item: dict) -> dict:
+    return {
+        "编号": task_id,
+        "任务": item.get("title") or "",
+        "优先级": item.get("priority") or "P9",
+        "状态": item.get("status") or "",
+        "授权": item.get("auth") or "",
+        "说明": item.get("note") or "",
+    }
 
 
 def cmd_show(_args) -> int:

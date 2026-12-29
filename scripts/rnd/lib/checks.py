@@ -61,6 +61,25 @@ def summary_line(text: str) -> str:
     return ""
 
 
+def write_latest(root: Path, *, result: str = "PASS", scope: str = "all", simulated: bool = False,
+                 run_id: str = "test") -> dict:
+    """Write a bound latest.json. Tests call this directly; gates reject simulated=True."""
+    data = {
+        "run_id": run_id,
+        "finished_at": r.now(),
+        "scope": scope,
+        "result": result,
+        "branch": r.branch(root),
+        "head": r.head_sha(root),
+        "fingerprint": r.fingerprint(root),
+        "simulated": simulated,
+        "checks": [{"name": "rnd", "status": result, "summary": "test helper", "failures": []}],
+        "failures": [] if result == "PASS" else [{"check": "rnd", "status": "FAIL", "items": ["simulated failure"]}],
+    }
+    r.write_json(r.log_dir(root) / "latest.json", data)
+    return data
+
+
 def main(argv: list[str]) -> int:
     root = r.ROOT
     cmd = argv[0]
@@ -94,6 +113,7 @@ def main(argv: list[str]) -> int:
         "branch": r.branch(root),
         "head": r.head_sha(root),
         "fingerprint": after,
+        "simulated": False,
         "tree_changed_during_run": before != after,
         "checks": checks,
         "failures": [

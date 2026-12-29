@@ -24,12 +24,7 @@ def require_running(action: str, root: Path | None = None) -> None:
 
 
 def task_row(root: Path, task_id: str) -> dict | None:
-    from ledger import Table  # noqa: E402
-
-    path = root / "docs" / "rnd" / "TASK_LEDGER.md"
-    if not path.is_file():
+    item = (rnd_state.load_state(root).get("tasks") or {}).get(task_id)
+    if not isinstance(item, dict):
         return None
-    for row in Table(path).rows:
-        if row.get("编号") == task_id:
-            return row
-    return None
+    return rnd_state.task_as_row(task_id, item)

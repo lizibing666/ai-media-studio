@@ -15,5 +15,5 @@ if isinstance(checks, dict):
 else:
     print("checks: none")
 record = r.read_json(review.record_path(r.ROOT))
-problems = review.validate(record, current)
+problems = review.validate(record, current, root=r.ROOT)
 print("review: " + ("valid approved" if not problems else "; ".join(problems)))

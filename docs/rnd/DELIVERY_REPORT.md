@@ -1,11 +1,14 @@
 # 研发体系交付报告
 
-修订：2026-12-29。这是第二轮整改的开发自检记录，并转录了独立审查者的结论。它不是最终验收。
+修订：2026-12-29。这是第三轮整改的开发自检记录。它不是最终验收。
 
 ## 本轮整改
 
-- 后端测试说明统一要求经 `scripts/rnd/run-checks.sh --backend` 或 `scripts/rnd/with-isolated-test-db.sh`，Hook 拒绝直接运行 pytest。
-- 闭环顺序统一到 `docs/rnd/LOOP.md`。四份状态台账不计入树哈希，任务授权集合计入指纹。远程审查结论可以导出并在开发侧导入。
+- 共享分支首次创建只能由带所有者授权说明的 resume 触发，初始状态为 running。
+- 检查命令拒绝 `RND_CHECKS_INJECT`；闸门拒绝 simulated 结果，并绑定 HEAD、分支和指纹。
+- 审查结论绑定 head、task、developer、reviewer 和 fingerprint。
+- 任务状态和授权以 `origin/rnd-state` 为准，台账状态列和授权列不进入指纹。
+- 闭环顺序统一到 `docs/rnd/LOOP.md`。四份状态台账不计入树哈希。远程审查结论可以导出并在开发侧导入。
 - 允许只快进的更新和在功能分支上合并 `origin/main`，并修复命令替换内 heredoc 的解析。
 - 收紧若干 Hook 绕过写法，保留审查包可执行位，统一授权说明长度。
 - `ade02bc` 的 GitHub Actions 三个任务已通过。之后提交的结果以 PR 页面为准。

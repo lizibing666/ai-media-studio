@@ -12,7 +12,7 @@ worktree 安装依赖，但不复制密钥文件。需要本地密钥的人工�
 
 ## D-03 默认暂停自动研发
 
-体系落地不等于已经获得连续开发授权。字幕、成片、真实付费验收和正式库迁移仍要项目所有者批准。因此 `CONTROL.md` 默认为 `paused`。
+体系落地不等于已经获得连续开发授权。字幕、成片、真实付费验收和正式库迁移仍要项目所有者批准。因此共享开关默认为 `paused`。`docs/rnd/CONTROL.md` 只保留说明，权威状态在 `origin/rnd-state`。
 
 ## D-04 不自动合并（已被 D-18 取代）
 
@@ -52,7 +52,7 @@ Skills 保留 rnd-* 名称供流程自动发现，Commands 改用动词开头的
 
 ## D-13 状态台账不计入审查指纹
 
-docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md 排除出树哈希，使检查结果和审查结论可以回写而不失效。任务编号与授权值仍纳入指纹，解析复用 ledger.Table。任务状态列不进入指纹。流程说明集中到 docs/rnd/LOOP.md。
+docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md 排除出树哈希，使检查结果和审查结论可以回写而不失效。任务状态列和授权列都不进入指纹。权威任务状态和授权在 origin/rnd-state。流程说明集中到 docs/rnd/LOOP.md。
 
 ## D-14 远程审查通过可携带结论文件回传
 
@@ -74,4 +74,4 @@ conftest.py 的夹具是按需的，部分测试使用默认数据库配置。Ho
 
 - **时间**：2026-12-29 14:20 Asia/Shanghai
 - **授权**：在共享开关为 `running`、独立审查 `approved`、`run-checks.sh --all` PASS、全部 CI 完成且必需项 SUCCESS、且 `merge-if-ready --task <编号>` dry-run 通过时，允许 Cloud Agent 通过平台 PR 管理工具合并，并把合并绑定到闸门输出的 `expected_head_sha`。`paused` 时一律拒绝合并。
-- **边界**：不自动合并未授权任务；指纹含任务授权集合；共享调度状态只存在 orphan 分支 `rnd-state`。本 PR 合并后共享开关必须保持 `paused`。
+- **边界**：不自动合并未授权任务；任务授权以共享状态为准；共享调度状态只存在 orphan 分支 `rnd-state`。平台合并必须绑定闸门输出的 `expected_head_sha`。本 PR 合并后共享开关必须保持 `paused`。

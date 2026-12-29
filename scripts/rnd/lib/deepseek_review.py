@@ -182,11 +182,16 @@ def cmd_run(argv: list[str]) -> int:
     parser.add_argument("--developer", required=True)
     parser.add_argument("--reviewer", default="deepseek-review-bot")
     parser.add_argument("--output", default="tmp/deepseek-review.json")
-    parser.add_argument("--timeout", type=float, default=30.0)
+    parser.add_argument("--timeout", default="30")
     args = parser.parse_args(argv)
 
-    if args.timeout <= 0 or args.timeout > MAX_TIMEOUT:
+    try:
+        timeout = float(args.timeout)
+    except (TypeError, ValueError):
+        r.die("拒绝：--timeout 必须是数字。", 2)
+    if not math.isfinite(timeout) or timeout <= 0 or timeout > MAX_TIMEOUT:
         r.die("拒绝：--timeout 必须在 (0, 120]。", 2)
+    args.timeout = timeout
 
     root = r.ROOT
     out = _resolve_output(root, args.output)
@@ -242,7 +247,7 @@ def cmd_run(argv: list[str]) -> int:
         parsed["conclusion"] = "changes_requested"
         parsed["notes"] = "diff 已截断，不得 approved。" + str(parsed.get("notes", ""))
 
-    notes = str(parsed.get("notes", "")).replace(cfg["AI_API_KEY"], "[redacted]")
+    notes = r.redact_text(str(parsed.get("notes", "")), (cfg["AI_API_KEY"],))
     _scan_or_die(notes, "审查输出")
     record = {
         "format": "ai-media-studio-review/1",

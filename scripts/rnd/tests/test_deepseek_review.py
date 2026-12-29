@@ -71,7 +71,15 @@ class DeepseekReview(RepoCase):
     def test_budget_zero_rejects(self):
         self.run_script("invoke-ai-review.sh", "run", "--task", "T-1", "--developer", "dev", expect=2)
 
+    def test_timeout_non_numeric_exits_2(self):
+        out = self.run_script(
+            "invoke-ai-review.sh", "run", "--task", "T-1", "--developer", "dev",
+            "--timeout", "abc", expect=2,
+        )
+        self.assertIn("timeout", out.stderr.lower() + out.stdout.lower())
+
     def test_stub_success(self):
+        self.resume_control()
         self.limits_allow()
         srv, port = self.start_stub()
         self.env_for_stub(port)
@@ -91,6 +99,7 @@ class DeepseekReview(RepoCase):
             srv.shutdown()
 
     def test_bad_format(self):
+        self.resume_control()
         self.limits_allow()
         srv, port = self.start_stub("bad")
         self.env_for_stub(port)
@@ -106,6 +115,7 @@ class DeepseekReview(RepoCase):
             srv.shutdown()
 
     def test_over_daily_budget(self):
+        self.resume_control()
         self.limits_allow()
         (self.repo / "docs/rnd/LIMITS.json").write_text(
             json.dumps({"extra_budget_usd": 1, "max_deepseek_calls_per_day": 0}),

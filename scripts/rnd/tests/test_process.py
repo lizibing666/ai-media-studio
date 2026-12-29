@@ -9,6 +9,10 @@ import checks
 
 
 class Review(RepoCase):
+    def setUp(self):
+        super().setUp()
+        self.resume_control()
+
     def record(self, dev="dev-a", rev="rev-b", conclusion="approved", fp=None, expect=0, task="T-1"):
         return self.run_script("record-review.sh", "record", "--task", task, "--developer", dev, "--reviewer", rev,
                                "--conclusion", conclusion, "--fingerprint", fp or self.fingerprint(), expect=expect)
@@ -103,6 +107,10 @@ class Review(RepoCase):
 
 
 class Ledger(RepoCase):
+    def setUp(self):
+        super().setUp()
+        self.resume_control()
+
     def text(self, name):
         return (self.repo / "docs/rnd" / name).read_text()
 
@@ -112,10 +120,10 @@ class Ledger(RepoCase):
         self.run_script("set-control.sh", "resume", "go", expect=2)
         shown = json.loads(self.run_script("rnd-state.sh", "show").stdout)
         self.assertEqual(shown["control"]["mode"], "paused")
+        self.run_script("set-control.sh", "resume", "--owner-authorization", "owner said resume on 2026-12-29")
         self.run_script("ledger.sh", "add-task", "ZZ-1", "未授权任务", "--priority", "P0", "--note", "x")
         self.run_script("ledger.sh", "add-task", "ZZ-2", "已授权任务", "--priority", "P2", "--note", "y",
                         "--owner-authorization", "owner approved ZZ-2")
-        self.run_script("set-control.sh", "resume", "--owner-authorization", "owner said resume on 2026-12-29")
         shown = json.loads(self.run_script("rnd-state.sh", "show").stdout)
         self.assertIn("owner said resume", shown["control"]["owner_authorization"])
         for row in self.text("TASK_LEDGER.md").splitlines():

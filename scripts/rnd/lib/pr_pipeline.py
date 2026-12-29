@@ -73,12 +73,13 @@ def run_prepare(root: Path, task: str) -> dict:
 
 
 def _exempt_only_after(root: Path, reviewed: str, head: str) -> None:
-    if reviewed == head:
+    if r.is_exempt_only_descendant(root, reviewed, head):
         return
     names = r.git_text(root, "diff", "--name-only", f"{reviewed}..{head}").splitlines()
     extra = [n for n in names if n and n not in r.STATUS_LEDGERS]
     if extra:
         r.die("闸门：审查后的提交改动了非豁免文件：" + ", ".join(extra), 2)
+    r.die("闸门：当前 HEAD 不是被审提交或其只改豁免文件的后代。", 2)
 
 
 def gate_local(root: Path, task: str) -> str:
@@ -89,23 +90,19 @@ def gate_local(root: Path, task: str) -> str:
     if head_fp is None:
         r.die("闸门：无法计算当前 HEAD 的提交指纹。", 2)
     rec = r.read_json(review.record_path(root))
-    problems = review.validate(rec, current, task)
+    problems = review.validate(rec, current, task, root)
     if problems:
         r.die("闸门：独立审查无效 — " + "; ".join(problems), 2)
     reviewed = rec.get("head") if isinstance(rec, dict) else ""
     if not reviewed:
         r.die("闸门：审查结论缺少被审提交。", 2)
-    anc = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", reviewed, head])
-    if anc.returncode != 0:
-        r.die("闸门：当前 HEAD 不是被审提交或其后代。", 2)
     _exempt_only_after(root, reviewed, head)
     if rec.get("fingerprint") != current or rec.get("fingerprint") != head_fp:
         r.die("闸门：功能代码指纹与审查或 commit_fingerprint(HEAD) 不一致。", 2)
     checks = r.read_json(r.log_dir(root) / "latest.json")
-    if not isinstance(checks, dict) or checks.get("result") != "PASS" or checks.get("scope") != "all":
-        r.die("闸门：需要最近一次 run-checks.sh --all 且 PASS。", 2)
-    if checks.get("fingerprint") != current:
-        r.die("闸门：检查指纹与当前代码树不一致。", 2)
+    check_problems = r.check_gate_problems(checks, root, current)
+    if check_problems:
+        r.die("闸门：" + "；".join(check_problems), 2)
     pushed = r.git_text(root, "rev-parse", f"origin/{r.branch(root)}", check=False).strip()
     if pushed != head:
         r.die("闸门：当前 HEAD 尚未推送到 origin。", 2)
@@ -294,6 +291,7 @@ def cmd_merge(argv: list[str]) -> int:
     if not args.execute:
         print("dry-run: " + " ".join(cmd))
         print("note: Agent Shell Hook 仍拦截直接 gh pr merge；平台 PR 工具或所有者环境可用 --execute。")
+        print("note: 平台合并必须把合并绑定到本次输出的 expected_head_sha；脚本无法强制平台工具。")
         return 0
     proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True)
     if proc.returncode != 0:
