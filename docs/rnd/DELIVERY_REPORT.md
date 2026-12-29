@@ -23,7 +23,19 @@
 - `LIMITS.json` 未改：`extra_budget_usd: 0`，`deepseek_real_calls: false`；`usage.calls` 仍为 0；`invoke-ai-review.sh validate` 因默认关闭退出 2，未执行 `run`
 - 读取失败探针：改坏 origin URL 后 `status.sh` / `dispatch.sh once` / `next-task.sh` 退出码 2，拒绝把失败当成空状态
 - 分支不可用探针：本地空 remote 上 `dispatch` / `boot` / `next-task` 因默认 paused 拒绝派工；探针后已恢复 origin，GitHub `rnd-state` SHA 未变
-- 总控 Automation：**不可以**安全启用。仍需所有者确认恢复研发与 Automations 页面开关；RND-VERIFY 仍待独立审查
+- 总控 Automation：**不可以**安全启用。仍需所有者确认恢复研发与 Automations 页面开关
+
+## PR #11 审查与合并闸门（2026-12-29）
+
+这是开发侧对 PR #11 的台账回写，不是把 RND-VERIFY 标为已完成。审查结论来自独立审查者，开发侧未 import 到 `origin/rnd-state`。
+
+- 被审提交：`5b267010ef755ab077aaedb7a7bed257526541ab`
+- CI：`rnd` / `frontend` / `backend` 三项 SUCCESS
+- 独立审查：**approved**。审查者 `bc-92914332-c8d5-5a7b-95f1-6bcc99ffe40d`。Cursor 独立审查，不是 DeepSeek Codex
+- `scripts/rnd/pr-pipeline.sh merge-if-ready --task RND-VERIFY --pr 11`：退出码 2，`拒绝：CONTROL 为 paused，禁止合并。`
+- PR #11 未合并
+- `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`，共享 `review` 仍为 `null`
+- 共享状态中 RND-VERIFY 仍为待审查
 
 ## 已验证（开发自测）
 

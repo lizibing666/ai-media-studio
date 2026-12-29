@@ -14,4 +14,4 @@
 | P-03-REVIEW | 成片审核 | P2 | 待授权 | 未授权 | 后置，需要项目所有者单独授权。 |
 | P-03-PUBLISH | 发布 | P2 | 待授权 | 未授权 | 后置。禁止擅自公开发布。 |
 | N8N-01 | n8n 编排 | P2 | 待授权 | 未授权 | `workflows/n8n/` 仍只有占位。需要项目所有者单独授权。 |
-| RND-VERIFY | 云端研发体系真实验证 | P0 | 待审查 | 已授权 | 闸门与持久化整改完成，待独立审查。2026-12-29 全新 Cloud Agent 已记录 paused 读回与 fail-closed 证据，权威状态仍以 origin/rnd-state 为准，未标为已完成 |
+| RND-VERIFY | 云端研发体系真实验证 | P0 | 待审查 | 已授权 | PR #11 CI 三项 SUCCESS；Cursor 独立审查 approved（审查者 bc-92914332-c8d5-5a7b-95f1-6bcc99ffe40d，不是 DeepSeek Codex）。merge-if-ready 因 paused 拒绝，PR #11 未合并。权威状态仍以 origin/rnd-state 为准，未标为已完成 |
