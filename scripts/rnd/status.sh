@@ -13,9 +13,12 @@ echo "head: $(git -C "$ROOT" rev-parse HEAD)"
 echo
 git -C "$ROOT" status --short --branch
 echo
+echo "=== CONTROL (shared rnd-state) ==="
+bash "$ROOT/scripts/rnd/rnd-state.sh" show || true
+echo
 if [[ -f "$ROOT/docs/rnd/CONTROL.md" ]]; then
-  echo "=== CONTROL ==="
-  sed -n '1,40p' "$ROOT/docs/rnd/CONTROL.md"
+  echo "=== CONTROL.md (notes) ==="
+  sed -n '1,20p' "$ROOT/docs/rnd/CONTROL.md"
   echo
 fi
 if [[ -f "$ROOT/docs/rnd/TASK_LEDGER.md" ]]; then

@@ -34,12 +34,17 @@ def cell(value: str) -> str:
 
 
 class Table:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path | None = None, text: str | None = None):
         self.path = path
-        self.lines = path.read_text(encoding="utf-8").split("\n")
+        if text is None:
+            if path is None:
+                r.die("台账路径缺失。")
+            text = path.read_text(encoding="utf-8")
+        self.lines = text.split("\n")
         start = next((i for i, l in enumerate(self.lines) if l.startswith("|")), None)
         if start is None or start + 1 >= len(self.lines):
-            r.die(f"{path.name} 中没有台账表格。")
+            name = path.name if path is not None else "ledger"
+            r.die(f"{name} 中没有台账表格。")
         self.header = self.split(self.lines[start])
         self.first = start + 2
         end = self.first
@@ -71,9 +76,9 @@ class Table:
 
 
 def control_mode() -> str:
-    text = doc("CONTROL.md").read_text(encoding="utf-8")
-    modes = re.findall(r"^mode:\s*(\S+)\s*$", text, flags=re.M)
-    return modes[0] if len(modes) == 1 else "invalid"
+    import rnd_state  # noqa: E402
+
+    return rnd_state.control_mode(r.ROOT)
 
 
 def task_status(args) -> None:
@@ -256,29 +261,24 @@ def control(argv: list[str]) -> int:
     parser.add_argument("reason", nargs="?", default="")
     parser.add_argument("--owner-authorization", default="")
     args = parser.parse_args(argv)
-    if args.action == "resume":
-        import control_gate as cg  # noqa: E402
+    import rnd_state  # noqa: E402
 
-        cg.assert_resume_allowed(r.ROOT)
     auth = r.authorization(args.owner_authorization) if args.action == "resume" else ""
-    path = doc("CONTROL.md")
-    lines = path.read_text(encoding="utf-8").split("\n")
-    values = {"mode": "running" if args.action == "resume" else "paused", "updated": r.now()}
+    mode = "running" if args.action == "resume" else "paused"
     reason = " ".join(args.reason.split())
-    if reason or auth:
-        values["last_reason"] = reason or auth
-    values["owner_authorization"] = auth if args.action == "resume" else "none"
-    for i, line in enumerate(lines):
-        key = line.split(":", 1)[0]
-        if key in values and ":" in line:
-            lines[i] = f"{key}: {values.pop(key)}"
-            if not values:
-                break
-    if values:
-        idx = next((i for i, l in enumerate(lines) if l.startswith("last_reason:")), 1) + 1
-        lines[idx:idx] = [f"{k}: {v}" for k, v in values.items()]
-    r.write_text(path, "\n".join(lines))
-    print(f"CONTROL mode is now {'running' if args.action == 'resume' else 'paused'}")
+
+    def editor(state, review):
+        state = dict(state)
+        state["control"] = {
+            "mode": mode,
+            "updated": r.now(),
+            "last_reason": reason or auth or "none",
+            "owner_authorization": auth if args.action == "resume" else "none",
+        }
+        return state, review
+
+    rnd_state.mutate(r.ROOT, editor)
+    print(f"CONTROL mode is now {mode}")
     if args.action == "resume":
         print("授权说明由调用方自报，脚本无法验证真人身份。")
     return 0

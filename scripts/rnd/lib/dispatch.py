@@ -1,10 +1,9 @@
-"""Scheduling entry for the coordinator Cloud Agent."""
+"""Scheduling entry. Reads shared rnd-state; paused paths never write."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -14,124 +13,143 @@ import control_gate as cg  # noqa: E402
 import progress  # noqa: E402
 import rnd_state  # noqa: E402
 import rndlib as r  # noqa: E402
-
-TASK_RE = re.compile(r"(?<![A-Za-z0-9_-])([A-Z]{2,10}-\d{2,4}|[A-Z]+-\d+)(?![A-Za-z0-9_-])")
-
-
-def _limits_ok(limits: dict) -> None:
-    if float(limits.get("extra_budget_usd", 0)) != 0:
-        r.die("拒绝：extra_budget_usd 必须为 0。", 2)
-    if limits.get("deepseek_real_calls"):
-        r.die("拒绝：deepseek_real_calls 必须为 false。", 2)
-    if int(limits.get("max_tasks_per_round", 1)) == 0:
-        r.die("拒绝：max_tasks_per_round 为 0。", 2)
+from ledger import Table  # noqa: E402
 
 
-def open_pr_conflicts(root: Path, task_id: str, branch: str) -> list[str]:
+def _int_limit(limits: dict, key: str) -> int:
+    try:
+        return int(limits.get(key, 0))
+    except (TypeError, ValueError):
+        r.die(f"拒绝：{key} 不是整数。", 2)
+    return 0
+
+
+def open_prs(root: Path) -> list[dict]:
     try:
         out = subprocess.run(
-            ["gh", "pr", "list", "--state", "open", "--limit", "50", "--json", "number,headRefName,title,body"],
+            ["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", "number,headRefName,title,body"],
             cwd=root, capture_output=True, text=True, timeout=60,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        r.die(f"拒绝：无法查询 Open PR（{type(exc).__name__}）。", 2)
     if out.returncode != 0:
-        return []
+        r.die("拒绝：gh pr list 失败，调度保持关闭。", 2)
     try:
         items = json.loads(out.stdout)
     except ValueError:
-        return []
-    hits = []
+        r.die("拒绝：Open PR 列表不是 JSON。", 2)
     if not isinstance(items, list):
-        return hits
-    for pr in items:
-        text = f"{pr.get('title','')}\n{pr.get('body','')}\n{pr.get('headRefName','')}"
-        if TASK_RE.search(text) and pr.get("headRefName") != branch and task_id in text:
-            hits.append(f"#{pr.get('number')} {pr.get('headRefName')}")
-    return hits
+        r.die("拒绝：Open PR 列表无效。", 2)
+    return items
 
 
-def reconcile_merged(root: Path) -> int:
-    state = rnd_state.load_state(root)
-    prog = state.get("progress") or {}
-    active = (prog.get("active") or "").strip()
-    if not active:
-        return 0
-    entry = (prog.get("tasks") or {}).get(active, {})
-    branch = entry.get("branch") or ""
-    if not branch:
-        return 0
+def ledger_ids(root: Path) -> list[str]:
+    path = root / "docs" / "rnd" / "TASK_LEDGER.md"
+    return [row.get("编号", "") for row in Table(path).rows if row.get("编号")]
+
+
+def pr_covers_task(pr: dict, task_id: str) -> bool:
+    text = f"{pr.get('title', '')}\n{pr.get('body', '')}\n{pr.get('headRefName', '')}"
+    return task_id in text
+
+
+def reconcile_merged(root: Path, state: dict) -> dict:
+    active = state.get("active")
+    if not isinstance(active, dict) or not active.get("branch"):
+        return state
     try:
         out = subprocess.run(
-            ["gh", "pr", "list", "--head", branch, "--state", "merged", "--json", "number,mergedAt"],
+            ["gh", "pr", "list", "--head", active["branch"], "--state", "merged", "--json", "number"],
             cwd=root, capture_output=True, text=True, timeout=60,
         )
-        if out.returncode != 0 or not out.stdout.strip():
-            return 0
-        items = json.loads(out.stdout)
-        if isinstance(items, list) and items:
-            def _clear(s, _r):
-                p = s.get("progress") or {}
-                p["active"] = ""
-                if active in (p.get("tasks") or {}):
-                    p["tasks"][active]["phase"] = "done"
-                s["progress"] = p
-                return s, None
+    except (OSError, subprocess.TimeoutExpired):
+        r.die("拒绝：无法查询已合并 PR。", 2)
+    if out.returncode != 0:
+        r.die("拒绝：查询已合并 PR 失败。", 2)
+    try:
+        items = json.loads(out.stdout or "[]")
+    except ValueError:
+        r.die("拒绝：已合并 PR 列表无效。", 2)
+    if not (isinstance(items, list) and items):
+        return state
 
-            rnd_state.mutate(root, _clear)
-            print(json.dumps({"action": "reconciled", "task": active, "pr_merged": items[0].get("number")}))
-    except (ValueError, OSError, subprocess.TimeoutExpired):
-        pass
-    return 0
+    def editor(s, review):
+        s = dict(s)
+        s["active"] = None
+        return s, review
+
+    return rnd_state.mutate(root, editor)
 
 
 def dispatch(_args) -> int:
     root = r.ROOT
     limits = progress.load_limits()
-    _limits_ok(limits)
-    try:
-        rnd_state.pull_mirror(root)
-    except SystemExit:
-        pass
-    reconcile_merged(root)
+    if float(limits.get("extra_budget_usd", 0) or 0) != 0:
+        r.die("拒绝：extra_budget_usd 必须为 0。", 2)
+    if limits.get("deepseek_real_calls"):
+        r.die("拒绝：deepseek_real_calls 必须为 false。", 2)
 
     mode = cg.control_mode(root)
     if mode != "running":
-        out = {"action": "refuse", "reason": f"CONTROL 为 {mode}，调度与续跑均已停止"}
-        print(json.dumps(out, ensure_ascii=False, indent=2))
+        print(json.dumps({"action": "refuse", "reason": f"CONTROL 为 {mode}，调度与续跑均已停止"}, ensure_ascii=False, indent=2))
         return 3
 
-    state = rnd_state.load_state(root)
-    prog = state.get("progress") or {}
-    active = (prog.get("active") or "").strip()
-    max_conc = int(limits.get("max_concurrent", 1))
-    if max_conc == 0:
-        r.die("拒绝：max_concurrent 为 0。", 2)
+    max_conc = _int_limit(limits, "max_concurrent")
+    max_day = _int_limit(limits, "max_tasks_per_day")
+    max_retries = _int_limit(limits, "max_retries")
+    if max_conc <= 0:
+        r.die("拒绝：max_concurrent 为 0 或负数。", 2)
+    if max_day <= 0:
+        r.die("拒绝：max_tasks_per_day 为 0 或负数。", 2)
+    if max_retries < 0:
+        r.die("拒绝：max_retries 无效。", 2)
 
-    target = cg.resume_target(root)
-    if target:
-        task_id, row, entry = target
-        attempt = int(entry.get("attempt") or 0)
-        if attempt >= int(limits.get("max_retries", 3)):
-            r.die("拒绝：超过 max_retries。", 2)
-        branch = entry.get("branch") or r.branch(root)
-        conflicts = open_pr_conflicts(root, task_id, branch)
-        if conflicts:
-            r.die(f"拒绝：任务 {task_id} 已有 Open PR：{', '.join(conflicts)}", 2)
-        hint = {
-            "action": "resume",
-            "task": task_id,
-            "status": row.get("状态"),
-            "phase": entry.get("phase"),
-            "branch": branch,
-            "head": entry.get("head"),
-        }
+    state = rnd_state.load_state(root)
+    state = reconcile_merged(root, state)
+    hint = progress.boot_hint(root)
+    if hint.get("action") == "blocked":
         print(json.dumps(hint, ensure_ascii=False, indent=2))
+        return 2
+    if hint.get("action") == "resume":
+        active = dict(state.get("active") or {})
+        owner = progress.agent_id()
+        if not progress.lease_expired(active) and active.get("owner") and active.get("owner") != owner:
+            r.die("拒绝：活动任务租约仍由其他 Agent 持有。", 2)
+
+        def bump(s, review):
+            s = dict(s)
+            cur = dict(s.get("active") or {})
+            cur["attempt"] = int(cur.get("attempt") or 0) + 1
+            cur["owner"] = owner
+            cur["lease_until"] = progress.lease_until()
+            cur["updated_at"] = r.now()
+            s["active"] = cur
+            return s, review
+
+        state = rnd_state.mutate(root, bump)
+        active = state.get("active") or {}
+        if int(active.get("attempt") or 0) > max_retries:
+            r.die("拒绝：超过 max_retries。", 2)
+        print(json.dumps({
+            "action": "resume",
+            "task": active.get("task"),
+            "branch": active.get("branch"),
+            "phase": active.get("phase"),
+            "head": active.get("head"),
+            "attempt": active.get("attempt"),
+            "checkout": f"git fetch origin {active.get('branch')} && git switch {active.get('branch')}",
+            "next": "按 docs/rnd/LOOP.md 对应阶段继续",
+        }, ensure_ascii=False, indent=2))
         return 0
 
-    round_tasks = int(prog.get("round_tasks") or 0)
-    if round_tasks >= int(limits.get("max_tasks_per_round", 1)):
-        r.die("拒绝：本轮已达 max_tasks_per_round。", 2)
+    active = state.get("active")
+    if isinstance(active, dict) and active.get("task") and not progress.lease_expired(active):
+        r.die("拒绝：已有未过期租约的活动任务，达到并发上限。", 2)
+
+    day = progress.today()
+    started = int(state.get("tasks_started_today") or 0) if state.get("day") == day else 0
+    if started >= max_day:
+        r.die("拒绝：本日已达 max_tasks_per_day。", 2)
 
     proc = subprocess.run(
         ["bash", str(root / "scripts/rnd/next-task.sh")],
@@ -140,8 +158,43 @@ def dispatch(_args) -> int:
     if proc.returncode != 0:
         print(json.dumps({"action": "none", "exit": proc.returncode, "stderr": proc.stderr.strip()}, ensure_ascii=False))
         return proc.returncode
+    task = json.loads(proc.stdout)
+    task_id = task.get("编号")
+    ids = set(ledger_ids(root))
+    if task_id not in ids:
+        r.die("拒绝：选出的任务编号不在台账中。", 2)
+    for pr in open_prs(root):
+        if pr_covers_task(pr, task_id):
+            r.die(f"拒绝：任务 {task_id} 已有 Open PR #{pr.get('number')} {pr.get('headRefName')}", 2)
+
+    def start(s, review):
+        s = dict(s)
+        day_now = progress.today()
+        if s.get("day") != day_now:
+            s["day"] = day_now
+            s["tasks_started_today"] = 0
+        s["tasks_started_today"] = int(s.get("tasks_started_today") or 0) + 1
+        s["active"] = {
+            "task": task_id,
+            "phase": "develop",
+            "branch": "",
+            "head": "",
+            "fingerprint": "",
+            "owner": progress.agent_id(),
+            "lease_until": progress.lease_until(),
+            "attempt": 0,
+            "updated_at": r.now(),
+        }
+        return s, review
+
+    rnd_state.mutate(root, start)
     print(proc.stdout.strip())
-    print(json.dumps({"action": "next", "limits": limits}, ensure_ascii=False))
+    print(json.dumps({
+        "action": "next",
+        "task": task_id,
+        "next": "从 origin/main 新建功能分支，然后按 docs/rnd/LOOP.md 第 4 步继续",
+        "limits": limits,
+    }, ensure_ascii=False))
     return 0
 
 

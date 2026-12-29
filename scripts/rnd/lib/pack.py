@@ -94,7 +94,7 @@ CODEX_TEXT = """# 外部独立审查说明
 - 分支：{branch}
 - HEAD：{head}
 - merge-base：{base}
-- 代码树指纹：{fp}（不含状态台账 docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md）
+- 代码树指纹：{fp}（不含状态台账 docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md；含任务授权集合）
 - 任务：{task}
 
 ## 建议审查顺序

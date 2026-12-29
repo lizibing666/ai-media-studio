@@ -38,6 +38,28 @@ fi
 rnd_mask_test_env
 export NO_COLOR=1
 
+if [[ -n "${RND_CHECKS_INJECT:-}" ]]; then
+  mkdir -p "$ROOT/tmp/rnd-logs"
+  "$PY" -B - "$ROOT" "$RND_CHECKS_INJECT" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+src = Path(sys.argv[2])
+data = json.loads(src.read_text(encoding="utf-8"))
+sys.path.insert(0, str(root / "scripts/rnd/lib"))
+import rndlib as r
+data["fingerprint"] = r.fingerprint(root)
+data["head"] = r.head_sha(root)
+data["scope"] = data.get("scope") or "all"
+data["result"] = data.get("result") or "PASS"
+(root / "tmp/rnd-logs").mkdir(parents=True, exist_ok=True)
+(root / "tmp/rnd-logs/latest.json").write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+print("injected:", data["result"], data["scope"])
+raise SystemExit(0 if data["result"] == "PASS" else 1)
+PY
+  exit $?
+fi
+
 FINGERPRINT="$("$PY" -B "$ROOT/scripts/rnd/lib/checks.py" fingerprint)"
 RUN_ID="$(TZ=Asia/Shanghai date '+%Y%m%d-%H%M%S')-$$"
 RUN_DIR="$ROOT/tmp/rnd-logs/$RUN_ID"

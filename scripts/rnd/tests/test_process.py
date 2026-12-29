@@ -83,6 +83,7 @@ class Review(RepoCase):
         from pathlib import Path
         remote = self.repo.parent / "remote"
         self.git("clone", "-q", str(self.repo), str(remote))
+        subprocess.run(["git", "-C", str(remote), "remote", "set-url", "origin", str(self.bare)], check=True, env=self.env)
         out = str(self.repo.parent / "review-result.json")
         self.run_script("record-review.sh", "export", "--task", "T-1", "--developer", "dev", "--reviewer", "rev",
                         "--conclusion", "approved", "--fingerprint", self.fingerprint(), "--output", out, cwd=remote)
@@ -109,12 +110,14 @@ class Ledger(RepoCase):
         self.run_script("set-control.sh", "pause", "stop")
         self.run_script("next-task.sh", expect=3)
         self.run_script("set-control.sh", "resume", "go", expect=2)
-        self.assertIn("mode: paused", self.text("CONTROL.md"))
+        shown = json.loads(self.run_script("rnd-state.sh", "show").stdout)
+        self.assertEqual(shown["control"]["mode"], "paused")
         self.run_script("ledger.sh", "add-task", "ZZ-1", "未授权任务", "--priority", "P0", "--note", "x")
         self.run_script("ledger.sh", "add-task", "ZZ-2", "已授权任务", "--priority", "P2", "--note", "y",
                         "--owner-authorization", "owner approved ZZ-2")
         self.run_script("set-control.sh", "resume", "--owner-authorization", "owner said resume on 2026-12-29")
-        self.assertIn("owner_authorization: owner said resume", self.text("CONTROL.md"))
+        shown = json.loads(self.run_script("rnd-state.sh", "show").stdout)
+        self.assertIn("owner said resume", shown["control"]["owner_authorization"])
         for row in self.text("TASK_LEDGER.md").splitlines():
             cells = [c.strip() for c in row.split("|")]
             if len(cells) > 5 and cells[4] == "未开始" and cells[1] != "ZZ-2":

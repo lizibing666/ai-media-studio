@@ -19,7 +19,7 @@ readonly: true
 - 不把 Cursor 本地审查写成 DeepSeek Codex 审查。DeepSeek Codex 通道未接通时，结论必须标明审查者身份。
 - 审查未完成或审查者身份无法确认时，任务保持待审查。
 
-- 审查 `docs/rnd/STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`、`ISSUE_LEDGER.md` 时注意它们不计入指纹。
+- 审查 `docs/rnd/STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`、`ISSUE_LEDGER.md` 时注意它们不计入树哈希；任务授权集合计入指纹。
 
 输出审查记录：任务编号、开发者身份、审查者身份、代码树指纹、结论（approved / changes_requested / rejected）、范围、HEAD、发现、是否建议进入人工验收。
 

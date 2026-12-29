@@ -72,11 +72,6 @@ class DeepseekReview(RepoCase):
         self.run_script("invoke-ai-review.sh", "run", "--task", "T-1", "--developer", "dev", expect=2)
 
     def test_stub_success(self):
-        import rnd_state
-
-        bare = self.tmp.name + "/remote.git"
-        rnd_state.init_bare_remote_for_tests(Path(bare))
-        rnd_state.point_origin_at(self.repo, Path(bare))
         self.limits_allow()
         srv, port = self.start_stub()
         self.env_for_stub(port)
@@ -90,8 +85,8 @@ class DeepseekReview(RepoCase):
             )
             data = json.loads(out.read_text())
             self.assertEqual(data["conclusion"], "approved")
-            snap = self.repo / "docs/rnd/REVIEW_SNAPSHOT.json"
-            self.assertTrue(snap.is_file())
+            shown = json.loads(self.run_script("rnd-state.sh", "show").stdout)
+            self.assertEqual(shown["review"]["conclusion"], "approved")
         finally:
             srv.shutdown()
 

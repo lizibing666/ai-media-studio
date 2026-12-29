@@ -244,8 +244,6 @@ STATUS_LEDGERS = frozenset({
     "docs/rnd/DELIVERY_REPORT.md",
     "docs/rnd/TASK_LEDGER.md",
     "docs/rnd/ISSUE_LEDGER.md",
-    "docs/rnd/PROGRESS.md",
-    "docs/rnd/REVIEW_SNAPSHOT.json",
 })
 MIN_AUTHORIZATION = 8
 
@@ -283,13 +281,16 @@ def fingerprint(root: Path = ROOT) -> str:
     return "sha256:" + digest.hexdigest()
 
 
-def _parse_task_auth_from_ledger_text(text: str) -> bytes:
-    lines = [ln for ln in text.splitlines() if ln.startswith("|")]
+def _auth_bind_from_text(text: str) -> bytes:
+    from ledger import Table  # noqa: E402
+
+    table = Table(text=text)
     rows = []
-    for ln in lines[2:]:
-        cells = [c.strip() for c in ln.split("|")[1:-1]]
-        if len(cells) >= 5:
-            rows.append(f"{cells[0]}|{cells[4]}|{cells[3]}")
+    for row in table.rows:
+        task_id = (row.get("编号") or "").strip()
+        auth = (row.get("授权") or "").strip()
+        if task_id:
+            rows.append(f"{task_id}|{auth}")
     rows.sort()
     return "\n".join(rows).encode("utf-8")
 
@@ -298,14 +299,14 @@ def _task_auth_bind(root: Path) -> bytes:
     path = root / "docs/rnd/TASK_LEDGER.md"
     if not path.is_file():
         return b""
-    return _parse_task_auth_from_ledger_text(path.read_text(encoding="utf-8"))
+    return _auth_bind_from_text(path.read_text(encoding="utf-8"))
 
 
 def _task_auth_bind_commit(root: Path, commit: str) -> bytes | None:
     out = git(root, "show", f"{commit}:docs/rnd/TASK_LEDGER.md", check=False)
     if not out:
         return None
-    return _parse_task_auth_from_ledger_text(out.decode("utf-8", errors="replace"))
+    return _auth_bind_from_text(out.decode("utf-8", errors="replace"))
 
 
 def commit_fingerprint(root: Path, commit: str) -> str | None:

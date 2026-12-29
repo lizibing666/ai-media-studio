@@ -37,12 +37,41 @@ class PrPipeline(unittest.TestCase):
 
     def test_analyze_ci_duplicate_name_failure(self):
         checks = [
-            {"name": "rnd", "conclusion": "SUCCESS"},
-            {"name": "backend", "conclusion": "FAILURE"},
-            {"name": "backend", "conclusion": "SUCCESS"},
-            {"name": "frontend", "conclusion": "SUCCESS"},
+            {"name": "rnd", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"name": "backend", "conclusion": "FAILURE", "status": "COMPLETED"},
+            {"name": "backend", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"name": "frontend", "conclusion": "SUCCESS", "status": "COMPLETED"},
         ]
         self.assertEqual(pp.analyze_ci(checks)["reason"], "failed:backend")
+
+    def test_analyze_ci_pending_other_job(self):
+        checks = [
+            {"name": "rnd", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"name": "backend", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"name": "frontend", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"name": "lint", "status": "IN_PROGRESS"},
+        ]
+        out = pp.analyze_ci(checks)
+        self.assertFalse(out["ok"])
+        self.assertIn("pending:lint", out["reason"])
+
+    def test_analyze_ci_status_context_failure(self):
+        checks = [
+            {"name": "rnd", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"name": "backend", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"name": "frontend", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"context": "legacy", "state": "FAILURE"},
+        ]
+        self.assertEqual(pp.analyze_ci(checks)["reason"], "failed:legacy")
+
+    def test_analyze_ci_skipped_optional_ok(self):
+        checks = [
+            {"name": "rnd", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"name": "backend", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"name": "frontend", "conclusion": "SUCCESS", "status": "COMPLETED"},
+            {"name": "optional", "conclusion": "SKIPPED", "status": "COMPLETED"},
+        ]
+        self.assertTrue(pp.analyze_ci(checks)["ok"])
 
 
 if __name__ == "__main__":

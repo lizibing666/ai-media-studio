@@ -16,17 +16,17 @@
 
 ## 研发体系
 
-首轮体系在 PR #7 上经 Cursor 独立审查；当前轮次在 **PR #8** 做云端可执行性整改（`cloud-bootstrap`、`pr-pipeline` 闸门、`PROGRESS`/`REVIEW_SNAPSHOT`、DeepSeek 桩）。**不宣布体系已上线**，待 #8 独立审查与所有者合并。
+首轮体系在 PR #7 上经 Cursor 独立审查；当前轮次在 **PR #8** 做云端可执行性整改（`cloud-bootstrap`、`pr-pipeline` 闸门、`rnd-state` 共享状态、DeepSeek 桩）。**不宣布体系已上线**，待 #8 独立审查。
 
 ## 控制
 
-见 `docs/rnd/CONTROL.md`。本 checkout 为 `paused`。
+见 `docs/rnd/LOOP.md` 与 `scripts/rnd/rnd-state.sh show`。共享分支不存在时视为 `paused`。
 
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
 
-- 刷新时间：2026-12-29 14:49:26 Asia/Shanghai
-- 分支：`cursor/rnd-system-verify-6744`；刷新时 HEAD：`672ce015bf1af825bca01876363984cd2143fae6`
+- 刷新时间：2026-12-29 15:34:11 Asia/Shanghai
+- 分支：`cursor/rnd-system-verify-6744`；刷新时 HEAD：`2f3520d06070d68c58b9a47dd488bc82b41eeeaa`
 - 控制开关：`paused`
 - 任务：待审查 1，待授权 8，已完成 2
 - 问题：开放 16，已关闭 10
@@ -34,13 +34,13 @@
 
 ### 最近一轮检查
 
-- 检查轮次：`20261229-144559-25903`（2026-12-29 14:49:22 Asia/Shanghai）
+- 检查轮次：`20261229-152941-80132`（2026-12-29 15:34:11 Asia/Shanghai）
 - 范围：`all`；结果：**PASS**
-- 检查时 HEAD：`672ce015bf1af825bca01876363984cd2143fae6`
-- 检查时指纹：`sha256:709ffad3cbe3f98311c3fac1dc3ce44bf8940f131df2eaa960dda810fb65c849`
-- rnd：PASS Ran 44 tests in 13.235s
+- 检查时 HEAD：`2f3520d06070d68c58b9a47dd488bc82b41eeeaa`
+- 检查时指纹：`sha256:cb7a658902cf529b5dff33cbb457b3ff944a6d1e06d8c5a89e05386410ff9c23`
+- rnd：PASS Ran 66 tests in 82.680s
 - backend-prereq：PASS ffmpeg and ffprobe found
-- backend：PASS 543 passed, 1 warning in 167.02s (0:02:47)
+- backend：PASS 543 passed, 1 warning in 167.38s (0:02:47)
 - vitest：PASS Tests  111 passed (111)
 - typecheck：PASS
 - build：PASS

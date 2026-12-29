@@ -5,22 +5,11 @@ alwaysApply: true
 
 # 自主研发流程
 
-开始任何研发任务前，先读 `docs/rnd/CONTROL.md`、`docs/rnd/LOOP.md`、`docs/rnd/TASK_LEDGER.md` 和 `AGENTS.md`。
+开始任何研发任务前，先读 `docs/rnd/LOOP.md`、`docs/rnd/TASK_LEDGER.md` 和 `AGENTS.md`。用 `scripts/rnd/rnd-state.sh show` 读取共享开关。
 
-`CONTROL.md` 为 `paused` 时，不选择新任务，不开新开发。恢复必须提供所有者授权说明。该开关只对当前 checkout 生效。
+共享开关为 `paused` 时，不选择新任务，不开新开发，不写调度状态。恢复必须提供所有者授权说明。
 
-已授权范围内的普通任务按 `docs/rnd/LOOP.md` 推进，不要在完成一个普通步骤后空等用户：
-
-1. 运行 `scripts/rnd/status.sh`。
-2. 用 `scripts/rnd/next-task.sh` 选择下一项已授权的未开始任务，并自行检查 Open PR 是否已覆盖它。
-3. 为该任务从 `origin/main` 新建功能分支，并行时遵守 `docs/rnd/WORKTREES.md`。
-4. 开发并提交。
-5. 运行 `scripts/rnd/run-checks.sh --all`，失败则读取 `tmp/rnd-logs/latest.json` 定位并修复。
-6. 用 `scripts/rnd/ledger.sh` 回写状态台账并提交。
-7. 推送被审提交，再运行 `scripts/rnd/pack-review-zip.sh --task <编号>`。
-8. 交给未参与开发的审查者，导入其结论文件并回写状态台账。开发者不得宣布独立审查通过。
-9. 运行 `scripts/rnd/prepare-pr.sh --task <编号>`，按结果创建或更新 PR。
-10. 下一任务使用新的独立分支。
+已授权范围内的普通任务按 `docs/rnd/LOOP.md` 推进，不要在完成一个普通步骤后空等用户。
 
 同步分支只用 `git pull --ff-only`、`git merge --ff-only`，或在功能分支上 `git merge origin/main`。
 

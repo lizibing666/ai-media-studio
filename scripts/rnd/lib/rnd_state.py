@@ -1,4 +1,8 @@
-"""Shared R&D state on git branch rnd-state (ordinary push, retry on conflict)."""
+"""Shared R&D state on orphan branch rnd-state.
+
+All writes: fetch latest → apply editor → ordinary push; on conflict re-fetch and re-apply.
+Never force-push. Never mirror into tracked working-tree files.
+"""
 
 from __future__ import annotations
 
@@ -15,13 +19,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rndlib as r  # noqa: E402
 
 BRANCH = "rnd-state"
-REL_DIR = "rnd-remote"
-STATE_NAME = "state.json"
-REVIEW_NAME = "review-snapshot.json"
-MAX_PUSH_TRIES = 5
+STATE_FILE = "state.json"
+MAX_PUSH_TRIES = 6
+FETCH_REFSPEC = f"+refs/heads/{BRANCH}:refs/remotes/origin/{BRANCH}"
+MISSING_MARKERS = (
+    "couldn't find remote ref",
+    "could not find remote ref",
+    "remote ref does not exist",
+    "not found in upstream",
+)
 
 
-def _run(root: Path, *args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _git(root: Path, *args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", "-C", str(cwd or root), *args],
         capture_output=True,
@@ -30,167 +39,182 @@ def _run(root: Path, *args: str, cwd: Path | None = None, check: bool = True) ->
     )
 
 
-def fetch(root: Path) -> None:
-    _run(root, "fetch", "origin", BRANCH, check=False)
-
-
-def remote_has_branch(root: Path) -> bool:
-    fetch(root)
-    return _run(root, "rev-parse", "--verify", f"refs/remotes/origin/{BRANCH}", check=False).returncode == 0
-
-
 def empty_state() -> dict:
     return {
         "version": 1,
-        "progress": {"version": 1, "active": "", "tasks": {}, "round_tasks": 0},
+        "control": {
+            "mode": "paused",
+            "updated": "",
+            "last_reason": "default paused until shared state exists",
+            "owner_authorization": "none",
+        },
+        "active": None,
+        "day": "",
+        "tasks_started_today": 0,
         "usage": {"day": "", "calls": 0, "spent_usd": 0.0},
-        "lease": {"holder": "", "task": "", "branch": ""},
+        "review": None,
     }
 
 
-def read_file_from_ref(root: Path, ref: str, rel: str) -> dict | None:
-    out = _run(root, "show", f"{ref}:{REL_DIR}/{rel}", check=False)
+def _is_missing_ref(stderr: str, stdout: str) -> bool:
+    text = f"{stderr}\n{stdout}".lower()
+    return any(m in text for m in MISSING_MARKERS)
+
+
+def fetch(root: Path) -> bool:
+    """Fetch rnd-state. Return True if the remote branch exists. Other failures die."""
+    proc = _git(root, "fetch", "origin", FETCH_REFSPEC, check=False)
+    if proc.returncode == 0:
+        return True
+    if _is_missing_ref(proc.stderr, proc.stdout):
+        return False
+    r.die(f"拒绝：无法获取 origin/{BRANCH}：{(proc.stderr or proc.stdout).strip()}", 2)
+    return False
+
+
+def _read_state_blob(root: Path) -> dict | None:
+    out = _git(root, "show", f"refs/remotes/origin/{BRANCH}:{STATE_FILE}", check=False)
     if out.returncode != 0:
-        return None
+        r.die(f"拒绝：origin/{BRANCH} 缺少 {STATE_FILE}。", 2)
     try:
         data = json.loads(out.stdout)
     except json.JSONDecodeError:
-        r.die(f"拒绝：origin/{BRANCH} 上 {rel} 不是有效 JSON。", 2)
-    return data if isinstance(data, dict) else None
+        r.die(f"拒绝：origin/{BRANCH}:{STATE_FILE} 不是有效 JSON。", 2)
+    if not isinstance(data, dict):
+        r.die(f"拒绝：origin/{BRANCH}:{STATE_FILE} 必须是对象。", 2)
+    return data
 
 
 def load_state(root: Path) -> dict:
-    if remote_has_branch(root):
-        data = read_file_from_ref(root, f"origin/{BRANCH}", STATE_NAME)
-        if data is not None:
-            return data
+    if fetch(root):
+        data = _read_state_blob(root)
+        merged = empty_state()
+        merged.update(data)
+        if not isinstance(merged.get("control"), dict):
+            merged["control"] = empty_state()["control"]
+        return merged
     return empty_state()
 
 
-def load_review_snapshot(root: Path) -> dict | None:
-    if not remote_has_branch(root):
-        return None
-    return read_file_from_ref(root, f"origin/{BRANCH}", REVIEW_NAME)
+def control_mode(root: Path) -> str:
+    mode = (load_state(root).get("control") or {}).get("mode")
+    return mode if mode in ("running", "paused") else "invalid"
 
 
-def _worktree_push(root: Path, editor) -> None:
-    fetch(root)
-    tmp = tempfile.mkdtemp(prefix="rnd-state-wt.")
-    wt = Path(tmp)
-    base = f"origin/{BRANCH}" if remote_has_branch(root) else None
+def _commit_state_tree(work: Path, state: dict) -> str:
+    path = work / STATE_FILE
+    path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _git(work, "add", STATE_FILE)
+    env_commit = [
+        "-c", "user.email=rnd-state@local", "-c", "user.name=rnd-state",
+        "commit", "-q", "-m", "rnd-state: update",
+    ]
+    _git(work, *env_commit)
+    return _git(work, "rev-parse", "HEAD").stdout.strip()
+
+
+def _init_orphan_and_push(root: Path, state: dict) -> None:
+    tmp = Path(tempfile.mkdtemp(prefix="rnd-state-init."))
     try:
-        if base:
-            _run(root, "worktree", "add", "-B", BRANCH, str(wt), base)
-        else:
-            _run(root, "worktree", "add", "-B", BRANCH, str(wt), "HEAD")
-            _run(root, "rm", "-rf", str(wt / REL_DIR), cwd=wt, check=False)
-        (wt / REL_DIR).mkdir(parents=True, exist_ok=True)
-        state_path = wt / REL_DIR / STATE_NAME
-        review_path = wt / REL_DIR / REVIEW_NAME
-        state = empty_state()
-        if state_path.is_file():
-            state = json.loads(state_path.read_text(encoding="utf-8"))
-        review = None
-        if review_path.is_file():
-            review = json.loads(review_path.read_text(encoding="utf-8"))
-        state, review = editor(state, review)
-        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        if review is None:
-            if review_path.is_file():
-                review_path.unlink()
-        else:
-            review_path.write_text(json.dumps(review, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        _run(root, "add", REL_DIR, cwd=wt)
-        if _run(root, "diff", "--cached", "--quiet", cwd=wt, check=False).returncode != 0:
-            _run(root, "-c", "user.email=rnd-state@local", "-c", "user.name=rnd-state",
-                 "commit", "-m", "rnd-state: update", cwd=wt)
-        last_err = ""
-        for attempt in range(MAX_PUSH_TRIES):
-            push = _run(root, "push", "origin", BRANCH, cwd=wt, check=False)
-            if push.returncode == 0:
-                return
-            last_err = push.stderr or push.stdout
-            fetch(root)
-            _run(root, "fetch", "origin", BRANCH, cwd=wt, check=False)
-            _run(root, "pull", "--no-rebase", "origin", BRANCH, cwd=wt, check=False)
-            time.sleep(0.2 * (attempt + 1))
-        r.die(f"拒绝：推送 {BRANCH} 失败（已重试）：{last_err}", 2)
+        _git(root, "init", "-q", str(tmp), check=True)
+        sha = _commit_state_tree(tmp, state)
+        push = _git(root, "push", "origin", f"{sha}:refs/heads/{BRANCH}", check=False)
+        if push.returncode != 0:
+            # Another writer may have created the branch; caller retries via mutate loop.
+            raise RuntimeError(push.stderr or push.stdout)
     finally:
-        _run(root, "worktree", "remove", "--force", str(wt), check=False)
+        subprocess.run(["rm", "-rf", str(tmp)], check=False)
 
 
-def mutate(root: Path, editor) -> None:
-    def wrap(state, review):
-        return editor(state, review)
+def mutate(root: Path, editor) -> dict:
+    """Read latest remote state, apply editor, ordinary push; retry on conflict."""
+    last_err = ""
+    for attempt in range(MAX_PUSH_TRIES):
+        exists = fetch(root)
+        if exists:
+            current = _read_state_blob(root)
+            base = empty_state()
+            base.update(current)
+            parent = _git(root, "rev-parse", f"refs/remotes/origin/{BRANCH}").stdout.strip()
+        else:
+            base = empty_state()
+            parent = None
+        review = base.get("review")
+        new_state, new_review = editor(dict(base), review)
+        if not isinstance(new_state, dict):
+            r.die("拒绝：rnd-state editor 必须返回状态对象。", 2)
+        new_state = dict(new_state)
+        new_state["review"] = new_review
+        new_state.setdefault("version", 1)
 
-    _worktree_push(root, wrap)
-
-
-def sync_local_progress_file(root: Path, state: dict) -> None:
-    from progress import BEGIN, END, progress_path  # noqa: E402
-
-    prog = state.get("progress") or empty_state()["progress"]
-    path = progress_path()
-    body = json.dumps(prog, ensure_ascii=False, indent=2)
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            f"# 研发闭环进度\n\n修订：{r.now()[:10]}。镜像自 origin/{BRANCH}，流程见 docs/rnd/LOOP.md。\n\n{BEGIN}\n{body}\n{END}\n",
-            encoding="utf-8",
-        )
-        return
-    text = path.read_text(encoding="utf-8")
-    import re as _re
-
-    block = f"{BEGIN}\n{body}\n{END}"
-    if BEGIN in text:
-        text = _re.sub(_re.escape(BEGIN) + r".*?" + _re.escape(END), block, text, count=1, flags=_re.S)
-    else:
-        text = text.rstrip() + f"\n\n{block}\n"
-    r.write_text(path, text)
-
-
-def pull_mirror(root: Path) -> dict:
-    state = load_state(root)
-    sync_local_progress_file(root, state)
-    snap = load_review_snapshot(root)
-    if snap:
-        r.write_json(root / "docs" / "rnd" / "REVIEW_SNAPSHOT.json", snap)
-    return state
+        tmp = Path(tempfile.mkdtemp(prefix="rnd-state-mut."))
+        try:
+            subprocess.run(["git", "init", "-q", str(tmp)], check=True, capture_output=True)
+            if parent:
+                url = _git(root, "remote", "get-url", "origin").stdout.strip()
+                _git(tmp, "remote", "add", "origin", url)
+                fetched = _git(tmp, "fetch", "origin", FETCH_REFSPEC, check=False)
+                if fetched.returncode != 0:
+                    last_err = fetched.stderr or fetched.stdout
+                    time.sleep(0.15 * (attempt + 1))
+                    continue
+                _git(tmp, "checkout", "-q", "-B", BRANCH, f"refs/remotes/origin/{BRANCH}")
+            else:
+                _git(tmp, "checkout", "-q", "-b", BRANCH)
+            (tmp / STATE_FILE).write_text(json.dumps(new_state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            _git(tmp, "add", STATE_FILE)
+            status = _git(tmp, "status", "--porcelain")
+            if status.stdout.strip():
+                _git(tmp, "-c", "user.email=rnd-state@local", "-c", "user.name=rnd-state",
+                     "commit", "-q", "-m", "rnd-state: update")
+            push = _git(tmp, "push", "origin", f"HEAD:refs/heads/{BRANCH}", check=False)
+            if push.returncode == 0:
+                fetch(root)
+                return new_state
+            last_err = push.stderr or push.stdout
+        finally:
+            subprocess.run(["rm", "-rf", str(tmp)], check=False)
+        time.sleep(0.15 * (attempt + 1))
+    r.die(f"拒绝：推送 {BRANCH} 失败（已重试）：{last_err}", 2)
+    return {}
 
 
 def init_bare_remote_for_tests(bare: Path, seed: dict | None = None) -> None:
     bare.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)
-    tmp = tempfile.mkdtemp()
-    repo = Path(tmp) / "seed"
-    subprocess.run(["git", "init", "-q", "-b", BRANCH, str(repo)], check=True)
-    (repo / REL_DIR).mkdir()
-    (repo / REL_DIR / STATE_NAME).write_text(json.dumps(seed or empty_state(), indent=2) + "\n")
-    subprocess.run(["git", "-C", str(repo), "add", REL_DIR], check=True)
-    subprocess.run(
-        ["git", "-C", str(repo), "-c", "user.email=t@t.invalid", "-c", "user.name=t", "commit", "-qm", "init"],
-        check=True,
-    )
-    subprocess.run(["git", "-C", str(repo), "push", "-u", str(bare), BRANCH], check=True)
+    if not bare.exists():
+        subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)
+    tmp = Path(tempfile.mkdtemp(prefix="rnd-state-seed."))
+    try:
+        repo = tmp / "seed"
+        subprocess.run(["git", "init", "-q", "-b", BRANCH, str(repo)], check=True)
+        state = seed or empty_state()
+        (repo / STATE_FILE).write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", STATE_FILE], check=True)
+        subprocess.run(
+            ["git", "-C", str(repo), "-c", "user.email=t@t.invalid", "-c", "user.name=t", "commit", "-qm", "init"],
+            check=True,
+        )
+        subprocess.run(["git", "-C", str(repo), "push", str(bare), f"HEAD:refs/heads/{BRANCH}"], check=True)
+    finally:
+        subprocess.run(["rm", "-rf", str(tmp)], check=False)
 
 
 def point_origin_at(root: Path, bare: Path) -> None:
-    if _run(root, "remote", "get-url", "origin", check=False).returncode != 0:
-        _run(root, "remote", "add", "origin", str(bare))
+    if _git(root, "remote", "get-url", "origin", check=False).returncode != 0:
+        _git(root, "remote", "add", "origin", str(bare))
     else:
-        _run(root, "remote", "set-url", "origin", str(bare))
+        _git(root, "remote", "set-url", "origin", str(bare))
 
 
-def cmd_pull(_args) -> int:
-    pull_mirror(r.ROOT)
+def cmd_show(_args) -> int:
+    print(json.dumps(load_state(r.ROOT), ensure_ascii=False, indent=2))
     return 0
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="rnd-state")
+    parser = argparse.ArgumentParser(prog="scripts/rnd/rnd-state.sh")
     sub = parser.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("pull").set_defaults(fn=cmd_pull)
+    sub.add_parser("show").set_defaults(fn=cmd_show)
     args = parser.parse_args(argv)
     return args.fn(args)
 

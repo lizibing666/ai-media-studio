@@ -37,7 +37,7 @@ scripts/rnd/pack-review-zip.sh --prepare --task <编号>
 
 1. 项目所有者在 Cursor **Cloud Agents Secrets** 注入 `AI_PROVIDER`、`AI_API_BASE_URL`、`AI_API_KEY`、`AI_MODEL`（与产品 `AI_*` 同名约定；**不读取**仓库 `.env`）。
 2. 将 `RND_AI_REVIEW_ENABLED=true` 写入 Agent 环境，并在 `LIMITS.json` 中显式提高预算（仍建议先用本地 HTTP 桩验收）。
-3. 默认由**另一个 Cloud Agent** 担任独立审查；DeepSeek 只做辅助，结论仍须 `record-review.sh import` 或写入 `docs/rnd/REVIEW_SNAPSHOT.json` 后 `progress.sh recover-review`。
+3. 默认由**另一个 Cloud Agent** 担任独立审查；DeepSeek 只做辅助，结论仍须 `record-review.sh import`。`progress.sh recover-review` 从 `origin/rnd-state` 读取结论并执行 import 校验。`paused` 时允许 export/import。
 
 命令：
 
@@ -61,7 +61,7 @@ scripts/rnd/invoke-ai-review.sh run --task <编号> --developer <开发者> --re
 - 默认关闭：需 `RND_AI_REVIEW_ENABLED=true`。
 - **不读取** `.env`；密钥只来自进程环境。
 - 无密钥或开关未开时**拒绝退出**，不会伪造审查通过。
-- 不发起真实 HTTP 调用；`RND_AI_REVIEW_ALLOW_NETWORK=1` 也会拒绝并提示使用审查包。
+- `validate` 不发起 HTTP 调用。真实调用只走 `invoke-ai-review.sh run`，并受预算、日上限、网络开关和官方地址约束。
 
 独立审查结论仍以 `record-review.sh export` / `import` 为准。Cursor 审查不能写成 DeepSeek Codex 审查。
 

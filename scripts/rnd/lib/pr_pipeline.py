@@ -72,7 +72,16 @@ def run_prepare(root: Path, task: str) -> dict:
     return plan
 
 
-def gate_local(root: Path, task: str) -> None:
+def _exempt_only_after(root: Path, reviewed: str, head: str) -> None:
+    if reviewed == head:
+        return
+    names = r.git_text(root, "diff", "--name-only", f"{reviewed}..{head}").splitlines()
+    extra = [n for n in names if n and n not in r.STATUS_LEDGERS]
+    if extra:
+        r.die("闸门：审查后的提交改动了非豁免文件：" + ", ".join(extra), 2)
+
+
+def gate_local(root: Path, task: str) -> str:
     run_prepare(root, task)
     current = r.fingerprint(root)
     head = r.head_sha(root)
@@ -83,18 +92,57 @@ def gate_local(root: Path, task: str) -> None:
     problems = review.validate(rec, current, task)
     if problems:
         r.die("闸门：独立审查无效 — " + "; ".join(problems), 2)
-    if isinstance(rec, dict) and rec.get("head"):
-        if rec.get("head") != head:
-            r.die("闸门：审查结论绑定的 HEAD 与当前 HEAD 不一致。", 2)
-        if rec.get("fingerprint") != head_fp:
-            r.die("闸门：审查指纹与 commit_fingerprint(HEAD) 不一致。", 2)
+    reviewed = rec.get("head") if isinstance(rec, dict) else ""
+    if not reviewed:
+        r.die("闸门：审查结论缺少被审提交。", 2)
+    anc = subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", reviewed, head])
+    if anc.returncode != 0:
+        r.die("闸门：当前 HEAD 不是被审提交或其后代。", 2)
+    _exempt_only_after(root, reviewed, head)
+    if rec.get("fingerprint") != current or rec.get("fingerprint") != head_fp:
+        r.die("闸门：功能代码指纹与审查或 commit_fingerprint(HEAD) 不一致。", 2)
     checks = r.read_json(r.log_dir(root) / "latest.json")
     if not isinstance(checks, dict) or checks.get("result") != "PASS" or checks.get("scope") != "all":
         r.die("闸门：需要最近一次 run-checks.sh --all 且 PASS。", 2)
     if checks.get("fingerprint") != current:
         r.die("闸门：检查指纹与当前代码树不一致。", 2)
-    if checks.get("fingerprint") != head_fp:
-        r.die("闸门：检查指纹与 commit_fingerprint(HEAD) 不一致。", 2)
+    pushed = r.git_text(root, "rev-parse", f"origin/{r.branch(root)}", check=False).strip()
+    if pushed != head:
+        r.die("闸门：当前 HEAD 尚未推送到 origin。", 2)
+    return head
+
+
+def _check_name(item: dict) -> str:
+    return str(item.get("name") or item.get("context") or "")
+
+
+def _check_pending(item: dict) -> bool:
+    status = str(item.get("status") or "").upper()
+    state = str(item.get("state") or "").upper()
+    concl = str(item.get("conclusion") or "").upper()
+    if status in ("IN_PROGRESS", "QUEUED", "PENDING", "WAITING", "REQUESTED"):
+        return True
+    if state in ("PENDING", "EXPECTED"):
+        return True
+    if not concl and not state and status not in ("COMPLETED",):
+        return True
+    return False
+
+
+def _check_failed(item: dict) -> bool:
+    concl = str(item.get("conclusion") or "").upper()
+    state = str(item.get("state") or "").upper()
+    if concl in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"):
+        return True
+    if state in ("FAILURE", "ERROR"):
+        return True
+    return False
+
+
+def _check_ok_optional(item: dict) -> bool:
+    concl = str(item.get("conclusion") or "").upper()
+    state = str(item.get("state") or "").upper()
+    return concl in ("SUCCESS", "SKIPPED", "NEUTRAL") or state in ("SUCCESS",)
 
 
 def analyze_ci(checks: list) -> dict:
@@ -102,24 +150,26 @@ def analyze_ci(checks: list) -> dict:
         return {"ok": False, "reason": "empty_check_list", "pending": 0, "failed": 0}
     by_name: dict[str, list] = {}
     for item in checks:
-        if isinstance(item, dict) and item.get("name"):
-            by_name.setdefault(item["name"], []).append(item)
-    for name, items in by_name.items():
-        for c in items:
-            concl = (c.get("conclusion") or "").upper()
-            if concl in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED"):
-                return {"ok": False, "reason": f"failed:{name}", "pending": 0, "failed": 1}
+        if not isinstance(item, dict):
+            continue
+        name = _check_name(item)
+        if name:
+            by_name.setdefault(name, []).append(item)
+        if _check_failed(item):
+            return {"ok": False, "reason": f"failed:{name or 'unknown'}", "pending": 0, "failed": 1}
+        if _check_pending(item):
+            return {"ok": False, "reason": f"pending:{name or 'unknown'}", "pending": 1, "failed": 0}
+        if name not in REQUIRED_CI and not _check_ok_optional(item):
+            return {"ok": False, "reason": f"incomplete:{name or 'unknown'}", "pending": 0, "failed": 1}
     for name in REQUIRED_CI:
         items = by_name.get(name, [])
         if not items:
             return {"ok": False, "reason": f"missing:{name}", "pending": 0, "failed": 1}
-        last = items[-1]
-        concl = (last.get("conclusion") or "").upper()
-        stat = (last.get("status") or "").upper()
-        if stat in ("IN_PROGRESS", "QUEUED", "PENDING") and concl not in ("SUCCESS",):
-            return {"ok": False, "reason": f"pending:{name}", "pending": 1, "failed": 0}
-        if concl != "SUCCESS":
-            return {"ok": False, "reason": f"{name}:{concl or stat}", "pending": 0, "failed": 1}
+        for c in items:
+            concl = str(c.get("conclusion") or "").upper()
+            state = str(c.get("state") or "").upper()
+            if concl != "SUCCESS" and state != "SUCCESS":
+                return {"ok": False, "reason": f"{name}:{concl or state or c.get('status')}", "pending": 0, "failed": 1}
     return {"ok": True, "reason": "ok", "pending": 0, "failed": 0, "checks": checks}
 
 
@@ -141,6 +191,7 @@ def cmd_create_or_update(argv: list[str]) -> int:
     parser.add_argument("--body-file", default="")
     args = parser.parse_args(argv)
 
+    cg.require_running("创建或更新 PR", root)
     gate_local(root, args.task)
     plan = r.read_json(r.state_dir(root) / "pr-plan.json")
     if not isinstance(plan, dict):
@@ -210,15 +261,11 @@ def cmd_merge(argv: list[str]) -> int:
     parser.add_argument("--task", required=True)
     parser.add_argument("--pr", type=int, default=0)
     parser.add_argument("--execute", action="store_true")
-    parser.add_argument("--match-head-commit", action="store_true")
     args = parser.parse_args(argv)
 
     cg.require_running("合并", root)
-    if not args.match_head_commit:
-        r.die("拒绝：必须传入 --match-head-commit。", 2)
 
-    gate_local(root, args.task)
-    head = r.head_sha(root)
+    head = gate_local(root, args.task)
     branch = r.branch(root)
     pr_number = args.pr
     if not pr_number:
@@ -242,6 +289,7 @@ def cmd_merge(argv: list[str]) -> int:
     cmd = ["gh", "pr", "merge", str(pr_number), "--merge", "--match-head-commit", head]
     print(f"pr_number: {pr_number}")
     print(f"expected_head: {head}")
+    print(f"expected_head_sha: {head}")
     print("gates: prepare-pr, review, checks, CI rnd/backend/frontend SUCCESS")
     if not args.execute:
         print("dry-run: " + " ".join(cmd))

@@ -16,7 +16,7 @@
 
 - 能读取自动化是否启用、名称和页面地址。
 - 不能在本 Worker 里新建、编辑、暂停或删除 Automations。没有对应的写入工具。
-- 仓库内的 `docs/rnd/CONTROL.md` 只能约束遵守该文件的 Agent，不能代替 Automations 页面上的开关。
+- 共享开关在 `origin/rnd-state`，只能约束遵守该状态的 Agent，不能代替 Automations 页面上的开关。`docs/rnd/CONTROL.md` 只保留说明。
 
 ## 建议的自动化分工
 
@@ -24,9 +24,9 @@
 
 1. 进度管家：只读状态并更新报告，不改业务代码，不合并。
 2. 自动测试员：在 PR 推送后跑检查，失败只报告或开修复，不合并。
-3. 自主研发试运行：仅当 `docs/rnd/CONTROL.md` 为 `running` 且任务已授权时继续。遇到待授权事项立即停止。
+3. 自主研发试运行：仅当共享开关为 `running` 且任务已授权时继续。遇到待授权事项立即停止。流程见 `docs/rnd/LOOP.md`。
 
 暂停自动研发时，项目所有者需要同时：
 
-1. 把 `docs/rnd/CONTROL.md` 设为 `paused`
+1. 运行 `scripts/rnd/set-control.sh pause "原因"`
 2. 在 Automations 页面关闭不希望继续触发的自动化

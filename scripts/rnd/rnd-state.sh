@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Pull shared rnd-state branch into local PROGRESS / REVIEW_SNAPSHOT mirrors.
-# Usage: scripts/rnd/rnd-state.sh pull
+# Show shared rnd-state JSON. Usage: scripts/rnd/rnd-state.sh show
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/rnd/common.sh
 source "$ROOT/scripts/rnd/common.sh"
-rnd_python "$ROOT/scripts/rnd/lib/rnd_state.py" "$@"
+PY="$(rnd_python)"
+exec "$PY" -B "$ROOT/scripts/rnd/lib/rnd_state.py" "$@"

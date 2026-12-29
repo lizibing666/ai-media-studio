@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# After a Cloud Agent restart: recover task and control state from Git-backed ledgers.
-# Does not read .env. tmp/rnd-state and tmp/rnd-logs are ephemeral on a fresh VM.
+# After a Cloud Agent restart: recover control and review from origin/rnd-state.
+# Does not read .env. Does not write shared state.
 # Usage: scripts/rnd/bootstrap-from-git.sh
 
 set -euo pipefail
@@ -13,28 +13,19 @@ echo "time: $(rnd_now_shanghai)"
 echo "branch: $(git -C "$ROOT" rev-parse --abbrev-ref HEAD)"
 echo "head: $(git -C "$ROOT" rev-parse HEAD)"
 echo
-echo "=== Git-backed state (authoritative after restart) ==="
-for f in CONTROL.md TASK_LEDGER.md STATUS.md ISSUE_LEDGER.md DECISIONS.md; do
-  if [[ -f "$ROOT/docs/rnd/$f" ]]; then
-    echo "-- docs/rnd/$f (committed)"
-  else
-    echo "missing: docs/rnd/$f" >&2
-  fi
-done
-echo
-echo "=== Ephemeral (may be empty on new Cloud Agent) ==="
-echo "- tmp/rnd-state/review.json — re-import with scripts/rnd/record-review.sh import"
-echo "- tmp/rnd-logs/latest.json — re-run scripts/rnd/run-checks.sh --all"
-echo "- tmp/review-packages/ — rebuild with pack-review-zip.sh"
-echo
 echo "=== Shared rnd-state ==="
-bash "$ROOT/scripts/rnd/rnd-state.sh" pull
+bash "$ROOT/scripts/rnd/rnd-state.sh" show
 echo
 echo "=== Progress boot ==="
+set +e
 bash "$ROOT/scripts/rnd/progress.sh" boot
+boot_ec=$?
+set -e
+echo "boot_exit: $boot_ec"
 echo
 echo "=== Next steps ==="
+echo "流程唯一来源: docs/rnd/LOOP.md"
 echo "1. Linux Cloud: scripts/rnd/cloud-bootstrap.sh"
 echo "2. scripts/rnd/status.sh"
-echo "3. scripts/rnd/dispatch.sh once  # 总控调度"
+echo "3. scripts/rnd/dispatch.sh once"
 echo "4. 审查恢复: scripts/rnd/progress.sh recover-review"

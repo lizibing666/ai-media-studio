@@ -1,12 +1,11 @@
-"""Git-backed R&D progress (excluded from code-tree fingerprint)."""
+"""R&D progress stored only on origin/rnd-state."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
-import subprocess
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -14,16 +13,13 @@ import control_gate as cg  # noqa: E402
 import rnd_state  # noqa: E402
 import rndlib as r  # noqa: E402
 
-from ledger import Table, doc, TASK_STATES  # noqa: E402
-
-BEGIN = "<!-- rnd:progress:begin -->"
-END = "<!-- rnd:progress:end -->"
 PHASES = ("develop", "checks", "review", "pr", "blocked")
+LEASE_HOURS = 4
 DEFAULT_LIMITS = {
     "extra_budget_usd": 0,
     "deepseek_real_calls": False,
     "max_concurrent": 1,
-    "max_tasks_per_round": 1,
+    "max_tasks_per_day": 1,
     "max_retries": 3,
     "max_deepseek_calls_per_day": 0,
 }
@@ -38,91 +34,66 @@ def load_limits() -> dict:
     out = dict(DEFAULT_LIMITS)
     if isinstance(data, dict):
         out.update(data)
+    if "max_tasks_per_round" in (data or {}) and "max_tasks_per_day" not in (data or {}):
+        out["max_tasks_per_day"] = data["max_tasks_per_round"]
     return out
 
 
-def progress_path() -> Path:
-    return doc("PROGRESS.md")
+def today() -> str:
+    return r.now()[:10]
 
 
-def _progress_from_shared(root: Path) -> dict:
-    state = rnd_state.load_state(root)
-    return state.get("progress") or {"version": 1, "active": "", "tasks": {}, "round_tasks": 0}
+def lease_until() -> str:
+    stamp = datetime.now(r.SHANGHAI) + timedelta(hours=LEASE_HOURS)
+    return stamp.strftime("%Y-%m-%d %H:%M:%S Asia/Shanghai")
 
 
-def read_state(root: Path | None = None) -> dict:
-    root = root or r.ROOT
-    path = root / "docs" / "rnd" / "PROGRESS.md"
-    if path.is_file():
-        text = path.read_text(encoding="utf-8")
-        m = re.search(re.escape(BEGIN) + r"(.*?)" + re.escape(END), text, flags=re.S)
-        if m:
-            try:
-                data = json.loads(m.group(1).strip())
-                if isinstance(data, dict):
-                    data.setdefault("tasks", {})
-                    data.setdefault("round_tasks", 0)
-                    return data
-            except json.JSONDecodeError:
-                pass
-    return _progress_from_shared(root)
+def lease_expired(active: dict | None) -> bool:
+    if not active:
+        return True
+    until = str(active.get("lease_until") or "")
+    if not until:
+        return True
+    try:
+        parsed = datetime.strptime(until.replace(" Asia/Shanghai", ""), "%Y-%m-%d %H:%M:%S").replace(tzinfo=r.SHANGHAI)
+    except ValueError:
+        return True
+    return datetime.now(r.SHANGHAI) >= parsed
 
 
-def write_state(state: dict, root: Path | None = None) -> None:
-    root = root or r.ROOT
-    path = progress_path()
-    block = json.dumps(state, ensure_ascii=False, indent=2)
-    if not path.exists():
-        path.write_text(
-            "# 研发闭环进度\n\n修订：{date}。流程见 docs/rnd/LOOP.md。\n\n{begin}\n{body}\n{end}\n".format(
-                date=r.now()[:10], begin=BEGIN, end=END, body=block,
-            ),
-            encoding="utf-8",
-        )
-        return
-    text = path.read_text(encoding="utf-8")
-    if BEGIN in text and END in text:
-        text = re.sub(re.escape(BEGIN) + r".*?" + re.escape(END), f"{BEGIN}\n{block}\n{END}", text, count=1, flags=re.S)
-    else:
-        text = text.rstrip() + f"\n\n{BEGIN}\n{block}\n{END}\n"
-    r.write_text(path, text)
+def agent_id() -> str:
+    import os
 
-
-def _push_progress(root: Path, state: dict) -> None:
-    def editor(shared, review):
-        shared = dict(shared)
-        shared["progress"] = state
-        return shared, review
-
-    rnd_state.mutate(root, editor)
-    write_state(state, root)
-
-
-def task_row(task_id: str) -> dict:
-    return Table(doc("TASK_LEDGER.md")).find(task_id)
+    return os.environ.get("RND_AGENT_ID", "").strip() or "local-agent"
 
 
 def update_progress(args) -> int:
     root = r.ROOT
     cg.require_running("写入进度", root)
-    state = read_state(root)
-    tasks = state.setdefault("tasks", {})
-    tid = args.task
-    entry = tasks.setdefault(tid, {"attempt": 0})
-    entry["phase"] = args.phase
-    entry["branch"] = args.branch or r.branch(root)
-    entry["head"] = args.head or r.head_sha(root)
-    entry["fingerprint"] = args.fingerprint or r.fingerprint(root)
-    entry["attempt"] = int(entry.get("attempt") or 0) + (1 if args.bump_attempt else 0)
-    entry["updated_at"] = r.now()
-    if args.note:
-        entry["note"] = args.note
-    state["active"] = tid
-    state.setdefault("round_tasks", 0)
-    if args.phase == "develop" and not args.bump_attempt:
-        state["round_tasks"] = int(state.get("round_tasks") or 0) + 1
-    _push_progress(root, state)
-    print(json.dumps(entry, ensure_ascii=False))
+
+    def editor(state, review):
+        state = dict(state)
+        active = dict(state.get("active") or {})
+        if active.get("task") and active.get("task") != args.task:
+            r.die(f"拒绝：当前活动任务是 {active.get('task')}。", 2)
+        active.update({
+            "task": args.task,
+            "phase": args.phase,
+            "branch": args.branch or r.branch(root),
+            "head": args.head or r.head_sha(root),
+            "fingerprint": args.fingerprint or r.fingerprint(root),
+            "owner": agent_id(),
+            "lease_until": lease_until(),
+            "attempt": int(active.get("attempt") or 0),
+            "updated_at": r.now(),
+        })
+        if args.note:
+            active["note"] = args.note
+        state["active"] = active
+        return state, review
+
+    state = rnd_state.mutate(root, editor)
+    print(json.dumps(state.get("active"), ensure_ascii=False))
     return 0
 
 
@@ -130,42 +101,42 @@ def boot_hint(root: Path | None = None) -> dict:
     root = root or r.ROOT
     limits = load_limits()
     mode = cg.control_mode(root)
-    hint: dict = {"action": "idle", "limits": limits, "control": mode}
+    state = rnd_state.load_state(root)
+    hint: dict = {"action": "idle", "limits": limits, "control": mode, "active": state.get("active")}
     if mode != "running":
         hint["action"] = "refuse"
         hint["reason"] = f"CONTROL 为 {mode}，禁止调度与续跑"
         return hint
-    target = cg.resume_target(root)
-    if not target:
+    active = state.get("active")
+    if not isinstance(active, dict) or not active.get("task"):
         return hint
-    task_id, row, entry = target
-    attempt = int(entry.get("attempt") or 0)
-    if attempt >= int(limits.get("max_retries", 3)):
-        return {
-            **hint,
-            "action": "blocked",
-            "reason": "超过 max_retries",
-            "task": task_id,
-        }
+    row = cg.task_row(root, active["task"])
+    if row is None:
+        hint.update({"action": "blocked", "reason": "活动任务不在当前台账", "task": active.get("task")})
+        return hint
+    if row.get("授权") != "已授权" or row.get("状态") not in cg.RESUMABLE_STATUS:
+        hint.update({"action": "blocked", "reason": "活动任务未授权或状态不可续跑", "task": active["task"]})
+        return hint
+    if active.get("phase") not in cg.RESUMABLE_PHASES:
+        hint.update({"action": "blocked", "reason": "phase 不可续跑", "task": active["task"]})
+        return hint
+    if int(active.get("attempt") or 0) >= int(limits.get("max_retries", 3)):
+        hint.update({"action": "blocked", "reason": "超过 max_retries", "task": active["task"]})
+        return hint
     return {
         **hint,
         "action": "resume",
-        "task": task_id,
+        "task": active["task"],
         "status": row.get("状态"),
-        "phase": entry.get("phase", "develop"),
-        "branch": entry.get("branch"),
-        "head": entry.get("head"),
-        "next": "见 docs/rnd/LOOP.md 对应阶段",
+        "phase": active.get("phase", "develop"),
+        "branch": active.get("branch"),
+        "head": active.get("head"),
+        "next": "按 docs/rnd/LOOP.md 对应阶段继续",
     }
 
 
 def cmd_boot(_args) -> int:
-    root = r.ROOT
-    try:
-        rnd_state.pull_mirror(root)
-    except SystemExit:
-        pass
-    hint = boot_hint(root)
+    hint = boot_hint()
     print(json.dumps(hint, ensure_ascii=False, indent=2))
     if hint.get("action") == "refuse":
         return 3
@@ -173,19 +144,18 @@ def cmd_boot(_args) -> int:
 
 
 def cmd_recover(_args) -> int:
+    import subprocess
+
     root = r.ROOT
-    rnd_state.pull_mirror(root)
-    snap = root / "docs" / "rnd" / "REVIEW_SNAPSHOT.json"
-    if not snap.is_file():
-        r.die("缺少 docs/rnd/REVIEW_SNAPSHOT.json", 2)
-    data = r.read_json(snap)
+    state = rnd_state.load_state(root)
+    data = state.get("review")
     if not isinstance(data, dict) or data.get("format") != "ai-media-studio-review/1":
-        r.die("REVIEW_SNAPSHOT.json 不是有效审查结论", 2)
+        r.die("拒绝：共享状态中没有有效审查结论。", 2)
     out = root / "tmp" / "recovered-review.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     r.write_json(out, data)
     proc = subprocess.run(
-        ["bash", str(root / "scripts/rnd/record-review.sh"), "import", str(out), "--task", data.get("task", "")],
+        ["bash", str(root / "scripts/rnd/record-review.sh"), "import", str(out), "--task", str(data.get("task", ""))],
         cwd=root,
     )
     if proc.returncode != 0:
@@ -204,7 +174,6 @@ def main(argv: list[str]) -> int:
     p.add_argument("--head", default="")
     p.add_argument("--fingerprint", default="")
     p.add_argument("--note", default="")
-    p.add_argument("--bump-attempt", action="store_true")
     sub.add_parser("boot").set_defaults(fn=cmd_boot)
     sub.add_parser("recover-review").set_defaults(fn=cmd_recover)
     args = parser.parse_args(argv)

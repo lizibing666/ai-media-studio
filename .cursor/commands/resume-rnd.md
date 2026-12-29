@@ -9,8 +9,8 @@
 
 1. 确认所有者的恢复要求。
 2. 运行 `scripts/rnd/set-control.sh resume --owner-authorization "<所有者、时间和授权范围>"`。
-3. 读取 `docs/rnd/CONTROL.md`，确认 `mode: running`。
-4. 提醒：恢复后仍只能执行已授权任务。合并仅允许在闸门与 CI 通过后使用 `scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号>`（或平台 PR 工具），不得绕过审查与检查。
+3. 运行 `scripts/rnd/rnd-state.sh show`，确认共享开关为 `running`。
+4. 提醒：恢复后仍只能执行已授权任务。合并仅允许在 `merge-if-ready --task <编号>` dry-run 通过后，把 `expected_head_sha` 交给平台 PR 工具。
 
 ## 失败处理
 

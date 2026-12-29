@@ -68,17 +68,11 @@ def store(root: Path, record: dict) -> None:
     state = r.state_dir(root)
     state.mkdir(parents=True, exist_ok=True)
     r.write_json(record_path(root), record)
-    snap = root / "docs" / "rnd" / "REVIEW_SNAPSHOT.json"
     if record.get("format") == FORMAT:
-        r.write_json(snap, record)
-
         def editor(shared, _review):
             return shared, dict(record)
 
-        try:
-            rnd_state.mutate(root, editor)
-        except SystemExit:
-            pass
+        rnd_state.mutate(root, editor)
     with (state / "review-history.jsonl").open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -115,6 +109,7 @@ def cmd_record(args) -> int:
         if root in resolved.parents and (root / "tmp") not in resolved.parents:
             r.die("拒绝：结论文件请写到 tmp/ 或仓库之外。", 2)
         r.write_json(out, record)
+        store(root, record)
         print(f"exported: {out}")
     else:
         store(root, record)

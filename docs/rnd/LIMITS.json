@@ -2,7 +2,7 @@
   "extra_budget_usd": 0,
   "deepseek_real_calls": false,
   "max_concurrent": 1,
-  "max_tasks_per_round": 1,
+  "max_tasks_per_day": 1,
   "max_retries": 3,
   "max_deepseek_calls_per_day": 3
 }

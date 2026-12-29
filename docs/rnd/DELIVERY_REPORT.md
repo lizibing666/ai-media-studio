@@ -5,7 +5,7 @@
 ## 本轮整改
 
 - 后端测试说明统一要求经 `scripts/rnd/run-checks.sh --backend` 或 `scripts/rnd/with-isolated-test-db.sh`，Hook 拒绝直接运行 pytest。
-- 闭环顺序统一到 `docs/rnd/LOOP.md`。四份状态台账不计入指纹，远程审查结论可以导出并在开发侧导入。
+- 闭环顺序统一到 `docs/rnd/LOOP.md`。四份状态台账不计入树哈希，任务授权集合计入指纹。远程审查结论可以导出并在开发侧导入。
 - 允许只快进的更新和在功能分支上合并 `origin/main`，并修复命令替换内 heredoc 的解析。
 - 收紧若干 Hook 绕过写法，保留审查包可执行位，统一授权说明长度。
 - `ade02bc` 的 GitHub Actions 三个任务已通过。之后提交的结果以 PR 页面为准。
@@ -34,20 +34,20 @@
 <!-- rnd:auto:begin -->
 ## 自动生成的交付数据
 
-- 生成时间：2026-12-29 14:49:27 Asia/Shanghai
+- 生成时间：2026-12-29 15:34:11 Asia/Shanghai
 - 性质：开发自检记录。
 - 任务：RND-VERIFY 云端研发体系真实验证（待审查）
 - 独立审查：本工作区没有登记独立审查记录。
 
 ### 检查结果
 
-- 检查轮次：`20261229-144559-25903`（2026-12-29 14:49:22 Asia/Shanghai）
+- 检查轮次：`20261229-152941-80132`（2026-12-29 15:34:11 Asia/Shanghai）
 - 范围：`all`；结果：**PASS**
-- 检查时 HEAD：`672ce015bf1af825bca01876363984cd2143fae6`
-- 检查时指纹：`sha256:709ffad3cbe3f98311c3fac1dc3ce44bf8940f131df2eaa960dda810fb65c849`
-- rnd：PASS Ran 44 tests in 13.235s
+- 检查时 HEAD：`2f3520d06070d68c58b9a47dd488bc82b41eeeaa`
+- 检查时指纹：`sha256:cb7a658902cf529b5dff33cbb457b3ff944a6d1e06d8c5a89e05386410ff9c23`
+- rnd：PASS Ran 66 tests in 82.680s
 - backend-prereq：PASS ffmpeg and ffprobe found
-- backend：PASS 543 passed, 1 warning in 167.02s (0:02:47)
+- backend：PASS 543 passed, 1 warning in 167.38s (0:02:47)
 - vitest：PASS Tests  111 passed (111)
 - typecheck：PASS
 - build：PASS

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pack  # noqa: E402
@@ -28,20 +30,20 @@ def truthy(name: str) -> bool:
 
 def ai_config() -> dict[str, str]:
     key_name = "".join(("AI_API_", "KEY"))
-    out = {
+    return {
         "AI_PROVIDER": os.environ.get("AI_PROVIDER", "").strip(),
         "AI_API_BASE_URL": os.environ.get("AI_API_BASE_URL", "").strip(),
         "AI_API_KEY": os.environ.get(key_name, "").strip(),
         "AI_MODEL": os.environ.get("AI_MODEL", "").strip(),
     }
-    return out
 
 
 def _validate_endpoint(cfg: dict) -> None:
     if os.environ.get("RND_DEEPSEEK_TEST_INJECT") == "1":
-        base = cfg["AI_API_BASE_URL"]
-        if not base.startswith("http://127.0.0.1:") and not base.startswith("http://localhost:"):
-            r.die("拒绝：测试注入只允许 127.0.0.1 HTTP 桩。", 2)
+        parsed = urlparse(cfg["AI_API_BASE_URL"])
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "http" or host not in ("127.0.0.1", "localhost"):
+            r.die("拒绝：测试注入只允许 http://127.0.0.1 或 localhost。", 2)
         return
     if cfg["AI_PROVIDER"] != "deepseek":
         r.die("拒绝：AI_PROVIDER 必须是 deepseek。", 2)
@@ -49,16 +51,17 @@ def _validate_endpoint(cfg: dict) -> None:
         r.die("拒绝：真实调用仅允许 https://api.deepseek.com。", 2)
 
 
-def _scan_diff(diff: str) -> None:
-    for _line_no, kind in r.scan_text(diff):
-        if "secret" in kind.lower():
-            r.die("拒绝：diff 内容扫描命中疑似密钥。", 2)
+def _scan_or_die(text: str, where: str) -> None:
+    hits = r.scan_text(text)
+    if hits:
+        r.die(f"拒绝：{where} 内容扫描命中 {hits[0][1]}。", 2)
 
 
 def _open_url(req: urllib.request.Request, timeout: float):
     if os.environ.get("RND_DEEPSEEK_TEST_INJECT") == "1":
         return urllib.request.urlopen(req, timeout=timeout)
-    class NoRedirect(urllib.request.HTTPRedirectHandler):  # noqa: D106
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ARG002
             return None
 
@@ -76,15 +79,6 @@ def filtered_diff_text(root: Path) -> tuple[str, bool]:
     if truncated:
         text = text[:MAX_INPUT_CHARS] + "\n... [truncated]"
     return text, truncated
-
-
-def _desensitize(notes: str) -> str:
-    from hook_policy import SECRET_VAR  # noqa: E402
-
-    out = notes
-    for match in SECRET_VAR.finditer(notes):
-        out = out.replace(match.group(0), "[redacted]")
-    return out
 
 
 def _parse_body(data: object) -> dict:
@@ -115,8 +109,19 @@ def _parse_body(data: object) -> dict:
     return parsed
 
 
+def _budget(limits: dict) -> float:
+    raw = limits.get("extra_budget_usd", 0)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        r.die("拒绝：extra_budget_usd 不是有效数字。", 2)
+    if not math.isfinite(value):
+        r.die("拒绝：extra_budget_usd 必须是有限数字。", 2)
+    return value
+
+
 def _check_limits(limits: dict) -> None:
-    if float(limits.get("extra_budget_usd", 0)) <= 0:
+    if _budget(limits) <= 0:
         r.die("拒绝：extra_budget_usd 为 0。", 2)
     if not truthy("RND_AI_REVIEW_ENABLED"):
         r.die("拒绝：RND_AI_REVIEW_ENABLED 未开启。", 2)
@@ -131,18 +136,25 @@ def _usage_from_state(state: dict) -> dict:
     usage = state.get("usage") or {}
     day = r.now()[:10]
     if usage.get("day") != day:
-        return {"day": day, "calls": 0, "spent_usd": 0.0}
-    return usage
+        return {"day": day, "calls": 0, "spent_usd": float(usage.get("spent_usd") or 0)}
+    return {
+        "day": day,
+        "calls": int(usage.get("calls") or 0),
+        "spent_usd": float(usage.get("spent_usd") or 0),
+    }
 
 
 def _reserve_usage(state: dict, limits: dict) -> dict:
     usage = _usage_from_state(state)
-    max_daily = int(limits.get("max_deepseek_calls_per_day", 0))
+    try:
+        max_daily = int(limits.get("max_deepseek_calls_per_day", 0))
+    except (TypeError, ValueError):
+        r.die("拒绝：max_deepseek_calls_per_day 无效。", 2)
     if max_daily <= 0:
         r.die("拒绝：max_deepseek_calls_per_day 为 0。", 2)
     if usage["calls"] >= max_daily:
         r.die("拒绝：超过每日 DeepSeek 审查次数上限。", 2)
-    budget = float(limits.get("extra_budget_usd", 0))
+    budget = _budget(limits)
     if usage["spent_usd"] + EST_COST_PER_CALL_USD > budget:
         r.die("拒绝：DeepSeek 预算不足。", 2)
     usage["calls"] += 1
@@ -154,11 +166,12 @@ def _reserve_usage(state: dict, limits: dict) -> dict:
 def _resolve_output(root: Path, raw: str) -> Path:
     out = Path(raw).expanduser()
     if not out.is_absolute():
-        out = (root / out).resolve()
+        out = root / out
+    resolved = out.resolve()
     allowed = (root / "tmp").resolve()
-    if out != allowed and allowed not in out.parents:
+    if resolved != allowed and allowed not in resolved.parents:
         r.die("拒绝：输出路径必须在 tmp/ 下。", 2)
-    return out
+    return resolved
 
 
 def cmd_run(argv: list[str]) -> int:
@@ -175,6 +188,9 @@ def cmd_run(argv: list[str]) -> int:
     if args.timeout <= 0 or args.timeout > MAX_TIMEOUT:
         r.die("拒绝：--timeout 必须在 (0, 120]。", 2)
 
+    root = r.ROOT
+    out = _resolve_output(root, args.output)
+
     limits = load_limits()
     _check_limits(limits)
     cfg = ai_config()
@@ -182,7 +198,8 @@ def cmd_run(argv: list[str]) -> int:
         r.die("拒绝：缺少 AI_* 环境变量。", 2)
     _validate_endpoint(cfg)
 
-    root = r.ROOT
+    diff, truncated = filtered_diff_text(root)
+    _scan_or_die(diff, "diff")
 
     def _reserve_editor(s, rev):
         s = dict(s)
@@ -191,14 +208,11 @@ def cmd_run(argv: list[str]) -> int:
 
     rnd_state.mutate(root, _reserve_editor)
 
-    diff, truncated = filtered_diff_text(root)
-    _scan_diff(diff)
     prompt = (
         f"任务 {args.task}。只根据 diff 回复 JSON："
         '{"conclusion":"approved|changes_requested|rejected","notes":"..."}。\n\n'
         + diff
     )
-
     url = cfg["AI_API_BASE_URL"].rstrip("/") + "/chat/completions"
     body = json.dumps({
         "model": cfg["AI_MODEL"],
@@ -221,14 +235,15 @@ def cmd_run(argv: list[str]) -> int:
         r.die("拒绝：DeepSeek 网络错误。", 2)
     except TimeoutError:
         r.die("拒绝：DeepSeek 调用超时。", 2)
-    except (ValueError, json.JSONDecodeError, KeyError, TypeError):
+    except (ValueError, json.JSONDecodeError, KeyError, TypeError, OSError):
         r.die("拒绝：DeepSeek 返回格式无效。", 2)
 
     if truncated and parsed.get("conclusion") == "approved":
         parsed["conclusion"] = "changes_requested"
         parsed["notes"] = "diff 已截断，不得 approved。" + str(parsed.get("notes", ""))
 
-    notes = _desensitize(str(parsed.get("notes", "")))
+    notes = str(parsed.get("notes", "")).replace(cfg["AI_API_KEY"], "[redacted]")
+    _scan_or_die(notes, "审查输出")
     record = {
         "format": "ai-media-studio-review/1",
         "task": args.task,
@@ -243,12 +258,8 @@ def cmd_run(argv: list[str]) -> int:
         "disclaimer": "DeepSeek 辅助；须 import 校验。",
     }
 
-    out = _resolve_output(root, args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     r.write_json(out, record)
-    local_snap = root / "docs" / "rnd" / "REVIEW_SNAPSHOT.json"
-    r.write_json(local_snap, record)
-
     rnd_state.mutate(root, lambda s, _rev: (s, record))
     print(f"written: {out}")
     return 0
@@ -263,6 +274,8 @@ def main(argv: list[str]) -> int:
         if exc.code not in (0, 2):
             r.die("拒绝：DeepSeek 审查异常。", 2)
         raise
+    except Exception:
+        r.die("拒绝：DeepSeek 审查异常。", 2)
 
 
 if __name__ == "__main__":

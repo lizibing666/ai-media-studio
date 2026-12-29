@@ -36,6 +36,11 @@ class RepoCase(unittest.TestCase):
             self.env.pop(key, None)
         self.git("init", "-q", "-b", "main")
         self.commit("init")
+        self.bare = base / "origin.git"
+        subprocess.run(["git", "clone", "-q", "--bare", str(self.repo), str(self.bare)], check=True, env=self.env)
+        self.git("remote", "add", "origin", str(self.bare))
+        import rnd_state
+        rnd_state.init_bare_remote_for_tests(self.bare)
         self.git("switch", "-q", "-c", "feat/work")
 
     def tearDown(self):
