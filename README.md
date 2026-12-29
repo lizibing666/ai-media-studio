@@ -30,7 +30,9 @@
 - `storage/`：本地项目、音频、视频、封面和素材，内容不进入 Git
 - `infrastructure/docker`：以后放置 Dockerfile 与 Compose 补充文件
 - `docs`：项目说明、架构、计划和数据设计
-- `scripts`：以后放置开发脚本
+- `scripts/rnd`：研发状态、检查、审查打包、worktree 和暂停恢复脚本
+- `docs/rnd`：研发状态、任务、问题、决策、交付和控制开关
+- `.cursor`：项目 Rules、研发 Agent、Skills、Commands 和 Hooks
 
 `docker-compose.yml` 在仓库根目录，声明本机 PostgreSQL 16.16 和 n8n 3.6.5。业务表通过 Alembic 迁移创建。
 
@@ -68,3 +70,5 @@ cp .env.example .env
 - [技术架构](docs/TECHNICAL_ARCHITECTURE.md)
 - [开发计划](docs/DEVELOPMENT_PLAN.md)
 - [数据设计](docs/DATABASE_DESIGN.md)
+- [研发体系](docs/architecture/AI_RND_SYSTEM.md)
+- [自动研发控制](docs/rnd/CONTROL.md)

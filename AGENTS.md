@@ -1,0 +1,37 @@
+# AI Media Studio Agent 说明
+
+本仓库的内容生产职责仍在 `agents/`，那里不是编排框架。日常研发角色在 `.cursor/agents/`。
+
+## 每次开始
+
+1. 读 `docs/rnd/CONTROL.md`。`paused` 时不选新任务。
+2. 读 `docs/rnd/TASK_LEDGER.md`、`docs/rnd/STATUS.md` 和 `.cursor/rules/`。
+3. 先运行 `scripts/rnd/pack-review-zip.sh` 的准备命令，确认审查包流程可用。
+4. 不读取 `.env`。
+
+## 闭环
+
+读取状态 → 选择任务 → 拆解 → 开发 → 测试 → 修复 → 独立审查 → 整改 → 再审查 → 创建或更新 PR → 更新台账 → 选择下一任务。
+
+普通已授权任务完成后继续推进。需要产品授权、架构变更、正式库迁移、付费调用或发布时暂停。
+
+## 角色
+
+- 项目经理：`.cursor/agents/project-manager.md`
+- 前端：`.cursor/agents/frontend.md`
+- 后端：`.cursor/agents/backend.md`
+- 测试：`.cursor/agents/test-engineer.md`
+- 代码审查：`.cursor/agents/code-reviewer.md`
+- 独立审查：`.cursor/agents/independent-reviewer.md`
+
+开发者不能自行充当独立审查者。
+
+## 常用命令
+
+```bash
+scripts/rnd/status.sh
+scripts/rnd/run-checks.sh --all
+scripts/rnd/pack-review-zip.sh
+scripts/rnd/set-control.sh pause "原因"
+scripts/rnd/set-control.sh resume "原因"
+```

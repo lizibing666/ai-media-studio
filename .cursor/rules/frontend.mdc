@@ -1,0 +1,13 @@
+---
+description: Vue 3 前端实现与测试约定
+globs: apps/web/**/*.{vue,ts,tsx,css}
+alwaysApply: false
+---
+
+# 前端
+
+- 使用现有 Vue 3、TypeScript、Vite 和 Vitest，不引入新的前端框架。
+- 页面数据来自真实接口。不要把 `mockStudio` 重新接到已注册路由。
+- 改动页面后运行 `apps/web` 的 `npm test` 和 `npm run build`。
+- 用户可见流程需要浏览器核验时，同时检查相关路由的空状态和错误状态。
+- 生产任务 `ready`、配音完成和本地测试桩成功都不是成片成功。

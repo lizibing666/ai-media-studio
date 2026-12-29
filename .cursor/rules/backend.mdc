@@ -1,0 +1,14 @@
+---
+description: FastAPI 后端实现与测试约定
+globs: apps/api/**/*.py
+alwaysApply: false
+---
+
+# 后端
+
+- 解释器使用 Python 3.12。macOS 固定 `/opt/homebrew/bin/python3.12`。测试必须走 `apps/api/.venv`，不要用 `/usr/bin/python`。
+- 业务代码不直接依赖供应商 SDK。文本、图片、语音继续走各自适配层。
+- 测试数据库由 `apps/api/tests/conftest.py` 启动一次性 PostgreSQL，禁止连接工作室 `5432` 库。
+- 未配置供应商时返回 503，不用占位图、静音文件或假成功冒充生成结果。
+- 不在日志、响应或仓库中写入 API 密钥。
+- 新迁移必须可回滚。正式库迁移必须等待项目所有者批准。
