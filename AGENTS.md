@@ -47,6 +47,7 @@ scripts/rnd/bootstrap-from-git.sh
 scripts/rnd/rnd-state.sh show
 scripts/rnd/invoke-ai-review.sh validate
 scripts/rnd/ledger.sh --help
+scripts/rnd/set-control.sh init-paused --owner-authorization "所有者授权说明"
 scripts/rnd/set-control.sh pause "原因"
 scripts/rnd/set-control.sh resume --owner-authorization "所有者授权说明"
 ```

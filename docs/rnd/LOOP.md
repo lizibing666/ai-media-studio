@@ -2,7 +2,7 @@
 
 修订：2026-12-29。本文是闭环顺序的唯一依据。其他说明只引用本文。
 
-权威控制开关、任务状态和授权在 `origin/rnd-state` 的 `state.json`。`docs/rnd/CONTROL.md` 只保留说明。`docs/rnd/TASK_LEDGER.md` 是说明和镜像，调度与合并结清以共享状态为准。共享分支不存在时，开关视为 `paused`。首次创建只能由带所有者授权说明的 `set-control.sh resume` 触发，创建后的初始模式是 `running`。其他写入在分支不存在时拒绝。
+权威控制开关、任务状态和授权在 `origin/rnd-state` 的 `state.json`。`docs/rnd/CONTROL.md` 只保留说明。`docs/rnd/TASK_LEDGER.md` 是说明和镜像，调度与合并结清以共享状态为准。共享分支不存在时，开关视为 `paused`。远程首次创建 orphan 分支只能经 `set-control.sh`，且须 `--owner-authorization`：`init-paused` 创建后为 `paused`；`resume` 在分支不存在时创建后为 `running`，是把开关设为 `running` 的唯一路径。`pause` 在分支不存在时不创建。其他写入在分支不存在时拒绝。
 
 `paused` 时：`dispatch.sh once`、`progress.sh update`、`next-task.sh`、`pr-pipeline.sh create-or-update`、`merge-if-ready` 一律拒绝，且不写共享状态。`record-review.sh export` 与 `import` 在 `paused` 时允许，便于审查收尾，但共享分支必须已经存在。
 
@@ -13,7 +13,7 @@
 1. **读状态。** `scripts/rnd/status.sh`；`scripts/rnd/bootstrap-from-git.sh`（只读 `rnd-state.sh show` 与 `progress.sh boot`）。任务状态和授权以 `origin/rnd-state` 为准；`docs/rnd/TASK_LEDGER.md` 是镜像。共享状态不可读时 `status.sh` 报错退出。开关不是 `running` 时停止自动推进。`progress.sh boot` 在 `blocked` 时退出码非 0。
 2. **选任务。** `scripts/rnd/dispatch.sh once`。它读取共享状态：有可续跑活动任务则返回要检出的分支和下一步。否则先结清已合并 PR 并清空对应活动任务，这一步不消耗任务名额。然后再检查日上限。`max_tasks_per_day` 为 1，计入指纹，未经所有者重新授权不得改动。达到上限时返回 `deferred`，下一项保留到次日，不算失败。无任务时退出，下一次触发继续。并用共享任务编号查重 Open PR。`gh` 失败则拒绝。暂停时退出码 3。
 3. **打包准备。** `scripts/rnd/pack-review-zip.sh --prepare --task <编号>`。
-4. **建分支。** 在 `main` 已包含研发脚本的前提下：`git fetch origin main && git switch -c feat/<名称> origin/main`，或 `scripts/rnd/worktree-add.sh`。当前 `main` 缺少这些脚本，是因为 PR #8 尚未合并，不作为本闭环的阻断。续跑时按 dispatch 给出的 `checkout` 检出已有分支。
+4. **建分支。** `git fetch origin main && git switch -c feat/<名称> origin/main`，或 `scripts/rnd/worktree-add.sh`。续跑时按 dispatch 给出的 `checkout` 检出已有分支。
 5. **开工。** `scripts/rnd/ledger.sh task-status <编号> 进行中`；`scripts/rnd/progress.sh update --task <编号> --phase develop`。
 6. **提交。** 提交本任务的代码和流程文档。
 7. **检查。** `scripts/rnd/run-checks.sh --all`。失败则回到第 6 步。`latest.json` 必须包含 `run_id`、逐项结果、每份日志的 SHA256，且 `simulated` 为布尔 `false`。闸门、`delivery-report` 和审查打包都要求对应日志文件存在且哈希一致。缺少字段或类型不对则拒绝。`latest.json` 必须绑定当前 HEAD、分支和指纹。本地文件无法抵抗恶意伪造，这是流程约束。
@@ -45,6 +45,8 @@
 - 共享状态：只更新 orphan 分支 `rnd-state`，普通 push，冲突则重新读取并重新应用。禁止 force push。
 - 禁止把其他分支合并进 `main`、禁止 `git rebase`、禁止 force push。
 
-## 恢复 running
+## 共享分支首次创建与恢复 running
 
-`scripts/rnd/set-control.sh resume --owner-authorization "<说明>"` 只要求有效的所有者授权说明，不依赖已有进行中任务。共享分支不存在时，只有这次 resume 可以创建它，并把开关设为 `running`。
+`scripts/rnd/set-control.sh init-paused --owner-authorization "<说明>"` 仅在 `origin/rnd-state` 不存在时创建孤儿分支，初始 `paused`。授权说明由调用方自报。
+
+`scripts/rnd/set-control.sh resume --owner-authorization "<说明>"` 要求有效授权说明，不依赖已有进行中任务。共享分支不存在时 resume 会创建它并设为 `running`；分支已存在时只改为 `running`。除 resume 外，没有其他路径会把 `control.mode` 写成 `running`。

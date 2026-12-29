@@ -143,7 +143,11 @@ def mutate(root: Path, editor, *, allow_create: bool = False) -> dict:
             parent = _git(root, "rev-parse", f"refs/remotes/origin/{BRANCH}").stdout.strip()
         else:
             if not allow_create:
-                r.die("拒绝：origin/rnd-state 尚未初始化。只能由带所有者授权说明的 resume 创建。", 2)
+                r.die(
+                    "拒绝：origin/rnd-state 尚未初始化。"
+                    "只能由带所有者授权说明的 init-paused（paused）或 resume（running）创建。",
+                    2,
+                )
             base = empty_state()
             parent = None
         review = base.get("review")

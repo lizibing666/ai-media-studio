@@ -20,7 +20,7 @@
 | 台账 | `docs/rnd/` | 状态、任务、问题、决策、交付、控制开关、worktree 规则 |
 | Worktree | `.cursor/worktrees.json` | 隔离安装依赖，不复制 `.env` |
 | Cloud 环境 | `.cursor/environment.json` | 仅 `install`：`scripts/rnd/cloud-bootstrap.sh`，见 `docs/rnd/CLOUD_AGENT.md` |
-| 共享调度状态 | orphan 分支 `rnd-state` | 开关、任务状态与授权、活动任务、租约、重试、日计数、审查结论；普通推送，禁止 force push |
+| 共享调度状态 | orphan 分支 `rnd-state` | 开关、任务状态与授权、活动任务、租约、重试、日计数、审查结论；普通推送，禁止 force push。远程首次创建：`set-control.sh init-paused`（`paused`）或 `resume`（`running`），均需所有者授权说明 |
 | CI | `.github/workflows/rnd-checks.yml` | rnd、backend、frontend 三个检查任务 |
 | 运行产物 | `tmp/rnd-logs/`、`tmp/rnd-state/`、`tmp/review-packages/` | 检查日志、审查记录和审查包，不进入 Git |
 
