@@ -25,6 +25,8 @@ Mac 关机后，自主研发在 **Cursor Cloud Agents** 上继续。仓库用 `.
 
 任务说明镜像在 Git 中的 `docs/rnd/TASK_LEDGER.md`。权威控制开关、任务状态与授权、活动任务、租约和审查结论在 orphan 分支 `rnd-state`（只含 `state.json`），由脚本普通推送更新。远程分支尚不存在时读取合成为 `paused`；`set-control.sh init-paused` 可在授权下创建并保持 `paused`，`resume` 是设为 `running` 的路径。`tmp/rnd-state/`、`tmp/rnd-logs/` 在 Agent 重启后可能为空，开工前运行 `scripts/rnd/bootstrap-from-git.sh`。细则见 `docs/rnd/CLOUD_AGENT.md` 与 `docs/rnd/LOOP.md`。
 
+云端独立审查默认走 Cursor 独立审查 Agent，流程见 `docs/rnd/CODEX_REVIEW.md` 与 `docs/rnd/LOOP.md`。开发 Agent 与审查 Agent 必须分离；审查 Agent 使用独立上下文，自行核对仓库、指纹和日志，不能只复述开发结论。审查不通过时由开发整改，再由独立审查复审。Codex 与 DeepSeek 审查调用当前暂停：`invoke-ai-review.sh` 保持默认关闭，不作为本阶段审查路径。受控 Resume 真实运行测试方案见 `docs/rnd/RESUME_TEST_PLAN.md`，方案尚未执行。总控 Automation 的触发器、权限、仓库和 Prompt 核对见 `docs/rnd/AUTOMATIONS.md`；草稿未启用。
+
 ## 组件
 
 ```text

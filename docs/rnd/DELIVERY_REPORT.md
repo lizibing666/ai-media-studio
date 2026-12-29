@@ -33,9 +33,19 @@
 - CI：`rnd` / `frontend` / `backend` 三项 SUCCESS
 - 独立审查：**approved**。审查者 `bc-92914332-c8d5-5a7b-95f1-6bcc99ffe40d`。Cursor 独立审查，不是 DeepSeek Codex
 - `scripts/rnd/pr-pipeline.sh merge-if-ready --task RND-VERIFY --pr 11`：退出码 2，`拒绝：CONTROL 为 paused，禁止合并。`
-- PR #11 未合并
+- 当时记录为 PR #11 未合并。其后 PR #11 已按所有者指示合入 `main`，合并提交 `0c3a5423f7a544f674578a04c18475cb5af8c40a`。这不是 paused 下的自动合并闸门通过
 - `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`，共享 `review` 仍为 `null`
 - 共享状态中 RND-VERIFY 仍为待审查
+
+## 不需要 Resume 的云端基础设施（2026-12-29）
+
+这是开发侧记录，不是独立审查，也不是把 RND-VERIFY 标为已完成。模拟不得写成真实验收通过。
+
+- 独立审查默认路径改为 Cursor 独立审查、整改、复审。开发与审查分离，审查使用独立上下文。Codex 与 DeepSeek 审查调用暂停
+- 修正 `AUTOMATION_COORDINATOR.md`：paused 时 `progress.sh boot` 退出码 3 并 refuse，以 LOOP 与实测为准
+- 新增 `docs/rnd/RESUME_TEST_PLAN.md`。并入尚未合入 `main` 的 PR #12 方案，并补上任务范围、次数上限、停止条件和回滚。方案尚未执行，未 resume
+- 总控 Automation 核对写入 `docs/rnd/AUTOMATIONS.md`。草稿未启用。本环境不能创建、启用或改写 Automation
+- 本轮未改 `origin/rnd-state`，开关保持 paused
 
 ## 已验证（开发自测）
 
@@ -53,7 +63,9 @@
 
 ## 未实现
 
-- DeepSeek Codex 审查及其自动通道
+- Codex 与 DeepSeek 审查及其自动通道（本阶段暂停调用）
+- 受控 Resume 真实运行
+- 总控 Automation 创建与启用
 - 改写或关闭 Cursor Automations
 - 身份密码学证明、自动创建 PR、非 Shell 工具拦截
 - 跨 checkout 的统一暂停

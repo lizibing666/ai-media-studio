@@ -5,7 +5,8 @@
 ## 当前基线
 
 - 默认分支：`main`
-- 最新已核对的 `main` 提交：`a940fe808a8841c124e83fbe1f57126ab0835c13`（`origin/main`，合并 PR #10，2026-12-29）
+- 最新已核对的 `main` 提交：`0c3a5423f7a544f674578a04c18475cb5af8c40a`（`origin/main`，合并 PR #11，2026-12-29）
+- 未合并 PR **#12**：https://github.com/lizibing666/ai-media-studio/pull/12 ，分支 `cursor/paused-merge-ledger-87b9`，HEAD `12a2ff0f17f525daea3416ba75e9c9a8acac115f`。尚未合入 `main`
 - 历史 PR #7（`cursor/ai-rnd-system-6744`）：任务 **RND-01** 已完成
 - PR **#8**（`cursor/rnd-system-verify-6744`）：已合入 `main`（云端闸门、`rnd-state` 共享状态、DeepSeek 桩等）
 - PR **#9**（`cursor/rnd-state-paused-init-6744`）：已合入 `main`（`init-paused` 入口）
@@ -19,7 +20,7 @@
 
 ## 研发体系
 
-首轮体系在 PR #7 上经 Cursor 独立审查；PR #8 的云端可执行性整改、PR #9 的 `init-paused` 与 PR #10 的 paused 台账已合入 `main`。真实 `origin/rnd-state` 已按 `paused` 初始化。**不宣布连续自动研发已上线**：共享开关保持 `paused`，产品研发未启动，恢复研发仍需所有者单独授权。PR **#11** 的 paused / fail-closed 台账已获 Cursor 独立审查 **approved**，但 PR 未合并，共享状态中 **RND-VERIFY** 仍为待审查，也不把该任务标为已完成。
+首轮体系在 PR #7 上经 Cursor 独立审查；PR #8 的云端可执行性整改、PR #9 的 `init-paused`、PR #10 的 paused 台账与 PR #11 的 paused / fail-closed 台账已合入 `main`。真实 `origin/rnd-state` 已按 `paused` 初始化。**不宣布连续自动研发已上线**：共享开关保持 `paused`，产品研发未启动，恢复研发仍需所有者单独授权。共享状态中 **RND-VERIFY** 仍为待审查，也不把该任务标为已完成。本轮把独立审查默认路径改为 Cursor 独立审查，并暂停 Codex 与 DeepSeek 审查调用。受控 Resume 方案见 `docs/rnd/RESUME_TEST_PLAN.md`，尚未执行。总控 Automation 草稿未启用。
 
 ## 控制
 
@@ -137,6 +138,18 @@
 | `origin/rnd-state` | 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`；`control.mode` 仍为 `paused`；`review` 仍为 `null`；RND-VERIFY 仍为待审查 |
 
 CI 通过和独立审查 approved 都不表示可以合并。本轮未 resume，未改 `rnd-state`，未 import 审查结论，未改 LIMITS，未启用 Automation，未启动产品开发。
+
+### 7. 不需要 Resume 的云端基础设施（2026-12-29 17:59 Asia/Shanghai）
+
+这是开发侧记录，不是独立审查，也不是真实验收通过。
+
+- 分支：`cursor/cursor-review-loop-87b9`，基于 `origin/main` `0c3a5423f7a544f674578a04c18475cb5af8c40a`
+- 实测：`progress.sh boot` 在 paused 时退出码 3，`action: refuse`。`dispatch.sh once` 退出码 3。`origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`paused`
+- 独立审查流程改为 Cursor 独立审查、整改、复审。Codex 与 DeepSeek 审查调用暂停
+- `docs/rnd/AUTOMATION_COORDINATOR.md` 已按 LOOP 与实测改正 paused 时 boot 的写法
+- 受控 Resume 方案写入 `docs/rnd/RESUME_TEST_PLAN.md`。已并入 PR #12 方案内容，并写明 PR #12 尚未合入 `main`。方案尚未执行
+- 总控 Automation 核对见 `docs/rnd/AUTOMATIONS.md`。草稿未启用。本环境只能读已有 Automation 元数据
+- 模拟结果不得写成真实验收通过。RND-VERIFY 仍为待审查
 
 <!-- rnd:auto:begin -->
 ## 自动刷新状态

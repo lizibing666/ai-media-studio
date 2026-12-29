@@ -2,10 +2,12 @@
 
 修订：2026-12-29。本文面向一个独立的总控 Automation，不是只读的「项目进度管家」。新建前须所有者确认（见 `docs/rnd/AUTOMATIONS.md`、D-06）。流程只引用 `docs/rnd/LOOP.md`。
 
+**草稿未启用。** 本环境不能创建、启用或改写 Automation。当前没有总控 Automation ID。
+
 ## 触发建议
 
 - PR 合并到 `main`，或低频定时（例如工作日每 8 小时）。
-- `paused` 时只读：可 `status.sh`、`rnd-state.sh show`、`progress.sh boot`。不得 `dispatch`、不得 `merge-if-ready --execute`、不得开新产品任务、不得写共享状态。
+- `paused` 时只读：可 `status.sh`、`rnd-state.sh show`。`progress.sh boot` 在 `paused` 时退出码 3，`action` 为 `refuse`，不是只读成功。见到 refuse 或退出码非 0 必须停止本轮。不得 `dispatch`、不得 `merge-if-ready --execute`、不得开新产品任务、不得写共享状态。
 
 ## 提示词
 
@@ -15,7 +17,7 @@
 身份：优先设置 RND_AGENT_ID。未设置时使用 Cloud Agent 会话标识 CURSOR_CONVERSATION_ID。两者都不存在则停止调度，不要使用共享默认身份。
 
 1. Linux：scripts/rnd/cloud-bootstrap.sh；然后 bootstrap-from-git.sh 与 progress.sh boot。
-2. 若 boot 为 refuse/blocked：停止本轮。blocked 时 boot 退出码非 0。不要 dispatch、不要合并、不要写 rnd-state。
+2. 若开关为 paused，或 boot 为 refuse/blocked：停止本轮。paused 时 boot 退出码 3，action 为 refuse。blocked 时 boot 退出码非 0。不要把 paused 下的 boot 当成只读成功。不要 dispatch、不要合并、不要写 rnd-state。
 3. 若开关为 running：scripts/rnd/dispatch.sh once。
    - action=resume：按返回的 checkout 检出并推送功能分支，再按 LOOP 阶段映射继续。
    - action=next：按 LOOP 从第 3 步开始，为返回的任务新建并推送功能分支。
@@ -26,8 +28,8 @@
    scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号>
    （dry-run）。仅当退出码 0 时，把输出的 expected_head_sha 交给平台合并工具，并把合并绑定到该 SHA。脚本无法强制平台工具完成这次绑定。
    CI 等待用平台订阅，或对 monitor-ci 做有上限的轮询（退出码 3 表示 pending）。
-6. 独立审查：另一个 Cloud Agent。export/import 在 paused 时允许，但共享分支必须已存在。
-7. 禁止读 .env、禁止未开启预算时的真实 DeepSeek、禁止改产品业务、禁止派生未授权的 Cloud Agent。
+6. 独立审查：另一个 Cloud Agent，独立上下文，不能只复述开发结论。流程见 docs/rnd/CODEX_REVIEW.md。不通过则开发整改后再独立复审。Codex 与 DeepSeek 审查调用暂停。export/import 在 paused 时允许，但共享分支必须已存在。
+7. 禁止读密钥文件、禁止未开启预算时的真实 DeepSeek 或 Codex 审查、禁止改产品业务、禁止派生未授权的 Cloud Agent。
 ```
 
 ## 与进度管家的区别
@@ -35,4 +37,4 @@
 | 角色 | 职责 |
 | --- | --- |
 | 项目进度管家（只读） | 读台账、汇报状态，不合并、不 dispatch |
-| 本总控 | 在 `running` 时调度、续跑；合并前先 dry-run 闸门 |
+| 本总控 | 在 `running` 时调度、续跑；合并前先 dry-run 闸门。当前草稿未启用 |
