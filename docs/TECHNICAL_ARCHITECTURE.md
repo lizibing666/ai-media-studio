@@ -23,7 +23,7 @@ Mac 关机后，自主研发在 **Cursor Cloud Agents** 上继续。仓库用 `.
 
 后端 pytest **必须**经 `scripts/rnd/run-checks.sh --backend` 或 `scripts/rnd/with-isolated-test-db.sh`：脚本在随机本机高端口拉起一次性 `postgres:16.16-alpine3.25` 容器，执行 `alembic upgrade head` 与 `app.cli.init_workspace`，再跑测试，退出时删除容器。不在 `install` 里启动长期数据库。
 
-任务说明镜像在 Git 中的 `docs/rnd/TASK_LEDGER.md`。权威控制开关、任务状态与授权、活动任务、租约和审查结论在 orphan 分支 `rnd-state`（只含 `state.json`），由脚本普通推送更新。`tmp/rnd-state/`、`tmp/rnd-logs/` 在 Agent 重启后可能为空，开工前运行 `scripts/rnd/bootstrap-from-git.sh`。细则见 `docs/rnd/CLOUD_AGENT.md` 与 `docs/rnd/LOOP.md`。
+任务说明镜像在 Git 中的 `docs/rnd/TASK_LEDGER.md`。权威控制开关、任务状态与授权、活动任务、租约和审查结论在 orphan 分支 `rnd-state`（只含 `state.json`），由脚本普通推送更新。远程分支尚不存在时读取合成为 `paused`；`set-control.sh init-paused` 可在授权下创建并保持 `paused`，`resume` 是设为 `running` 的路径。`tmp/rnd-state/`、`tmp/rnd-logs/` 在 Agent 重启后可能为空，开工前运行 `scripts/rnd/bootstrap-from-git.sh`。细则见 `docs/rnd/CLOUD_AGENT.md` 与 `docs/rnd/LOOP.md`。
 
 ## 组件
 

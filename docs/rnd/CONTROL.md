@@ -1,8 +1,23 @@
 # 自动研发控制开关
 
-本文件只保留说明。权威开关在共享分支 `origin/rnd-state` 的 `state.json`，由 `scripts/rnd/set-control.sh` 读写。共享分支尚不存在时，脚本把开关视为 `paused`。首次创建只能由带所有者授权说明的 `resume` 触发，创建后的初始模式是恢复后的 `running`。
+本文件只保留说明。权威开关在共享分支 `origin/rnd-state` 的 `state.json`，由 `scripts/rnd/set-control.sh` 读写。共享分支尚不存在时，脚本把开关视为 `paused`。
 
-默认暂停。本研发体系变更尚未获得项目所有者合并；下一产品批次也需要单独授权。
+首次在 GitHub 创建 orphan 分支 `rnd-state` 只能经脚本，且必须带有效 `--owner-authorization`（说明由调用方自报，脚本无法验证真人身份）：
+
+- `init-paused`：仅在远程分支尚不存在时创建，写入 `control.mode: paused`，并从 `docs/rnd/TASK_LEDGER.md` 镜像任务说明。
+- `resume`：分支不存在时也可创建，但写入 `control.mode: running`；分支已存在时只把开关改为 `running`。
+
+`pause` 在分支不存在时不创建共享分支。其他写入在分支不存在时拒绝。
+
+默认暂停。产品研发批次仍需单独授权。截至文档修订时，真实 `origin/rnd-state` 可能尚未创建；创建与否以 `git ls-remote --heads origin rnd-state` 为准，不要仅凭本文件推断已上线。
+
+## 首次初始化（paused）
+
+```bash
+scripts/rnd/set-control.sh init-paused --owner-authorization "项目所有者、时间和授权范围"
+```
+
+分支已存在时拒绝，不得改写现有状态。不得在 `init-paused` 之后未经审查就把共享状态写成已验收完成。
 
 ## 暂停
 

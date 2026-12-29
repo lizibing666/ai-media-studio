@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Pause or resume. Usage: set-control.sh pause [reason] | resume --owner-authorization <text> [reason]
+# Control shared rnd-state. Usage:
+#   set-control.sh init-paused --owner-authorization <text> [reason]
+#   set-control.sh pause [reason]
+#   set-control.sh resume --owner-authorization <text> [reason]
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/rnd/common.sh

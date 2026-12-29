@@ -85,7 +85,11 @@ def _require_shared() -> dict:
     import rnd_state  # noqa: E402
 
     if not rnd_state.fetch(r.ROOT):
-        r.die("拒绝：origin/rnd-state 尚未初始化。请先 set-control.sh resume。", 2)
+        r.die(
+            "拒绝：origin/rnd-state 尚未初始化。"
+            "请先 set-control.sh init-paused 或 resume（均需 --owner-authorization）。",
+            2,
+        )
     return rnd_state.load_state(r.ROOT)
 
 
@@ -339,15 +343,38 @@ def select_next(args) -> int:
 
 def control(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="scripts/rnd/set-control.sh")
-    parser.add_argument("action", choices=("pause", "resume"))
+    parser.add_argument("action", choices=("pause", "resume", "init-paused"))
     parser.add_argument("reason", nargs="?", default="")
     parser.add_argument("--owner-authorization", default="")
     args = parser.parse_args(argv)
     import rnd_state  # noqa: E402
 
+    reason = " ".join(args.reason.split())
+
+    if args.action == "init-paused":
+        auth = r.authorization(args.owner_authorization)
+        if rnd_state.fetch(r.ROOT):
+            r.die("拒绝：origin/rnd-state 已存在，init-paused 不得改写现有共享状态。", 2)
+
+        def init_editor(state, review):
+            state = dict(state)
+            state["tasks"] = rnd_state.tasks_from_ledger(r.ROOT)
+            state["control"] = {
+                "mode": "paused",
+                "updated": r.now(),
+                "last_reason": reason or auth,
+                "owner_authorization": auth,
+            }
+            return state, review
+
+        rnd_state.mutate(r.ROOT, init_editor, allow_create=True, create_only=True)
+        print("CONTROL mode is now paused")
+        print("已初始化 origin/rnd-state（paused）。")
+        print("授权说明由调用方自报，脚本无法验证真人身份。")
+        return 0
+
     auth = r.authorization(args.owner_authorization) if args.action == "resume" else ""
     mode = "running" if args.action == "resume" else "paused"
-    reason = " ".join(args.reason.split())
 
     if args.action == "pause" and not rnd_state.fetch(r.ROOT):
         print("CONTROL mode is now paused")

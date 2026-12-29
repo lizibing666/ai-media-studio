@@ -31,7 +31,7 @@ scripts/rnd/status.sh
 - `tmp/rnd-logs/latest.json` — 用 `run-checks.sh --all` 重新检查
 - `tmp/review-packages/` — 用 `pack-review-zip.sh` 重新打包
 
-`rnd-state` 是 orphan 分支，只存 `state.json`。不要在 GitHub 上手工创建该分支以外的镜像文件。
+`rnd-state` 是 orphan 分支，只存 `state.json`。远程首次创建须用 `scripts/rnd/set-control.sh init-paused`（保持 `paused`）或 `resume`（`running`），均需 `--owner-authorization`；不要手工 push，也不要创建该分支以外的镜像文件。
 
 ## PR 与 CI
 

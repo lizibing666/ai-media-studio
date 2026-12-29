@@ -129,12 +129,16 @@ def _init_orphan_and_push(root: Path, state: dict) -> None:
         subprocess.run(["rm", "-rf", str(tmp)], check=False)
 
 
-def mutate(root: Path, editor, *, allow_create: bool = False) -> dict:
+def mutate(root: Path, editor, *, allow_create: bool = False, create_only: bool = False) -> dict:
     """Read latest remote state, apply editor, ordinary push; retry on conflict."""
+    if create_only and not allow_create:
+        r.die("拒绝：create_only 需要 allow_create。", 2)
     last_err = ""
     for attempt in range(MAX_PUSH_TRIES):
         exists = fetch(root)
         if exists:
+            if create_only:
+                r.die("拒绝：origin/rnd-state 已存在，init-paused 不得改写现有共享状态。", 2)
             current = _read_state_blob(root)
             base = empty_state()
             base.update(current)
@@ -143,7 +147,11 @@ def mutate(root: Path, editor, *, allow_create: bool = False) -> dict:
             parent = _git(root, "rev-parse", f"refs/remotes/origin/{BRANCH}").stdout.strip()
         else:
             if not allow_create:
-                r.die("拒绝：origin/rnd-state 尚未初始化。只能由带所有者授权说明的 resume 创建。", 2)
+                r.die(
+                    "拒绝：origin/rnd-state 尚未初始化。"
+                    "只能由带所有者授权说明的 init-paused（paused）或 resume（running）创建。",
+                    2,
+                )
             base = empty_state()
             parent = None
         review = base.get("review")
