@@ -17,7 +17,7 @@
 
 这是开发侧在全新 Linux Cloud Agent 环境中的实际命令读回，不是独立审查，也不把 RND-VERIFY 标为已完成。完整命令、退出码和关键输出见 `docs/rnd/STATUS.md`。
 
-- `origin/main`：`a940fe808a8841c124e83fbe1f57126ab0835c13`；`origin/rnd-state`：`44be8a3378cfc5bfea822ccdc35a4afa40896857`；`control.mode`：`paused`
+- 验证当时 `origin/main`：`a940fe808a8841c124e83fbe1f57126ab0835c13`；当前 `origin/main`：`0c3a5423f7a544f674578a04c18475cb5af8c40a`（PR #11 合并后）。`origin/rnd-state`：`44be8a3378cfc5bfea822ccdc35a4afa40896857`；`control.mode`：`paused`
 - `rnd-state.sh show` / `bootstrap-from-git.sh` / `status.sh` 先展示共享状态；`TASK_LEDGER.md` 标明为镜像
 - 设置 `RND_AGENT_ID` 后，`dispatch.sh once` 与 `progress.sh boot` 退出码 3，`action: refuse`；调度前后 `active`、`tasks_started_today`、任务状态未被写成进行中
 - `LIMITS.json` 未改：`extra_budget_usd: 0`，`deepseek_real_calls: false`；`usage.calls` 仍为 0；`invoke-ai-review.sh validate` 因默认关闭退出 2，未执行 `run`
