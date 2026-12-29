@@ -7,6 +7,7 @@
 - 默认分支：`main`
 - 最新已核对的 `main` 提交：`0c3a5423f7a544f674578a04c18475cb5af8c40a`（`origin/main`，合并 PR #11，2026-12-29）
 - 未合并 PR **#12**：https://github.com/lizibing666/ai-media-studio/pull/12 ，分支 `cursor/paused-merge-ledger-87b9`，HEAD `12a2ff0f17f525daea3416ba75e9c9a8acac115f`。尚未合入 `main`
+- 未合并 PR **#13**：https://github.com/lizibing666/ai-media-studio/pull/13 ，分支 `cursor/cursor-review-loop-87b9`。与 PR #12 在 `RESUME_TEST_PLAN.md`、`STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md` 上有后续合并冲突风险
 - 历史 PR #7（`cursor/ai-rnd-system-6744`）：任务 **RND-01** 已完成
 - PR **#8**（`cursor/rnd-system-verify-6744`）：已合入 `main`（云端闸门、`rnd-state` 共享状态、DeepSeek 桩等）
 - PR **#9**（`cursor/rnd-state-paused-init-6744`）：已合入 `main`（`init-paused` 入口）
@@ -151,6 +152,22 @@ CI 通过和独立审查 approved 都不表示可以合并。本轮未 resume，
 - 总控 Automation 核对见 `docs/rnd/AUTOMATIONS.md`。草稿未启用。本环境只能读已有 Automation 元数据
 - 模拟结果不得写成真实验收通过。RND-VERIFY 仍为待审查
 - 检查：`scripts/rnd/run-checks.sh --rnd` 与 `--all` 均为 PASS，`simulated: false`。rnd 88 项通过；backend 543 passed；vitest 111 passed；typecheck 与 build 通过。检查 HEAD `3ecbf80460db487643057f5fa6e71dd0c0d632d1`。这是开发自测，不是独立审查，也不是真实验收通过
+- 开发自测和模拟都不是真实验收通过
+
+### 8. PR #13 独立审查回写（2026-12-29 18:13 Asia/Shanghai）
+
+这是开发侧按独立审查结论回写豁免台账，不是开发者自行宣布通过，也不是复审通过。
+
+- PR：https://github.com/lizibing666/ai-media-studio/pull/13 。未合并
+- 被审 HEAD：`68be2ae86f6b8549baf2a0ce187f18db3dca4220`
+- 指纹：`sha256:3286dc473de6f0c0c85d5c2e3ed490f9e3c6b7e58917ef36cceaa9bffcfb454c`
+- 独立审查：**approved**。审查者 `bc-517aeb96-ab19-55fe-99fa-b1334d13b0c6`。这是 Cursor 独立审查，不是 DeepSeek Codex 审查
+- approved 不表示可以合并、resume 或启用总控
+- 结论未写入 `origin/rnd-state`，共享 `review` 仍为 `null`
+- `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`paused`
+- RND-VERIFY 仍为待审查，未标为已完成
+- 与尚未合并的 PR #12 在 `docs/rnd/RESUME_TEST_PLAN.md`、`docs/rnd/STATUS.md`、`docs/rnd/DELIVERY_REPORT.md`、`docs/rnd/TASK_LEDGER.md` 上有后续合并冲突风险
+- 开发自测和模拟都不是真实验收通过
 
 <!-- rnd:auto:begin -->
 ## 自动刷新状态

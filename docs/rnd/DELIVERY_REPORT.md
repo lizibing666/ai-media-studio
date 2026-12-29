@@ -47,6 +47,22 @@
 - 总控 Automation 核对写入 `docs/rnd/AUTOMATIONS.md`。草稿未启用。本环境不能创建、启用或改写 Automation
 - 本轮未改 `origin/rnd-state`，开关保持 paused
 - 开发自测：`scripts/rnd/run-checks.sh --rnd` PASS（88 tests）；`--all` PASS（rnd 88、backend 543、vitest 111、typecheck、build）。`simulated: false`。不是独立审查，不是真实验收通过
+- 开发自测和模拟都不是真实验收通过
+
+## PR #13 独立审查回写（2026-12-29）
+
+这是开发侧按独立审查结论回写豁免台账，不是开发者自行宣布通过，也不是复审通过，也不把 RND-VERIFY 标为已完成。
+
+- PR：https://github.com/lizibing666/ai-media-studio/pull/13 。未合并
+- 被审 HEAD：`68be2ae86f6b8549baf2a0ce187f18db3dca4220`
+- 指纹：`sha256:3286dc473de6f0c0c85d5c2e3ed490f9e3c6b7e58917ef36cceaa9bffcfb454c`
+- 独立审查：**approved**。审查者 `bc-517aeb96-ab19-55fe-99fa-b1334d13b0c6`。这是 Cursor 独立审查，不是 DeepSeek Codex 审查
+- approved 不表示可以合并、resume 或启用总控
+- 结论未写入 `origin/rnd-state`，共享 `review` 仍为 `null`
+- `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`
+- 共享状态中 RND-VERIFY 仍为待审查
+- 与尚未合并的 PR #12 在 `docs/rnd/RESUME_TEST_PLAN.md`、`docs/rnd/STATUS.md`、`docs/rnd/DELIVERY_REPORT.md`、`docs/rnd/TASK_LEDGER.md` 上有后续合并冲突风险
+- 开发自测和模拟都不是真实验收通过
 
 ## 已验证（开发自测）
 
