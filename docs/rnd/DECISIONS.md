@@ -65,3 +65,7 @@ docs/rnd/STATUS.md、DELIVERY_REPORT.md、TASK_LEDGER.md、ISSUE_LEDGER.md 排�
 ## D-16 后端 pytest 只能经隔离库脚本运行
 
 conftest.py 的夹具是按需的，部分测试使用默认数据库配置。Hook 拒绝直接运行 pytest，CI 通过 scripts/rnd/run-checks.sh --backend 运行。
+
+## D-17 Cursor Cloud environment.json
+
+仓库新增 .cursor/environment.json：baseInstall 装 venv/ffmpeg/docker.io，install 复用 setup-worktree.sh，start 启动 dockerd 并配置 socket。任务状态以 docs/rnd 台账为准，tmp/ 重启后可能为空。

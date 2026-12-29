@@ -31,6 +31,17 @@ scripts/rnd/pack-review-zip.sh --prepare --task <编号>
 - 不要把 Codex 或 DeepSeek 的本地配置文件复制成项目 `.env`。
 - 审查不合并 PR。
 
+## 可选 `AI_*` 辅助脚本
+
+`scripts/rnd/invoke-ai-review.sh` 与产品适配层共用 `AI_PROVIDER`、`AI_API_BASE_URL`、`AI_API_KEY`、`AI_MODEL` 命名约定，但：
+
+- 默认关闭：需 `RND_AI_REVIEW_ENABLED=true`。
+- **不读取** `.env`；密钥只来自进程环境。
+- 无密钥或开关未开时**拒绝退出**，不会伪造审查通过。
+- 不发起真实 HTTP 调用；`RND_AI_REVIEW_ALLOW_NETWORK=1` 也会拒绝并提示使用审查包。
+
+独立审查结论仍以 `record-review.sh export` / `import` 为准。Cursor 审查不能写成 DeepSeek Codex 审查。
+
 ## 未接通
 
 自动把 ZIP 上传给 Codex 或 DeepSeek 的通道尚未实现。项目所有者仍需把审查包交给指定审查者。

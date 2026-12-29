@@ -1,8 +1,8 @@
 # 自动研发控制开关
 
 mode: paused
-updated: 2026-12-29 10:42:49 Asia/Shanghai
-last_reason: 默认暂停，等待本体系独立审查和所有者确认
+updated: 2026-12-29 14:30:21 Asia/Shanghai
+last_reason: 项目所有者要求仅验证研发体系，产品研发暂停
 owner_authorization: none
 
 本文件是自动研发的暂停与恢复开关。Agent 每次启动闭环前必须先读这里。它随分支提交，只对当前 checkout 生效，不会同步到其他 checkout 或 `main`。

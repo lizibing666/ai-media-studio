@@ -58,13 +58,13 @@ DBUSER="ams_rnd"
 DBPASS="ams-rnd-test-only"
 
 cleanup() {
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  rnd_docker rm -f "$NAME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-docker run --rm -d \
+rnd_docker run --rm -d \
   --name "$NAME" \
   -e POSTGRES_USER="$DBUSER" \
   -e POSTGRES_PASSWORD="$DBPASS" \

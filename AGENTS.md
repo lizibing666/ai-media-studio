@@ -42,6 +42,9 @@ scripts/rnd/record-review.sh import <结论文件>
 scripts/rnd/record-review.sh verify
 scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/python -m pytest -q tests/test_assets.py
 scripts/rnd/prepare-pr.sh --task <编号>
+scripts/rnd/pr-pipeline.sh monitor-ci --branch <分支>
+scripts/rnd/bootstrap-from-git.sh
+scripts/rnd/invoke-ai-review.sh --validate-only
 scripts/rnd/ledger.sh --help
 scripts/rnd/set-control.sh pause "原因"
 scripts/rnd/set-control.sh resume --owner-authorization "所有者授权说明"

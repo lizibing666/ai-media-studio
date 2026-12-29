@@ -19,6 +19,7 @@
 | 脚本实现与测试 | `scripts/rnd/lib/`、`scripts/rnd/tests/` | Python 3.12 标准库实现和回归测试 |
 | 台账 | `docs/rnd/` | 状态、任务、问题、决策、交付、控制开关、worktree 规则 |
 | Worktree | `.cursor/worktrees.json` | 隔离安装依赖，不复制 `.env` |
+| Cloud 环境 | `.cursor/environment.json` | Cursor Cloud Build：`setup-worktree.sh` 与 Docker 启动约定，见 `docs/rnd/CLOUD_AGENT.md` |
 | CI | `.github/workflows/rnd-checks.yml` | rnd、backend、frontend 三个检查任务 |
 | 运行产物 | `tmp/rnd-logs/`、`tmp/rnd-state/`、`tmp/review-packages/` | 检查日志、审查记录和审查包，不进入 Git |
 
@@ -51,7 +52,8 @@
 | --- | --- |
 | 已验证 | 研发脚本与 Hook 脚本的回归测试；整改会话中 Shell 和读取 Hook 的实际拦截；审查包过滤和密钥扫描；隔离库检查；worktree 脚本创建和安装 |
 | 仅配置，未在宿主中验证 | `.cursor/agents/`、`.cursor/skills/`、`.cursor/commands/` 的宿主加载；`.cursor/worktrees.json` 由 Agents Window 自动执行；macOS 上的实际运行；`stop` Hook 的执行情况（未配置） |
-| 未实现 | DeepSeek Codex 自动审查通道；改写或关闭 Cursor Automations；身份的密码学证明；自动创建 PR；非 Shell 工具拦截；跨 checkout 的统一暂停开关 |
+| 部分实现 | `pr-pipeline.sh` 可创建/更新 PR、监控 CI、`merge-if-ready` 默认 dry-run；`invoke-ai-review.sh` 仅校验 `AI_*` 环境；`bootstrap-from-git.sh` 重启后读 Git 台账 |
+| 未实现 | 自动上传审查 ZIP 到 DeepSeek/Codex；改写或关闭 Cursor Automations；身份的密码学证明；Agent 自动合并 PR；非 Shell 工具拦截；跨 checkout 的统一暂停开关 |
 
 ## 明确不做
 
