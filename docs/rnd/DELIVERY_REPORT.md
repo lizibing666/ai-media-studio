@@ -46,6 +46,7 @@
 - 新增 `docs/rnd/RESUME_TEST_PLAN.md`。并入尚未合入 `main` 的 PR #12 方案，并补上任务范围、次数上限、停止条件和回滚。方案尚未执行，未 resume
 - 总控 Automation 核对写入 `docs/rnd/AUTOMATIONS.md`。草稿未启用。本环境不能创建、启用或改写 Automation
 - 本轮未改 `origin/rnd-state`，开关保持 paused
+- 开发自测：`scripts/rnd/run-checks.sh --rnd` PASS（88 tests）；`--all` PASS（rnd 88、backend 543、vitest 111、typecheck、build）。`simulated: false`。不是独立审查，不是真实验收通过
 
 ## 已验证（开发自测）
 

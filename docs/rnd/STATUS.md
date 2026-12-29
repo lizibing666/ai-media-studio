@@ -150,6 +150,7 @@ CI 通过和独立审查 approved 都不表示可以合并。本轮未 resume，
 - 受控 Resume 方案写入 `docs/rnd/RESUME_TEST_PLAN.md`。已并入 PR #12 方案内容，并写明 PR #12 尚未合入 `main`。方案尚未执行
 - 总控 Automation 核对见 `docs/rnd/AUTOMATIONS.md`。草稿未启用。本环境只能读已有 Automation 元数据
 - 模拟结果不得写成真实验收通过。RND-VERIFY 仍为待审查
+- 检查：`scripts/rnd/run-checks.sh --rnd` 与 `--all` 均为 PASS，`simulated: false`。rnd 88 项通过；backend 543 passed；vitest 111 passed；typecheck 与 build 通过。检查 HEAD `3ecbf80460db487643057f5fa6e71dd0c0d632d1`。这是开发自测，不是独立审查，也不是真实验收通过
 
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
