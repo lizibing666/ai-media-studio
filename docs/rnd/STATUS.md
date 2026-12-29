@@ -20,3 +20,27 @@
 ## 控制
 
 见 `docs/rnd/CONTROL.md`。当前为 `paused`。
+
+<!-- rnd:auto:begin -->
+## 自动刷新状态
+
+- 刷新时间：2026-12-29 11:02:27 Asia/Shanghai
+- 分支：`cursor/ai-rnd-system-6744`；刷新时 HEAD：`61573a717535fe08d5bee6263ad90a89bdca47c7`
+- 控制开关：`paused`
+- 任务：未开始 1，待审查 1，待授权 8
+- 问题：开放 5，待复审 6，已关闭 2
+- 独立审查：本工作区没有登记独立审查记录。
+
+### 最近一轮检查
+
+- 检查轮次：`20261229-105934-35726`（2026-12-29 11:02:22 Asia/Shanghai）
+- 范围：`all`；结果：**PASS**
+- 检查时 HEAD：`61573a717535fe08d5bee6263ad90a89bdca47c7`
+- 检查时指纹：`sha256:c1f29d8f823a0d3769512c37ae4c6d3869724db160dbf8dea120604552040f42`
+- rnd：PASS Ran 27 tests in 7.120s
+- backend-prereq：PASS ffmpeg and ffprobe found
+- backend：PASS 543 passed, 1 warning in 143.70s (0:02:23)
+- vitest：PASS Tests  111 passed (111)
+- typecheck：PASS
+- build：PASS
+<!-- rnd:auto:end -->
