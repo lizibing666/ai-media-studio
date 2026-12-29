@@ -9,7 +9,9 @@
 
 `pause` 在分支不存在时不创建共享分支。其他写入在分支不存在时拒绝。
 
-默认暂停。产品研发批次仍需单独授权。截至文档修订时，真实 `origin/rnd-state` 可能尚未创建；创建与否以 `git ls-remote --heads origin rnd-state` 为准，不要仅凭本文件推断已上线。
+默认暂停。产品研发批次仍需单独授权。
+
+2026-12-29：PR #9 已合入 `main`（`60684a3f1b55ccb73321696be3fcf7bffc588028`）。随后按所有者授权执行 `init-paused`，真实 `origin/rnd-state` 已创建，状态提交 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 为 `paused`。循环仍暂停，产品研发未启动。权威模式以 `scripts/rnd/rnd-state.sh show` 与 `git ls-remote --heads origin rnd-state` 为准，不要仅凭本文件推断已恢复研发。
 
 ## 首次初始化（paused）
 
