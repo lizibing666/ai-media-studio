@@ -34,6 +34,6 @@ alwaysApply: true
 
 ## 测试与交付
 
-- 后端使用 pytest，前端使用 Vitest。对应应用还不存在时，不声称测试已通过。
+- 后端使用 pytest，前端使用 Vitest。后端 pytest 必须经 `scripts/rnd/run-checks.sh --backend` 或 `scripts/rnd/with-isolated-test-db.sh` 运行。对应应用还不存在时，不声称测试已通过。
 - 架构变更同时改 `docs/TECHNICAL_ARCHITECTURE.md` 与相关文档，避免文档互相冲突。
-- 一个阶段完成即停，等待人工验收，不自动进入下一阶段。
+- 产品阶段验收仍由项目所有者确认。已授权范围内的普通研发任务按 `docs/rnd/` 和 `.cursor/rules/rnd-process.mdc` 继续推进；未授权的下一批次不得自行开工。

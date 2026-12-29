@@ -40,6 +40,7 @@ n8n --> 调用本机 API 或接收工作流结果
 | 媒体存储 | `storage/` | 本地项目与音视频产物。P-02 图片文件写入 `storage/assets/`，经鉴权接口读取，不把该目录挂成公开静态树 |
 | 容器定义 | 根目录 `docker-compose.yml` | PostgreSQL 与 n8n |
 | 镜像定义 | `infrastructure/docker` | 以后的 Dockerfile，当前为空 |
+| 研发配置 | `.cursor/`、`AGENTS.md`、`scripts/rnd/`、`docs/rnd/` | 项目 Rules、研发 Agent、检查脚本和台账。`scripts/rnd/lib/` 是研发脚本共用的 Python 3.12 标准库实现，`scripts/rnd/tests/` 是研发脚本回归测试。不引入新的业务服务、依赖或 Agent 框架。合同见 `docs/architecture/AI_RND_SYSTEM.md` |
 
 ## 数据与接口
 
@@ -115,5 +116,6 @@ P-03 第一批在已通过脚本和拆镜头之后建立最小生产任务。新
 
 - 不修改系统 Python 和系统级软链接
 - 不引入 Redis、Ollama、Celery 或未经确认的 Agent 框架
+- 不把 `.cursor/agents/` 研发角色和 `agents/` 内容生产职责混用
 - 不把真实密钥、音视频和封面放进 Git
 - 不在应用代码不存在时编写假装可用的接口

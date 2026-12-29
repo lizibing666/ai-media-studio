@@ -1,0 +1,5 @@
+{
+  "setup-worktree-unix": [
+    "bash scripts/rnd/setup-worktree.sh"
+  ]
+}

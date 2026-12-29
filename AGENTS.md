@@ -1,0 +1,48 @@
+# AI Media Studio Agent 说明
+
+本仓库的内容生产职责仍在 `agents/`，那里不是编排框架。日常研发角色在 `.cursor/agents/`。
+
+## 每次开始
+
+1. 读 `docs/rnd/CONTROL.md`。`paused` 时不选新任务。
+2. 读 `docs/rnd/TASK_LEDGER.md`、`docs/rnd/STATUS.md` 和 `.cursor/rules/`。
+3. 先运行 `scripts/rnd/pack-review-zip.sh --prepare --task <任务编号>`，确认审查包流程可用并记下打包命令。
+4. 不读取 `.env`。
+
+## 闭环
+
+读取状态 → 选择任务 → 新建功能分支 → 开发 → 提交 → 全量检查 → 回写状态台账 → 推送被审提交并打包 → 独立审查 → 导入结论并回写 → 创建或更新 PR → 为下一任务新建分支。
+
+完整顺序和分支同步方式见 `docs/rnd/LOOP.md`。整改时回到提交和检查步骤后重新送审。
+
+普通已授权任务完成后继续推进。需要产品授权、架构变更、正式库迁移、付费调用或发布时暂停。
+
+提交代码时不要在命令行里引用 `.env` 文件名或供应商域名，仓库 Hook 会把这类引用当作访问而拒绝。
+
+## 角色
+
+- 项目经理：`.cursor/agents/project-manager.md`
+- 前端：`.cursor/agents/frontend.md`
+- 后端：`.cursor/agents/backend.md`
+- 测试：`.cursor/agents/test-engineer.md`
+- 代码审查：`.cursor/agents/code-reviewer.md`
+- 独立审查：`.cursor/agents/independent-reviewer.md`
+
+开发者不能自行充当独立审查者。并行开发遵守 `docs/rnd/WORKTREES.md` 的文件所有权规则。
+
+## 常用命令
+
+```bash
+scripts/rnd/status.sh
+scripts/rnd/next-task.sh
+scripts/rnd/run-checks.sh --all
+scripts/rnd/pack-review-zip.sh --prepare --task <编号>
+scripts/rnd/record-review.sh fingerprint
+scripts/rnd/record-review.sh import <结论文件>
+scripts/rnd/record-review.sh verify
+scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/python -m pytest -q tests/test_assets.py
+scripts/rnd/prepare-pr.sh --task <编号>
+scripts/rnd/ledger.sh --help
+scripts/rnd/set-control.sh pause "原因"
+scripts/rnd/set-control.sh resume --owner-authorization "所有者授权说明"
+```
