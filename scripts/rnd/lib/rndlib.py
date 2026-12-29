@@ -279,7 +279,33 @@ def fingerprint(root: Path = ROOT) -> str:
         else:
             continue
         digest.update(os.fsencode(rel) + b"\0" + mode + b"\0" + hashlib.sha256(content).digest())
+    digest.update(b"task-auth\0" + hashlib.sha256(_task_auth_bind(root)).digest())
     return "sha256:" + digest.hexdigest()
+
+
+def _parse_task_auth_from_ledger_text(text: str) -> bytes:
+    lines = [ln for ln in text.splitlines() if ln.startswith("|")]
+    rows = []
+    for ln in lines[2:]:
+        cells = [c.strip() for c in ln.split("|")[1:-1]]
+        if len(cells) >= 5:
+            rows.append(f"{cells[0]}|{cells[4]}|{cells[3]}")
+    rows.sort()
+    return "\n".join(rows).encode("utf-8")
+
+
+def _task_auth_bind(root: Path) -> bytes:
+    path = root / "docs/rnd/TASK_LEDGER.md"
+    if not path.is_file():
+        return b""
+    return _parse_task_auth_from_ledger_text(path.read_text(encoding="utf-8"))
+
+
+def _task_auth_bind_commit(root: Path, commit: str) -> bytes | None:
+    out = git(root, "show", f"{commit}:docs/rnd/TASK_LEDGER.md", check=False)
+    if not out:
+        return None
+    return _parse_task_auth_from_ledger_text(out.decode("utf-8", errors="replace"))
 
 
 def commit_fingerprint(root: Path, commit: str) -> str | None:
@@ -310,6 +336,9 @@ def commit_fingerprint(root: Path, commit: str) -> str | None:
         if mode == "120000":
             content = b"link:" + content
         digest.update(os.fsencode(rel) + b"\0" + mode.encode() + b"\0" + hashlib.sha256(content).digest())
+    bind = _task_auth_bind_commit(root, commit)
+    if bind is not None:
+        digest.update(b"task-auth\0" + hashlib.sha256(bind).digest())
     return "sha256:" + digest.hexdigest()
 
 

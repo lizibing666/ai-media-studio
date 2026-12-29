@@ -61,6 +61,7 @@ class DeepseekReview(RepoCase):
         return server, port
 
     def env_for_stub(self, port: int):
+        self.env["RND_DEEPSEEK_TEST_INJECT"] = "1"
         self.env["RND_AI_REVIEW_ENABLED"] = "true"
         self.env["AI_PROVIDER"] = "deepseek"
         self.env["AI_API_BASE_URL"] = f"http://127.0.0.1:{port}"
@@ -71,6 +72,11 @@ class DeepseekReview(RepoCase):
         self.run_script("invoke-ai-review.sh", "run", "--task", "T-1", "--developer", "dev", expect=2)
 
     def test_stub_success(self):
+        import rnd_state
+
+        bare = self.tmp.name + "/remote.git"
+        rnd_state.init_bare_remote_for_tests(Path(bare))
+        rnd_state.point_origin_at(self.repo, Path(bare))
         self.limits_allow()
         srv, port = self.start_stub()
         self.env_for_stub(port)
@@ -110,7 +116,14 @@ class DeepseekReview(RepoCase):
             json.dumps({"extra_budget_usd": 1, "max_deepseek_calls_per_day": 0}),
             encoding="utf-8",
         )
-        self.run_script("invoke-ai-review.sh", "run", "--task", "T-1", "--developer", "dev", expect=2)
+        self.env["RND_AI_REVIEW_ENABLED"] = "true"
+        self.env["RND_DEEPSEEK_TEST_INJECT"] = "1"
+        self.env["AI_PROVIDER"] = "deepseek"
+        self.env["AI_API_BASE_URL"] = "http://127.0.0.1:9"
+        self.env["AI_API_" + "KEY"] = "x"
+        self.env["AI_MODEL"] = "deepseek-chat"
+        out = self.run_script("invoke-ai-review.sh", "run", "--task", "T-1", "--developer", "dev", expect=2)
+        self.assertIn("max_deepseek_calls_per_day", out.stderr + out.stdout)
 
 
 if __name__ == "__main__":

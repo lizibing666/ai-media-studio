@@ -63,12 +63,22 @@ def check_identities(developer: str, reviewer: str) -> None:
 
 
 def store(root: Path, record: dict) -> None:
+    import rnd_state  # noqa: E402
+
     state = r.state_dir(root)
     state.mkdir(parents=True, exist_ok=True)
     r.write_json(record_path(root), record)
     snap = root / "docs" / "rnd" / "REVIEW_SNAPSHOT.json"
     if record.get("format") == FORMAT:
         r.write_json(snap, record)
+
+        def editor(shared, _review):
+            return shared, dict(record)
+
+        try:
+            rnd_state.mutate(root, editor)
+        except SystemExit:
+            pass
     with (state / "review-history.jsonl").open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, ensure_ascii=False) + "\n")
 
@@ -190,9 +200,10 @@ def _dirty_outside_ledgers(root: Path) -> bool:
     for line in r.git_text(root, "status", "--porcelain").splitlines():
         if not line.strip():
             continue
-        path = line[3:].split(" -> ")[-1].strip()
-        if path not in r.STATUS_LEDGERS:
-            return True
+        raw = line[3:].strip()
+        for path in (p.strip() for p in raw.split(" -> ")):
+            if path not in r.STATUS_LEDGERS:
+                return True
     return False
 
 

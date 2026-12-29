@@ -1,4 +1,4 @@
-"""DeepSeek-compatible independent review via filtered diff (stub-safe)."""
+"""DeepSeek independent review (stub injectable in tests only)."""
 
 from __future__ import annotations
 
@@ -12,11 +12,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pack  # noqa: E402
+import rnd_state  # noqa: E402
 import rndlib as r  # noqa: E402
 
-USAGE_FILE = "tmp/rnd-state/deepseek-usage.json"
+API_HOST = "https://api.deepseek.com"
 MAX_INPUT_CHARS = 120_000
 MAX_OUTPUT_TOKENS = 2048
+MAX_TIMEOUT = 120.0
+EST_COST_PER_CALL_USD = 0.01
 
 
 def truthy(name: str) -> bool:
@@ -24,100 +27,138 @@ def truthy(name: str) -> bool:
 
 
 def ai_config() -> dict[str, str]:
-    key = "".join(("AI_API_", "KEY"))
-    names = ("AI_PROVIDER", "AI_API_BASE_URL", key, "AI_MODEL")
-    out = {n: os.environ.get(n, "").strip() for n in names}
-    out["AI_API_KEY"] = out.pop(key)
+    key_name = "".join(("AI_API_", "KEY"))
+    out = {
+        "AI_PROVIDER": os.environ.get("AI_PROVIDER", "").strip(),
+        "AI_API_BASE_URL": os.environ.get("AI_API_BASE_URL", "").strip(),
+        "AI_API_KEY": os.environ.get(key_name, "").strip(),
+        "AI_MODEL": os.environ.get("AI_MODEL", "").strip(),
+    }
     return out
 
 
-def load_usage() -> dict:
-    data = r.read_json(Path(USAGE_FILE))
-    if isinstance(data, dict):
-        return data
-    return {"day": "", "calls": 0, "budget_usd": 0}
+def _validate_endpoint(cfg: dict) -> None:
+    if os.environ.get("RND_DEEPSEEK_TEST_INJECT") == "1":
+        base = cfg["AI_API_BASE_URL"]
+        if not base.startswith("http://127.0.0.1:") and not base.startswith("http://localhost:"):
+            r.die("拒绝：测试注入只允许 127.0.0.1 HTTP 桩。", 2)
+        return
+    if cfg["AI_PROVIDER"] != "deepseek":
+        r.die("拒绝：AI_PROVIDER 必须是 deepseek。", 2)
+    if cfg["AI_API_BASE_URL"].rstrip("/") != API_HOST:
+        r.die("拒绝：真实调用仅允许 https://api.deepseek.com。", 2)
 
 
-def save_usage(data: dict) -> None:
-    p = r.ROOT / USAGE_FILE
-    p.parent.mkdir(parents=True, exist_ok=True)
-    r.write_json(p, data)
+def _scan_diff(diff: str) -> None:
+    for _line_no, kind in r.scan_text(diff):
+        if "secret" in kind.lower():
+            r.die("拒绝：diff 内容扫描命中疑似密钥。", 2)
 
 
-def check_budget(limits: dict) -> None:
-    if limits.get("extra_budget_usd", 0) <= 0:
-        r.die("拒绝：预算为 0，不发起 DeepSeek 审查调用。", 2)
-    if not truthy("RND_AI_REVIEW_ENABLED"):
-        r.die("拒绝：RND_AI_REVIEW_ENABLED 未开启。", 2)
-    cfg = ai_config()
-    if not all(cfg.values()):
-        r.die("拒绝：缺少进程环境中的 AI_* 配置。", 2)
-    if limits.get("deepseek_real_calls") and not truthy("RND_AI_REVIEW_ALLOW_NETWORK"):
-        r.die("拒绝：未允许真实网络调用。", 2)
+def _open_url(req: urllib.request.Request, timeout: float):
+    if os.environ.get("RND_DEEPSEEK_TEST_INJECT") == "1":
+        return urllib.request.urlopen(req, timeout=timeout)
+    class NoRedirect(urllib.request.HTTPRedirectHandler):  # noqa: D106
+        def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ARG002
+            return None
+
+    opener = urllib.request.build_opener(NoRedirect)
+    return opener.open(req, timeout=timeout)
 
 
-def filtered_diff_text(root: Path) -> str:
+def filtered_diff_text(root: Path) -> tuple[str, bool]:
     base = pack.base_sha(root)
     head = r.head_sha(root)
     excluded: dict[str, str] = {}
     links = pack.symlink_in_tree(root, [base, head])
     text = pack.filtered_diff(root, [f"{base}...HEAD"], links, excluded).decode("utf-8", errors="replace")
-    if len(text) > MAX_INPUT_CHARS:
+    truncated = len(text) > MAX_INPUT_CHARS
+    if truncated:
         text = text[:MAX_INPUT_CHARS] + "\n... [truncated]"
-    return text
+    return text, truncated
 
 
-def call_chat(base: str, key: str, model: str, prompt: str, timeout: float) -> str:
-    url = base.rstrip("/") + "/chat/completions"
-    body = json.dumps({
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": MAX_OUTPUT_TOKENS,
-        "temperature": 0,
-    }).encode()
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode())
-    return data["choices"][0]["message"]["content"]
+def _desensitize(notes: str) -> str:
+    from hook_policy import SECRET_VAR  # noqa: E402
+
+    out = notes
+    for match in SECRET_VAR.finditer(notes):
+        out = out.replace(match.group(0), "[redacted]")
+    return out
 
 
-def parse_conclusion(text: str) -> dict:
-    text = text.strip()
+def _parse_body(data: object) -> dict:
+    if not isinstance(data, dict):
+        raise ValueError("body")
+    choices = data.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise ValueError("choices")
+    msg = choices[0].get("message") if isinstance(choices[0], dict) else None
+    if not isinstance(msg, dict):
+        raise ValueError("message")
+    content = msg.get("content")
+    if not isinstance(content, str):
+        raise ValueError("content")
+    text = content.strip()
     try:
-        data = json.loads(text)
+        parsed = json.loads(text)
     except json.JSONDecodeError:
-        start = text.find("{")
-        end = text.rfind("}")
+        start, end = text.find("{"), text.rfind("}")
         if start < 0 or end <= start:
             raise
-        data = json.loads(text[start : end + 1])
-    conclusion = data.get("conclusion")
-    if conclusion not in ("approved", "changes_requested", "rejected"):
-        r.die("拒绝：模型返回的结论字段无效。", 2)
-    return data
+        parsed = json.loads(text[start : end + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError("json")
+    concl = parsed.get("conclusion")
+    if not isinstance(concl, str) or concl not in ("approved", "changes_requested", "rejected"):
+        raise ValueError("conclusion")
+    return parsed
 
 
-def build_review_file(task: str, developer: str, reviewer: str, conclusion: str, notes: str) -> dict:
-    root = r.ROOT
-    fp = r.fingerprint(root)
-    return {
-        "format": "ai-media-studio-review/1",
-        "task": task,
-        "developer": developer,
-        "reviewer": reviewer,
-        "conclusion": conclusion,
-        "fingerprint": fp,
-        "head": r.head_sha(root),
-        "notes": notes,
-        "recorded_at": r.now(),
-        "identity": "deepseek-stub-or-api",
-        "disclaimer": "身份由调用方自报；预算为 0 时脚本拒绝。",
-    }
+def _check_limits(limits: dict) -> None:
+    if float(limits.get("extra_budget_usd", 0)) <= 0:
+        r.die("拒绝：extra_budget_usd 为 0。", 2)
+    if not truthy("RND_AI_REVIEW_ENABLED"):
+        r.die("拒绝：RND_AI_REVIEW_ENABLED 未开启。", 2)
+    if not limits.get("deepseek_real_calls") and os.environ.get("RND_DEEPSEEK_TEST_INJECT") != "1":
+        r.die("拒绝：deepseek_real_calls 未开启。", 2)
+    if limits.get("deepseek_real_calls") and not truthy("RND_AI_REVIEW_ALLOW_NETWORK"):
+        if os.environ.get("RND_DEEPSEEK_TEST_INJECT") != "1":
+            r.die("拒绝：未设置 RND_AI_REVIEW_ALLOW_NETWORK。", 2)
+
+
+def _usage_from_state(state: dict) -> dict:
+    usage = state.get("usage") or {}
+    day = r.now()[:10]
+    if usage.get("day") != day:
+        return {"day": day, "calls": 0, "spent_usd": 0.0}
+    return usage
+
+
+def _reserve_usage(state: dict, limits: dict) -> dict:
+    usage = _usage_from_state(state)
+    max_daily = int(limits.get("max_deepseek_calls_per_day", 0))
+    if max_daily <= 0:
+        r.die("拒绝：max_deepseek_calls_per_day 为 0。", 2)
+    if usage["calls"] >= max_daily:
+        r.die("拒绝：超过每日 DeepSeek 审查次数上限。", 2)
+    budget = float(limits.get("extra_budget_usd", 0))
+    if usage["spent_usd"] + EST_COST_PER_CALL_USD > budget:
+        r.die("拒绝：DeepSeek 预算不足。", 2)
+    usage["calls"] += 1
+    usage["spent_usd"] = round(usage["spent_usd"] + EST_COST_PER_CALL_USD, 4)
+    state["usage"] = usage
+    return state
+
+
+def _resolve_output(root: Path, raw: str) -> Path:
+    out = Path(raw).expanduser()
+    if not out.is_absolute():
+        out = (root / out).resolve()
+    allowed = (root / "tmp").resolve()
+    if out != allowed and allowed not in out.parents:
+        r.die("拒绝：输出路径必须在 tmp/ 下。", 2)
+    return out
 
 
 def cmd_run(argv: list[str]) -> int:
@@ -131,63 +172,97 @@ def cmd_run(argv: list[str]) -> int:
     parser.add_argument("--timeout", type=float, default=30.0)
     args = parser.parse_args(argv)
 
-    limits = load_limits()
-    if limits.get("extra_budget_usd", 0) <= 0:
-        r.die("拒绝：extra_budget_usd 为 0。", 2)
-    if not truthy("RND_AI_REVIEW_ENABLED"):
-        r.die("拒绝：默认关闭。", 2)
+    if args.timeout <= 0 or args.timeout > MAX_TIMEOUT:
+        r.die("拒绝：--timeout 必须在 (0, 120]。", 2)
 
+    limits = load_limits()
+    _check_limits(limits)
     cfg = ai_config()
     if not all(cfg.values()):
         r.die("拒绝：缺少 AI_* 环境变量。", 2)
+    _validate_endpoint(cfg)
 
-    usage = load_usage()
-    day = r.now()[:10]
-    if usage.get("day") != day:
-        usage = {"day": day, "calls": 0}
-    max_daily = int(limits.get("max_deepseek_calls_per_day", 3))
-    if usage["calls"] >= max_daily:
-        r.die("拒绝：超过每日 DeepSeek 审查次数上限。", 2)
+    root = r.ROOT
 
-    diff = filtered_diff_text(r.ROOT)
+    def _reserve_editor(s, rev):
+        s = dict(s)
+        _reserve_usage(s, limits)
+        return s, rev
+
+    rnd_state.mutate(root, _reserve_editor)
+
+    diff, truncated = filtered_diff_text(root)
+    _scan_diff(diff)
     prompt = (
-        "你是独立审查者。只根据 diff 回复 JSON："
+        f"任务 {args.task}。只根据 diff 回复 JSON："
         '{"conclusion":"approved|changes_requested|rejected","notes":"..."}。\n\n'
         + diff
     )
 
-    try:
-        content = call_chat(cfg["AI_API_BASE_URL"], cfg["AI_API_KEY"], cfg["AI_MODEL"], prompt, args.timeout)
-    except urllib.error.URLError as exc:
-        r.die(f"拒绝：审查 HTTP 失败：{exc.reason}", 2)
-    except TimeoutError:
-        r.die("拒绝：审查调用超时。", 2)
-
-    try:
-        parsed = parse_conclusion(content)
-    except (json.JSONDecodeError, KeyError, ValueError):
-        r.die("拒绝：模型返回格式无效。", 2)
-    record = build_review_file(
-        args.task,
-        args.developer,
-        args.reviewer,
-        parsed["conclusion"],
-        str(parsed.get("notes", "")),
+    url = cfg["AI_API_BASE_URL"].rstrip("/") + "/chat/completions"
+    body = json.dumps({
+        "model": cfg["AI_MODEL"],
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": MAX_OUTPUT_TOKENS,
+        "temperature": 0,
+    }).encode()
+    req = urllib.request.Request(
+        url, data=body,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {cfg['AI_API_KEY']}"},
+        method="POST",
     )
-    out = Path(args.output)
+    try:
+        with _open_url(req, args.timeout) as resp:
+            payload = json.loads(resp.read().decode())
+        parsed = _parse_body(payload)
+    except urllib.error.HTTPError:
+        r.die("拒绝：DeepSeek HTTP 错误。", 2)
+    except urllib.error.URLError:
+        r.die("拒绝：DeepSeek 网络错误。", 2)
+    except TimeoutError:
+        r.die("拒绝：DeepSeek 调用超时。", 2)
+    except (ValueError, json.JSONDecodeError, KeyError, TypeError):
+        r.die("拒绝：DeepSeek 返回格式无效。", 2)
+
+    if truncated and parsed.get("conclusion") == "approved":
+        parsed["conclusion"] = "changes_requested"
+        parsed["notes"] = "diff 已截断，不得 approved。" + str(parsed.get("notes", ""))
+
+    notes = _desensitize(str(parsed.get("notes", "")))
+    record = {
+        "format": "ai-media-studio-review/1",
+        "task": args.task,
+        "developer": args.developer.strip(),
+        "reviewer": args.reviewer.strip(),
+        "conclusion": parsed["conclusion"],
+        "fingerprint": r.fingerprint(root),
+        "head": r.head_sha(root),
+        "notes": notes,
+        "recorded_at": r.now(),
+        "identity": "deepseek",
+        "disclaimer": "DeepSeek 辅助；须 import 校验。",
+    }
+
+    out = _resolve_output(root, args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     r.write_json(out, record)
-    r.write_json(r.ROOT / "docs/rnd/REVIEW_SNAPSHOT.json", record)
-    usage["calls"] += 1
-    save_usage(usage)
+    local_snap = root / "docs" / "rnd" / "REVIEW_SNAPSHOT.json"
+    r.write_json(local_snap, record)
+
+    rnd_state.mutate(root, lambda s, _rev: (s, record))
     print(f"written: {out}")
     return 0
 
 
 def main(argv: list[str]) -> int:
     if not argv or argv[0] != "run":
-        r.die("usage: deepseek_review.py run --task ID --developer NAME ...", 2)
-    return cmd_run(argv[1:])
+        r.die("usage: deepseek_review.py run ...", 2)
+    try:
+        return cmd_run(argv[1:])
+    except SystemExit as exc:
+        if exc.code not in (0, 2):
+            r.die("拒绝：DeepSeek 审查异常。", 2)
+        raise
 
 
 if __name__ == "__main__":

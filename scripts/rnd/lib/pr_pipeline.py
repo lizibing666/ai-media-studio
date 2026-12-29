@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import control_gate as cg  # noqa: E402
 import review  # noqa: E402
 import rndlib as r  # noqa: E402
 
@@ -74,28 +75,47 @@ def run_prepare(root: Path, task: str) -> dict:
 def gate_local(root: Path, task: str) -> None:
     run_prepare(root, task)
     current = r.fingerprint(root)
-    problems = review.validate(r.read_json(review.record_path(root)), current, task)
+    head = r.head_sha(root)
+    head_fp = r.commit_fingerprint(root, head)
+    if head_fp is None:
+        r.die("闸门：无法计算当前 HEAD 的提交指纹。", 2)
+    rec = r.read_json(review.record_path(root))
+    problems = review.validate(rec, current, task)
     if problems:
         r.die("闸门：独立审查无效 — " + "; ".join(problems), 2)
+    if isinstance(rec, dict) and rec.get("head"):
+        if rec.get("head") != head:
+            r.die("闸门：审查结论绑定的 HEAD 与当前 HEAD 不一致。", 2)
+        if rec.get("fingerprint") != head_fp:
+            r.die("闸门：审查指纹与 commit_fingerprint(HEAD) 不一致。", 2)
     checks = r.read_json(r.log_dir(root) / "latest.json")
     if not isinstance(checks, dict) or checks.get("result") != "PASS" or checks.get("scope") != "all":
         r.die("闸门：需要最近一次 run-checks.sh --all 且 PASS。", 2)
     if checks.get("fingerprint") != current:
         r.die("闸门：检查指纹与当前代码树不一致。", 2)
+    if checks.get("fingerprint") != head_fp:
+        r.die("闸门：检查指纹与 commit_fingerprint(HEAD) 不一致。", 2)
 
 
 def analyze_ci(checks: list) -> dict:
     if not checks:
         return {"ok": False, "reason": "empty_check_list", "pending": 0, "failed": 0}
-    by_name: dict[str, dict] = {
-        item["name"]: item for item in checks if isinstance(item, dict) and item.get("name")
-    }
+    by_name: dict[str, list] = {}
+    for item in checks:
+        if isinstance(item, dict) and item.get("name"):
+            by_name.setdefault(item["name"], []).append(item)
+    for name, items in by_name.items():
+        for c in items:
+            concl = (c.get("conclusion") or "").upper()
+            if concl in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED"):
+                return {"ok": False, "reason": f"failed:{name}", "pending": 0, "failed": 1}
     for name in REQUIRED_CI:
-        if name not in by_name:
+        items = by_name.get(name, [])
+        if not items:
             return {"ok": False, "reason": f"missing:{name}", "pending": 0, "failed": 1}
-        c = by_name[name]
-        concl = (c.get("conclusion") or "").upper()
-        stat = (c.get("status") or "").upper()
+        last = items[-1]
+        concl = (last.get("conclusion") or "").upper()
+        stat = (last.get("status") or "").upper()
         if stat in ("IN_PROGRESS", "QUEUED", "PENDING") and concl not in ("SUCCESS",):
             return {"ok": False, "reason": f"pending:{name}", "pending": 1, "failed": 0}
         if concl != "SUCCESS":
@@ -122,7 +142,9 @@ def cmd_create_or_update(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     gate_local(root, args.task)
-    plan = run_prepare(root, args.task)
+    plan = r.read_json(r.state_dir(root) / "pr-plan.json")
+    if not isinstance(plan, dict):
+        r.die("prepare-pr 未生成计划。", 2)
     branch = plan["branch"]
     title = args.title or f"{args.task} 研发改动"
     body = ""
@@ -136,9 +158,15 @@ def cmd_create_or_update(argv: list[str]) -> int:
 
     pr_number = plan.get("pr")
     if plan.get("decision") == "update" and pr_number:
-        out = gh_run(root, ["pr", "edit", str(pr_number), "--title", title, "--body", body])
-        if out.returncode != 0:
-            r.die(out.stderr or out.stdout, out.returncode)
+        if args.title or args.body_file:
+            edit_args = ["pr", "edit", str(pr_number)]
+            if args.title:
+                edit_args += ["--title", title]
+            if args.body_file:
+                edit_args += ["--body", body]
+            out = gh_run(root, edit_args)
+            if out.returncode != 0:
+                r.die(out.stderr or out.stdout, out.returncode)
         print(f"pr_number: {pr_number}")
         print(f"url: {plan.get('url', '')}")
         print(f"expected_head: {r.head_sha(root)}")
@@ -182,7 +210,12 @@ def cmd_merge(argv: list[str]) -> int:
     parser.add_argument("--task", required=True)
     parser.add_argument("--pr", type=int, default=0)
     parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--match-head-commit", action="store_true")
     args = parser.parse_args(argv)
+
+    cg.require_running("合并", root)
+    if not args.match_head_commit:
+        r.die("拒绝：必须传入 --match-head-commit。", 2)
 
     gate_local(root, args.task)
     head = r.head_sha(root)

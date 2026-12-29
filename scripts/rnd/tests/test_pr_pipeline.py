@@ -35,6 +35,15 @@ class PrPipeline(unittest.TestCase):
     def test_analyze_ci_missing(self):
         self.assertEqual(pp.analyze_ci([{"name": "rnd", "conclusion": "SUCCESS"}])["reason"], "missing:backend")
 
+    def test_analyze_ci_duplicate_name_failure(self):
+        checks = [
+            {"name": "rnd", "conclusion": "SUCCESS"},
+            {"name": "backend", "conclusion": "FAILURE"},
+            {"name": "backend", "conclusion": "SUCCESS"},
+            {"name": "frontend", "conclusion": "SUCCESS"},
+        ]
+        self.assertEqual(pp.analyze_ci(checks)["reason"], "failed:backend")
+
 
 if __name__ == "__main__":
     unittest.main()

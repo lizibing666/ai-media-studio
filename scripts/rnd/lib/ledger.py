@@ -256,6 +256,10 @@ def control(argv: list[str]) -> int:
     parser.add_argument("reason", nargs="?", default="")
     parser.add_argument("--owner-authorization", default="")
     args = parser.parse_args(argv)
+    if args.action == "resume":
+        import control_gate as cg  # noqa: E402
+
+        cg.assert_resume_allowed(r.ROOT)
     auth = r.authorization(args.owner_authorization) if args.action == "resume" else ""
     path = doc("CONTROL.md")
     lines = path.read_text(encoding="utf-8").split("\n")

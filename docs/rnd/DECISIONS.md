@@ -68,4 +68,10 @@ conftest.py 的夹具是按需的，部分测试使用默认数据库配置。Ho
 
 ## D-17 Cursor Cloud environment.json
 
-仓库新增 .cursor/environment.json：baseInstall 装 venv/ffmpeg/docker.io，install 复用 setup-worktree.sh，start 启动 dockerd 并配置 socket。任务状态以 docs/rnd 台账为准，tmp/ 重启后可能为空。
+仓库 `.cursor/environment.json` 使用 `install` 调用 `scripts/rnd/cloud-bootstrap.sh`（venv、ffmpeg、docker.io、ACL）。任务状态以 `docs/rnd` 与 `origin/rnd-state` 为准；`tmp/` 重启后可能为空。流程见 `docs/rnd/LOOP.md`。
+
+## D-18 自动合并闸门授权（项目所有者）
+
+- **时间**：2026-12-29 14:20 Asia/Shanghai  
+- **授权**：在 `CONTROL=running`、独立审查 `approved`、`run-checks.sh --all` PASS、CI（rnd/backend/frontend）SUCCESS、且 `merge-if-ready --task <编号> --match-head-commit` 全部通过时，允许 Cloud Agent 通过**平台 PR 管理工具**或 `merge-if-ready --execute` 合并研发体系 PR；`paused` 时一律拒绝合并。  
+- **边界**：不自动合并产品功能批次的未授权任务；指纹含 `TASK_LEDGER` 授权绑定；共享调度状态仅存 `rnd-state` 分支。

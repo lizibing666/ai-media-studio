@@ -27,8 +27,11 @@ echo "- tmp/rnd-state/review.json — re-import with scripts/rnd/record-review.s
 echo "- tmp/rnd-logs/latest.json — re-run scripts/rnd/run-checks.sh --all"
 echo "- tmp/review-packages/ — rebuild with pack-review-zip.sh"
 echo
+echo "=== Shared rnd-state ==="
+bash "$ROOT/scripts/rnd/rnd-state.sh" pull
+echo
 echo "=== Progress boot ==="
-bash "$ROOT/scripts/rnd/progress.sh" boot 2>/dev/null || true
+bash "$ROOT/scripts/rnd/progress.sh" boot
 echo
 echo "=== Next steps ==="
 echo "1. Linux Cloud: scripts/rnd/cloud-bootstrap.sh"
