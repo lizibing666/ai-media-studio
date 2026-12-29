@@ -137,19 +137,33 @@
 | 平台合并 | 2026-12-29 17:41 Asia/Shanghai，按所有者本次指示合并。合并提交 `0c3a5423f7a544f674578a04c18475cb5af8c40a`。这不是自动合并闸门通过 |
 | `origin/rnd-state` | 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`；`control.mode` 仍为 `paused`；`review` 仍为 `null`；RND-VERIFY 仍为待审查 |
 
-CI 通过和独立审查 approved 都不表示可以 resume 或启用 Automation。本轮未 resume，未改 `rnd-state`，未 import 审查结论，未改 LIMITS，未启用 Automation，未启动产品开发。受控 Resume 方案见 `docs/rnd/RESUME_TEST_PLAN.md`，尚未执行。`main` 上 `0c3a542` 的合并后 CI 在本记录写入时仍在进行，不得写成通过。
+CI 通过和独立审查 approved 都不表示可以 resume 或启用 Automation。本轮未 resume，未改 `rnd-state`，未 import 审查结论，未改 LIMITS，未启用 Automation，未启动产品开发。受控 Resume 方案见 `docs/rnd/RESUME_TEST_PLAN.md`，尚未执行。`main` 上 `0c3a542` 的合并后 CI 三项现已 SUCCESS。
+
+### 7. PR #12、paused 安全模拟与总控阻塞（2026-12-29 17:47–17:51 Asia/Shanghai）
+
+这是开发侧回写，不是把模拟写成真实验收通过，也不是 RND-VERIFY 已完成。
+
+PR #12：https://github.com/lizibing666/ai-media-studio/pull/12 。被审 HEAD `8143449563af0a3c48f356dd6648dab2812c8f89`。CI `rnd` / `frontend` / `backend` 均为 SUCCESS。Cursor 独立审查 **approved**，审查者 `bc-05f7e3b6-94f4-552b-929e-fe98e8aac0d4`，不是 DeepSeek Codex。无 P0/P1/P2。结论未写入共享状态。`merge-if-ready --task RND-VERIFY --pr 12` 退出码 2，`拒绝：CONTROL 为 paused，禁止合并。` PR #12 未合并。
+
+本环境复跑真实 paused 探针（2026-12-29 17:51 Asia/Shanghai）：`dispatch.sh once` / `progress.sh boot` / `next-task.sh` 退出码 3；`merge-if-ready --pr 12` 退出码 2；`origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`paused`。
+
+paused 安全模拟由 `bc-71e10c37-27cc-58b3-b536-33ab4fd06e86` 执行，报告见 Project store `internal/rnd-paused-safe-simulation.md`。真实仓库只验证了拒绝路径和 `scripts/rnd/tests` 88 项通过。running 下的派发、失败修复、审查 import、stub PR、dry-run 合并、日上限与跨日，只在临时仓库模拟，**不是**真实验收通过。
+
+尚未真实验证：running 下真实派发、Agent 执行、失败修复、审查写入共享状态、真实建 PR、自动合并、受控 resume 失败恢复、真实日历跨日。
+
+总控 Automation **不可以**安全启用。阻塞：开关 paused、无 resume 授权、所有者未确认创建/启用、共享审查为空、产品任务待授权、费用与 DeepSeek 关闭、自动合并真实通过条件不满足。
 
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
 
-- 刷新时间：2026-12-29 17:42 Asia/Shanghai（与上文基线手工对齐；非 `ledger refresh-status` 产物）
-- 分支：`cursor/paused-merge-ledger-87b9`（台账回写：PR #11 已按所有者指示合并，Resume 方案未执行）
-- 对照基线：`main` `0c3a5423f7a544f674578a04c18475cb5af8c40a`（PR #11 已合入）
+- 刷新时间：2026-12-29 17:52 Asia/Shanghai（与上文基线手工对齐；非 `ledger refresh-status` 产物）
+- 分支：`cursor/paused-merge-ledger-87b9`（台账回写：PR #12 审查 approved，paused 安全模拟已记录，Resume 方案未执行）
+- 对照基线：`main` `0c3a5423f7a544f674578a04c18475cb5af8c40a`（PR #11 已合入；合并后 CI 三项 SUCCESS）
 - 控制开关：远程 `origin/rnd-state` 为 `paused`；状态提交 `44be8a3378cfc5bfea822ccdc35a4afa40896857`；`active` 为 `null`；共享 `review` 仍为 `null`
-- 任务 / 问题 / 独立审查：任务镜像见共享 `state.json` 与 `docs/rnd/TASK_LEDGER.md`。RND-VERIFY 仍为待审查。PR #11 的 Cursor 独立审查结论为 approved，未 import 到共享状态，未启动产品任务
+- 任务 / 问题 / 独立审查：任务镜像见共享 `state.json` 与 `docs/rnd/TASK_LEDGER.md`。RND-VERIFY 仍为待审查。PR #12 的 Cursor 独立审查结论为 approved，未 import 到共享状态，未启动产品任务
 
-### 最近一轮检查（PR #11）
+### 最近一轮检查（PR #12）
 
-- 范围：合并前 CI 三项 SUCCESS；独立审查 approved；`merge-if-ready` 因 paused 拒绝。完整 `--all` 不是本台账分支的目标
-- 说明：被审 HEAD `5b267010ef755ab077aaedb7a7bed257526541ab`，合并 HEAD `83e782dace51211c5b70f4d7dea189369596aa4c`。`merge-if-ready --task RND-VERIFY --pr 11` 退出码 2。PR #11 已按所有者指示合入 `main`，合并提交 `0c3a5423f7a544f674578a04c18475cb5af8c40a`。未执行 `resume`，未把模式设为 `running`。`main` 合并后 CI 尚未记为通过
+- 范围：CI 三项 SUCCESS；独立审查 approved；`merge-if-ready` 因 paused 拒绝。完整 `--all` 不是本台账分支的目标
+- 说明：被审 HEAD `8143449563af0a3c48f356dd6648dab2812c8f89`。`merge-if-ready --task RND-VERIFY --pr 12` 退出码 2。PR #12 未合并。未执行 `resume`，未把模式设为 `running`。本地模拟结果不是真实验收通过
 <!-- rnd:auto:end -->

@@ -38,6 +38,17 @@
 - `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`，共享 `review` 仍为 `null`
 - 共享状态中 RND-VERIFY 仍为待审查
 - 受控 Resume 测试方案见 `docs/rnd/RESUME_TEST_PLAN.md`，尚未执行
+- `main` `0c3a542` 合并后 CI 三项 SUCCESS
+
+## PR #12 与 paused 安全模拟（2026-12-29）
+
+这是开发侧回写，不是独立审查，也不是真实验收通过。
+
+- PR #12 HEAD `8143449563af0a3c48f356dd6648dab2812c8f89`：CI 三项 SUCCESS；独立审查 approved，审查者 `bc-05f7e3b6-94f4-552b-929e-fe98e8aac0d4`
+- `merge-if-ready --task RND-VERIFY --pr 12` 退出码 2，paused 禁止合并。PR #12 未合并
+- 真实 paused 探针：dispatch / boot / next-task 退出码 3；`origin/rnd-state` 仍 paused
+- 本地临时仓库模拟了 running 派发、失败修复、审查 import、stub PR、dry-run、日上限和跨日。这些结果不得写成真实验收通过
+- 总控 Automation 不可以安全启用。未 resume，未改 LIMITS，未启动产品开发
 
 ## 已验证（开发自测）
 
