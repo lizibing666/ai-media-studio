@@ -30,3 +30,44 @@
 - 身份密码学证明、自动创建 PR、非 Shell 工具拦截
 - 跨 checkout 的统一暂停
 - 字幕、FFmpeg 成片和真实付费验收
+
+<!-- rnd:auto:begin -->
+## 自动生成的交付数据
+
+- 生成时间：2026-12-29 11:33:16 Asia/Shanghai
+- 性质：开发自检记录。
+- 任务：RND-01 建设自主研发体系（待审查）
+- 独立审查：本工作区没有登记独立审查记录。
+
+### 检查结果
+
+- 检查轮次：`20261229-113007-80422`（2026-12-29 11:33:13 Asia/Shanghai）
+- 范围：`all`；结果：**PASS**
+- 检查时 HEAD：`c06587f50d563b72de6a53e2b75932971f614785`
+- 检查时指纹：`sha256:bcee381457a9f26f10a2a7264099e37189ce409ea47c05be0546cb5202b4202f`
+- rnd：PASS Ran 31 tests in 10.542s
+- backend-prereq：PASS ffmpeg and ffprobe found
+- backend：PASS 543 passed, 1 warning in 155.40s (0:02:35)
+- vitest：PASS Tests  111 passed (111)
+- typecheck：PASS
+- build：PASS
+
+### 未关闭问题
+
+- ISS-02（P1，开放）：当前 Cloud Agent 不能创建或改写 Cursor Automations，只能读取已有自动化元数据。
+- ISS-03（P1，开放）：DeepSeek Codex 独立审查通道未接入当前 Worker 模型列表。
+- ISS-04（P2，开放）：仓库原先没有 GitHub Actions。
+- ISS-05（P2，开放）：`docs/architecture/PRODUCTION_LOOP_LEDGER.md` 仍写着配音分支未合并。
+- ISS-07（P1，开放）：首轮独立审查所用的 Cloud Agent 会话中，仓库 beforeShellExecution Hook 没有拦截命令。
+- ISS-10（P2，待复审）：独立审查分离和恢复授权只靠文本约束。
+- ISS-13（P3，开放）：CI 使用的 actions/checkout@v4、setup-python@v5、setup-node@v4 提示基于已弃用的 Node 20。
+- ISS-14（P1，待复审）：后端规则和角色说明错误地声称 conftest.py 会隔离全部后端测试，直接运行 pytest 可能连到工作室库。
+- ISS-15（P2，待复审）：审查闸门缺少远程回传路径，台账回写会使指纹失效，闭环顺序说明不一致。
+- ISS-16（P2，待复审）：Hook 禁止所有 pull 和合并，且无法解析 $(...) 内含引号的 heredoc。
+- ISS-17（P3，处理中）：Hook 仍可被部分写法绕过。
+- ISS-18（P3，开放）：Hook 会误拦提交说明或搜索中的环境文件名、$PASS 等普通变量、jq 的 .key、含 merge 字样的只读 gh api，以及组合命令中的供应商域名搜索。
+- ISS-19（P3，开放）：密钥扫描漏掉小写无引号密码、裸 token、连字符键名以及以 $、<、{ 开头的值。
+- ISS-20（P3，开放）：局部检查会覆盖 latest.json，闸门要求一次 --all 全过；test_image_generation 的下载重试用例偶发失败，前端高负载时偶发超时。
+- ISS-21（P3，开放）：CI 的 rnd 任务失败时不输出日志尾部，成功时各任务不显示通过数量。
+- ISS-22（P3，开放）：开关文件只对当前 checkout 生效，没有跨 checkout 的统一暂停。
+<!-- rnd:auto:end -->
