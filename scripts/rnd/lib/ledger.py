@@ -367,7 +367,7 @@ def control(argv: list[str]) -> int:
             }
             return state, review
 
-        rnd_state.mutate(r.ROOT, init_editor, allow_create=True)
+        rnd_state.mutate(r.ROOT, init_editor, allow_create=True, create_only=True)
         print("CONTROL mode is now paused")
         print("已初始化 origin/rnd-state（paused）。")
         print("授权说明由调用方自报，脚本无法验证真人身份。")

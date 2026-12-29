@@ -26,23 +26,14 @@
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
 
-- 刷新时间：2026-12-29 16:17:12 Asia/Shanghai
-- 分支：`cursor/rnd-system-verify-6744`；刷新时 HEAD：`209f922e86cf2f589a8c5f885d4b1b9c9bdd1aeb`
-- 控制开关：`paused`
-- 任务：待审查 1，待授权 8，已完成 2
-- 问题：开放 15，已关闭 11
-- 独立审查：本工作区没有登记独立审查记录。
+- 刷新时间：2026-12-29 16:45 Asia/Shanghai（与上文基线手工对齐；非 `ledger refresh-status` 产物）
+- 分支：`cursor/rnd-state-paused-init-6744`（PR **#9**，`init-paused` 整改中）
+- 对照基线：`main` `963ca36`（PR #8 已合入）
+- 控制开关：`paused`（真实 `origin/rnd-state` **尚未创建**时为合成状态；不得以本节推断已初始化）
+- 任务 / 问题 / 独立审查：见 `docs/rnd/TASK_LEDGER.md` 与 `docs/rnd/ISSUE_LEDGER.md` 镜像；共享权威状态待远程分支创建后生效
 
-### 最近一轮检查
+### 最近一轮检查（本分支开发自测）
 
-- 检查轮次：`20261229-161331-145862`（2026-12-29 16:17:06 Asia/Shanghai）
-- 范围：`all`；结果：**PASS**
-- 检查时 HEAD：`209f922e86cf2f589a8c5f885d4b1b9c9bdd1aeb`
-- 检查时指纹：`sha256:aaac42fb21fe500dee7cdec9b01d67e814e361085378a9d168e5a79d07a7eaad`
-- rnd：PASS Ran 77 tests in 28.763s
-- backend-prereq：PASS ffmpeg and ffprobe found
-- backend：PASS 543 passed, 1 warning in 164.99s (0:02:44)
-- vitest：PASS Tests  111 passed (111)
-- typecheck：PASS
-- build：PASS
+- 范围：`rnd`（`run-checks.sh --rnd`）；完整 `--all` 以 PR CI 为准
+- 说明：整改轮在合入前于本地 bare 远程验证 `init-paused` create-only；未对 GitHub 执行 `init-paused` / `resume`
 <!-- rnd:auto:end -->
