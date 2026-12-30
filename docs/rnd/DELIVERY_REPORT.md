@@ -78,13 +78,24 @@
 - macOS 环境下的运行。
 - Hook 不保证在每个 Cloud Agent 会话中加载。
 
+## 无人值守闭环基础设施（2026-12-30）
+
+这是开发侧记录，不是独立审查，也不是把 RND-VERIFY 标为已完成。本 PR 包含 PR #13 内容，并作为 PR #12 / PR #13 冲突后的单一合入候选。未关闭 PR #12 或 PR #13。未改这两份 PR 的已有分支。
+
+- 新增 `scripts/rnd/dispatch-plan.sh`：`paused` 时退出码 3 并 refuse；`running` 时只输出计划。不创建 Cloud Agent，不 resume，不写 `rnd-state`
+- `pr-pipeline.sh create-or-update` 早已实现自动创建或更新 PR。上一版把“自动创建 PR”写成未实现，与代码不符，本轮按代码事实改正
+- `docs/rnd/RESUME_TEST_PLAN.md` 写入基础设施测试任务 RND-LOOP-SMOKE。最多 1 个真实任务。LIMITS 不变，`extra_budget_usd=0`。方案尚未执行
+- 该任务未写入 `origin/rnd-state`
+- 本轮未 resume，未启用总控 Automation，未改 LIMITS
+
 ## 未实现
 
 - Codex 与 DeepSeek 审查及其自动通道（本阶段暂停调用）
 - 受控 Resume 真实运行
 - 总控 Automation 创建与启用
 - 改写或关闭 Cursor Automations
-- 身份密码学证明、自动创建 PR、非 Shell 工具拦截
+- 由脚本真正创建 Cloud Agent
+- 身份密码学证明、非 Shell 工具拦截
 - 跨 checkout 的统一暂停
 - 字幕、FFmpeg 成片和真实付费验收
 

@@ -27,6 +27,8 @@ Mac 关机后，自主研发在 **Cursor Cloud Agents** 上继续。仓库用 `.
 
 云端独立审查默认走 Cursor 独立审查 Agent，流程见 `docs/rnd/CODEX_REVIEW.md` 与 `docs/rnd/LOOP.md`。开发 Agent 与审查 Agent 必须分离；审查 Agent 使用独立上下文，自行核对仓库、指纹和日志，不能只复述开发结论。审查不通过时由开发整改，再由独立审查复审。Codex 与 DeepSeek 审查调用当前暂停：`invoke-ai-review.sh` 保持默认关闭，不作为本阶段审查路径。受控 Resume 真实运行测试方案见 `docs/rnd/RESUME_TEST_PLAN.md`，方案尚未执行。总控 Automation 的触发器、权限、仓库和 Prompt 核对见 `docs/rnd/AUTOMATIONS.md`；草稿未启用。
 
+总控派发计划由 `scripts/rnd/dispatch-plan.sh` 输出。它只读共享状态，给出开发 Agent 与独立审查 Agent 的分离步骤、审查失败后的整改复审、以及下一步命令。`paused` 时退出码 3 并 `refuse`。`running` 时只输出计划。该脚本不创建 Cloud Agent，不调用 `resume`，不写 `rnd-state`。实际派工仍走 `dispatch.sh once`；创建或更新 PR 走已有的 `pr-pipeline.sh create-or-update`。
+
 ## 组件
 
 ```text
@@ -54,7 +56,7 @@ n8n --> 调用本机 API 或接收工作流结果
 | 媒体存储 | `storage/` | 本地项目与音视频产物。P-02 图片文件写入 `storage/assets/`，经鉴权接口读取，不把该目录挂成公开静态树 |
 | 容器定义 | 根目录 `docker-compose.yml` | PostgreSQL 与 n8n |
 | 镜像定义 | `infrastructure/docker` | 以后的 Dockerfile，当前为空 |
-| 研发配置 | `.cursor/`、`AGENTS.md`、`scripts/rnd/`、`docs/rnd/` | 项目 Rules、研发 Agent、检查脚本和台账。`scripts/rnd/lib/` 是研发脚本共用的 Python 3.12 标准库实现，`scripts/rnd/tests/` 是研发脚本回归测试。不引入新的业务服务、依赖或 Agent 框架。合同见 `docs/architecture/AI_RND_SYSTEM.md` |
+| 研发配置 | `.cursor/`、`AGENTS.md`、`scripts/rnd/`、`docs/rnd/` | 项目 Rules、研发 Agent、检查脚本和台账。`scripts/rnd/lib/` 是研发脚本共用的 Python 3.12 标准库实现，`scripts/rnd/tests/` 是研发脚本回归测试。`scripts/rnd/dispatch-plan.sh` 只输出总控派发计划，不创建 Cloud Agent。不引入新的业务服务、依赖或 Agent 框架。合同见 `docs/architecture/AI_RND_SYSTEM.md` |
 
 ## 数据与接口
 

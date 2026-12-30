@@ -42,7 +42,9 @@ scripts/rnd/pr-pipeline.sh monitor-ci --branch <分支>
 scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号>
 ```
 
-`merge-if-ready` 默认 dry-run，并打印 `expected_head_sha`。平台合并必须绑定该 SHA。Cloud Agent Hook 会拒绝直接 `gh pr merge`。
+`create-or-update` 已实现创建或更新 PR，`paused` 时拒绝。`merge-if-ready` 默认 dry-run，并打印 `expected_head_sha`。平台合并必须绑定该 SHA。Cloud Agent Hook 会拒绝直接 `gh pr merge`。
+
+总控在 `running` 时先运行 `scripts/rnd/dispatch-plan.sh` 取得派发计划，再 `dispatch.sh once`。`dispatch-plan.sh` 不创建 Cloud Agent，不 `resume`，不写共享状态。`paused` 时退出码 3。
 
 ## 可选 AI 审查辅助
 

@@ -1,6 +1,6 @@
 # 研发任务台账
 
-修订：2026-12-29。状态只使用：未开始、进行中、待审查、待授权、已完成、阻塞。授权列只使用：已授权、未授权、指派审查。新增任务未附所有者授权说明时记为待授权。
+修订：2026-12-30。状态只使用：未开始、进行中、待审查、待授权、已完成、阻塞。授权列只使用：已授权、未授权、指派审查。新增任务未附所有者授权说明时记为待授权。
 
 | 编号 | 任务 | 优先级 | 状态 | 授权 | 说明 |
 | --- | --- | --- | --- | --- | --- |
@@ -14,4 +14,4 @@
 | P-03-REVIEW | 成片审核 | P2 | 待授权 | 未授权 | 后置，需要项目所有者单独授权。 |
 | P-03-PUBLISH | 发布 | P2 | 待授权 | 未授权 | 后置。禁止擅自公开发布。 |
 | N8N-01 | n8n 编排 | P2 | 待授权 | 未授权 | `workflows/n8n/` 仍只有占位。需要项目所有者单独授权。 |
-| RND-VERIFY | 云端研发体系真实验证 | P0 | 待审查 | 已授权 | PR #13 HEAD 68be2ae Cursor 独立审查 approved（审查者 bc-517aeb96-ab19-55fe-99fa-b1334d13b0c6，不是 DeepSeek Codex）。approved 不表示可以合并、resume 或启用总控。结论未写入 origin/rnd-state，review 仍为 null。RND-VERIFY 仍为待审查。与未合并 PR #12 在 RESUME_TEST_PLAN.md / STATUS.md / DELIVERY_REPORT.md / TASK_LEDGER.md 上有后续合并冲突风险。开发自测和模拟都不是真实验收通过。权威状态仍以 origin/rnd-state 为准，开关仍 paused，未标为已完成 |
+| RND-VERIFY | 云端研发体系真实验证 | P0 | 待审查 | 已授权 | 仍为待审查，未标为已完成。权威状态以 origin/rnd-state 为准，开关仍 paused，共享 review 仍为 null。本轮在 cursor/unattended-loop-87b9 补 dispatch-plan.sh 与文档事实修正，包含 PR #13 内容，作为 PR #12/#13 冲突后的单一合入候选。RND-LOOP-SMOKE 只写在 RESUME_TEST_PLAN.md，未写入共享状态。开发自测和模拟都不是真实验收通过。 |

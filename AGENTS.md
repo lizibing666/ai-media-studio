@@ -34,6 +34,7 @@
 ```bash
 scripts/rnd/status.sh
 scripts/rnd/next-task.sh
+scripts/rnd/dispatch-plan.sh
 scripts/rnd/run-checks.sh --all
 scripts/rnd/pack-review-zip.sh --prepare --task <编号>
 scripts/rnd/record-review.sh fingerprint
