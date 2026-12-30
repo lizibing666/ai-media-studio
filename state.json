@@ -6,9 +6,19 @@
     "last_reason": "项目所有者 2026-12-30 10:51 Asia/Shanghai 授权：受控 Resume，只运行一个低风险真实任务 RND-LOOP-SMOKE。不含产品任务，不启用总控 Automation，不开启 Additional Usage。",
     "owner_authorization": "项目所有者 2026-12-30 10:51 Asia/Shanghai 授权：受控 Resume，只运行一个低风险真实任务 RND-LOOP-SMOKE。不含产品任务，不启用总控 Automation，不开启 Additional Usage。"
   },
-  "active": null,
-  "day": "",
-  "tasks_started_today": 0,
+  "active": {
+    "task": "RND-LOOP-SMOKE",
+    "phase": "develop",
+    "branch": "",
+    "head": "",
+    "fingerprint": "",
+    "owner": "bc-4eaaa9fc-8da2-52aa-a58d-258d973387b9",
+    "lease_until": "2026-12-30 14:58:09 Asia/Shanghai",
+    "attempt": 0,
+    "updated_at": "2026-12-30 10:58:09 Asia/Shanghai"
+  },
+  "day": "2026-12-30",
+  "tasks_started_today": 1,
   "usage": {
     "day": "",
     "calls": 0,
