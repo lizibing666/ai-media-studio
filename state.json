@@ -12,15 +12,16 @@
     "branch": "cursor/rnd-loop-smoke-87b9",
     "head": "af12bed8859fc0c446a7e72750130c30aa00207c",
     "fingerprint": "sha256:0504a7eefe719c4d6f097c3dec69b4328070b86675142b43bc47d102985b826b",
-    "owner": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9",
-    "lease_until": "2026-12-30 15:04:53 Asia/Shanghai",
+    "owner": "bc-de2c261c-cf9e-5b4c-b330-535fe242c08c",
+    "lease_until": "2026-12-30 15:06:41 Asia/Shanghai",
     "attempt": 0,
-    "updated_at": "2026-12-30 11:06:25 Asia/Shanghai",
+    "updated_at": "2026-12-30 11:06:41 Asia/Shanghai",
     "agents": {
-      "developer": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9"
+      "developer": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9",
+      "independent-reviewer": "bc-de2c261c-cf9e-5b4c-b330-535fe242c08c"
     },
-    "spawned_role": "developer",
-    "spawned_agent_id": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9",
+    "spawned_role": "independent-reviewer",
+    "spawned_agent_id": "bc-de2c261c-cf9e-5b4c-b330-535fe242c08c",
     "last_result": {
       "role": "developer",
       "agent_id": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9",
