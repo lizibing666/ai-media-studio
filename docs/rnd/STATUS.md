@@ -219,12 +219,12 @@ CI 通过和独立审查 approved 都不表示可以合并。本轮未 resume，
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
 
-- 刷新时间：2026-12-30 15:45:02 Asia/Shanghai
-- 分支：`cursor/p03-film-mvp-defc`；刷新时 HEAD：`003a0bce1fd6ccd42efdb5ce9760f75c11c256f3`
+- 刷新时间：2026-12-30 15:47:16 Asia/Shanghai
+- 分支：`cursor/p03-film-mvp-defc`；刷新时 HEAD：`2b7b18ad5f94bfb3c00a00c481d594bd3f1558b6`
 - 控制开关：`running`
 - 任务：待审查 4，待授权 6，已完成 2
 - 问题：开放 21，已关闭 16
-- 独立审查记录：RND-PAUSED-INSPECT，开发者 bc-e35d0142-d7c3-52dd-ba81-0b589e8e6910，审查者 bc-e64f5aa2-2306-504e-9c81-2caa663716de，结论 approved，指纹 `sha256:ab4c4bb29addfe6ec64bbd84974be76d223df6122e746614890fde10ff81e9cc`，回写时校验为无效（代码在审查后已改动，审查失效；当前 HEAD 必须等于被审提交，或处于只修改豁免文件的后代）。身份为自报。
+- 独立审查记录：P-03-SUB，开发者 bc-e7f47c0c-4ebb-5089-8b5e-999be79cdefc，审查者 bc-eabfaa19-8220-55f5-96c9-3eeeb29e7021，结论 approved，指纹 `sha256:52c9ed97fa06b672e0d242ada2bfa81fccf719d1d6146b33783a8689b215aaa5`，回写时校验为有效。身份为自报。
 
 ### 最近一轮检查
 

@@ -134,10 +134,10 @@
 <!-- rnd:auto:begin -->
 ## 自动生成的交付数据
 
-- 生成时间：2026-12-30 15:45:02 Asia/Shanghai
+- 生成时间：2026-12-30 15:47:17 Asia/Shanghai
 - 性质：开发自检记录。
 - 任务：P-03-SUB 字幕生成和字幕管理（待审查）
-- 独立审查记录：RND-PAUSED-INSPECT，开发者 bc-e35d0142-d7c3-52dd-ba81-0b589e8e6910，审查者 bc-e64f5aa2-2306-504e-9c81-2caa663716de，结论 approved，指纹 `sha256:ab4c4bb29addfe6ec64bbd84974be76d223df6122e746614890fde10ff81e9cc`，回写时校验为无效（代码在审查后已改动，审查失效；当前 HEAD 必须等于被审提交，或处于只修改豁免文件的后代）。身份为自报。
+- 独立审查记录：P-03-SUB，开发者 bc-e7f47c0c-4ebb-5089-8b5e-999be79cdefc，审查者 bc-eabfaa19-8220-55f5-96c9-3eeeb29e7021，结论 approved，指纹 `sha256:52c9ed97fa06b672e0d242ada2bfa81fccf719d1d6146b33783a8689b215aaa5`，回写时校验为有效。身份为自报。
 
 ### 检查结果
 
