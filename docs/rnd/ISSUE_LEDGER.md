@@ -1,6 +1,6 @@
 # 研发问题台账
 
-修订：2026-12-29。
+修订：2026-12-30。
 
 | 编号 | 严重程度 | 状态 | 问题 | 处理 |
 | --- | --- | --- | --- | --- |
@@ -31,3 +31,10 @@
 | ISS-25 | P3 | 开放 | worktree 同步 origin/main 后，所有权检查会把上游文件误报为越权修改。 | 后续改为相对最新 main 计算改动。 |
 | ISS-26 | P3 | 已关闭 | 闭环细节未写全：隔离库示例不产出指纹，仅在功能分支恢复开关会被新分支重置，合并后标记已完成未指明分支。 | LOOP.md 已写明共享开关、功能分支收尾和检查指纹。 |
 | ISS-27 | P2 | 开放 | `AUTOMATION_COORDINATOR.md` 曾写 paused 时可 `progress.sh boot`，与实测不符。总控 Automation 仍是草稿，未创建、未启用。 | 文档已按 LOOP 与实测改正：paused 时 boot 退出码 3 并 refuse。本环境只能读 Automation 元数据，不能创建或启用。核对见 `docs/rnd/AUTOMATIONS.md`。 |
+| ISS-28 | P3 | 开放 | PR #14 与尚未合并的 PR #12 仍有后续合并冲突风险：`RESUME_TEST_PLAN.md`、`STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`。 | 本轮不合并两边。PR #14 作为单一合入候选。不关闭 PR #12 或 PR #13。 |
+| ISS-29 | P3 | 开放 | `STATUS.md` 与 `DELIVERY_REPORT.md` 自动段仍是 2026-12-29 的旧自检摘要。 | 手工段已记录 PR #14 审查回写。自动段未把 RND-VERIFY 标为已完成，也没有把模拟写成验收通过。 |
+| ISS-30 | P3 | 开放 | `RESUME_TEST_PLAN.md` 回滚第 3 步未点名 `dispatch-plan.sh`。 | 方案建议步骤已要求先跑该脚本。本轮按审查要求不改该非本回写范围文件。方案仍尚未执行。 |
+| ISS-31 | P3 | 开放 | `bootstrap-from-git.sh` 在 paused 时内部 boot 退出码 3，但脚本自身仍退出 0，并继续打印后续派发步骤。 | 总控若只看 bootstrap 退出码可能漏掉 refuse。本轮不为该 P3 改脚本。 |
+| ISS-32 | P3 | 开放 | PR #14 CI 三项各有 1 条 annotation，对应既有 Node.js 20 弃用一类提示。 | 与 ISS-13 同类。本轮不升级 Actions 版本。 |
+| ISS-33 | P3 | 开放 | 独立审查在 detached worktree 中导出时，结论文件 `branch` 字段为 `HEAD`。 | `head` 与指纹正确。不影响本轮 approved 建议。 |
+| ISS-34 | P3 | 开放 | 本轮独立审查未收到审查 ZIP，改为直接检出已推送的被审 HEAD 并复算指纹。 | 审查者已自行复跑 `--all`。完整 ZIP 仍可按打包命令补交。 |

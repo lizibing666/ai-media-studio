@@ -14,4 +14,4 @@
 | P-03-REVIEW | 成片审核 | P2 | 待授权 | 未授权 | 后置，需要项目所有者单独授权。 |
 | P-03-PUBLISH | 发布 | P2 | 待授权 | 未授权 | 后置。禁止擅自公开发布。 |
 | N8N-01 | n8n 编排 | P2 | 待授权 | 未授权 | `workflows/n8n/` 仍只有占位。需要项目所有者单独授权。 |
-| RND-VERIFY | 云端研发体系真实验证 | P0 | 待审查 | 已授权 | 仍为待审查，未标为已完成。权威状态以 origin/rnd-state 为准，开关仍 paused，共享 review 仍为 null。本轮在 cursor/unattended-loop-87b9 补 dispatch-plan.sh 与文档事实修正，包含 PR #13 内容，作为 PR #12/#13 冲突后的单一合入候选。RND-LOOP-SMOKE 只写在 RESUME_TEST_PLAN.md，未写入共享状态。开发自测和模拟都不是真实验收通过。 |
+| RND-VERIFY | 云端研发体系真实验证 | P0 | 待审查 | 已授权 | 仍为待审查，未标为已完成。PR #14 HEAD 5fe5ebc Cursor 独立审查 approved（审查者 bc-c1fbfa2b-e656-5720-8058-fef6f138c364，不是 DeepSeek Codex）。该结论只是审查建议，不是验收通过，不能合并、不能 resume、不能启用总控。结论未写入 origin/rnd-state，review 仍为 null。权威状态仍以 origin/rnd-state 为准，开关仍 paused。RND-LOOP-SMOKE 只写在 RESUME_TEST_PLAN.md，未写入共享状态。开发自测和模拟都不是真实验收通过。 |

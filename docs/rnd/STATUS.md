@@ -185,6 +185,21 @@ CI 通过和独立审查 approved 都不表示可以合并。本轮未 resume，
 - 探针后 `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`，RND-VERIFY 仍为待审查
 - 开发自测和模拟都不是真实验收通过
 
+### 10. PR #14 独立审查回写（2026-12-30 09:34 Asia/Shanghai）
+
+这是开发侧按独立审查结论回写豁免台账，不是开发者自行宣布通过，也不是复审通过，也不把 RND-VERIFY 标为已完成。
+
+- PR：https://github.com/lizibing666/ai-media-studio/pull/14 。未合并
+- 被审 HEAD：`5fe5ebcbc897adbbcbb4c1abc02b537447510a83`
+- 指纹：`sha256:b8defdcfeb510e272780be6dfdad68a417f90d84901df180c796c7e543d4a66f`
+- 独立审查：**approved**。审查者 `bc-c1fbfa2b-e656-5720-8058-fef6f138c364`。这是 Cursor 独立审查，不是 DeepSeek Codex 审查
+- 该结论只是审查建议，不是验收通过。不能合并，不能 resume，不能启用总控
+- 结论未写入 `origin/rnd-state`，共享 `review` 仍为 `null`
+- `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`paused`
+- RND-VERIFY 仍为待审查，未标为已完成
+- 审查残留 P3 见 `docs/rnd/ISSUE_LEDGER.md` ISS-28 至 ISS-34。本轮不为 P3 改非豁免文件
+- 开发自测和模拟都不是真实验收通过
+
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
 
