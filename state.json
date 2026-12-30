@@ -1,10 +1,10 @@
 {
   "version": 1,
   "control": {
-    "mode": "paused",
-    "updated": "2026-12-30 15:28:10 Asia/Shanghai",
-    "last_reason": "PR #18 受控合并完成，立即恢复 paused",
-    "owner_authorization": "none"
+    "mode": "running",
+    "updated": "2026-12-30 15:29:14 Asia/Shanghai",
+    "last_reason": "项目所有者 2026-12-30 15:21 Asia/Shanghai 授权推进项目整体产品研发，优先打通端到端视频生成 MVP（字幕、FFmpeg 合成、质量检查与成片导出）；不调用真实付费 API；不合并 PR #17 和 PR #12",
+    "owner_authorization": "项目所有者 2026-12-30 15:21 Asia/Shanghai 授权推进项目整体产品研发，优先打通端到端视频生成 MVP（字幕、FFmpeg 合成、质量检查与成片导出）；不调用真实付费 API；不合并 PR #17 和 PR #12"
   },
   "active": {
     "task": "RND-LOOP-SMOKE",
