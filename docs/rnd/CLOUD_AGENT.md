@@ -58,7 +58,7 @@ scripts/rnd/agent-handoff.sh heartbeat
 scripts/rnd/agent-handoff.sh timeout-recover
 ```
 
-`record-spawn` 要求审查者 ID 不得等于开发者 ID。`collect` 回收 `head`、`branch`、`pr`、`conclusion`、`ci`、`error`。`next` 按回收结果给出独立审查、整改复审、PR/CI/`merge-if-ready` 或台账结清。仓库脚本不能调用 Cursor 平台 CreateAgent。`paused` 时写入类子命令拒绝。
+`record-spawn` 与审查 `collect` 要求审查者 ID 不得等于已登记开发者、`last_result` 中的开发者 ID，以及实际担任开发者的活动任务 owner。`collect` 必须先有对应 `record-spawn`，且 `role`、`agent_id` 与当前登记一致。审查 `approved` 时必须提供 `head`，以及指纹或结论文件路径。`collect` 回收 `head`、`branch`、`pr`、`conclusion`、`ci`、`error`。`timeout-recover` 在可续跑时清除已登记 spawn，避免 `next` 继续等待失联 Agent。`next` 按回收结果给出独立审查、整改复审、PR/CI/`merge-if-ready` 或台账结清。仓库脚本不能调用 Cursor 平台 CreateAgent。`paused` 时写入类子命令拒绝。
 
 ## 可选 AI 审查辅助
 

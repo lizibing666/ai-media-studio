@@ -26,7 +26,7 @@ LOOP_STEPS = (
         "id": 2,
         "name": "总控自动读取任务台账并拆解任务",
         "commands": ["scripts/rnd/status.sh", "scripts/rnd/rnd-state.sh show", "scripts/rnd/dispatch-plan.sh", "scripts/rnd/agent-handoff.sh plan"],
-        "paused": "status/show 允许。dispatch-plan 退出码 3 并 refuse。",
+        "paused": "status/show 允许。dispatch-plan 与 agent-handoff.sh plan 退出码 3 并 refuse。",
     },
     {
         "id": 3,
@@ -105,6 +105,40 @@ FORBIDDEN = (
 )
 
 
+def known_developer_ids(active: dict | None) -> list[str]:
+    """Developer identities that a reviewer must stay separate from."""
+    if not isinstance(active, dict):
+        return []
+    ids: list[str] = []
+
+    def add(value: object) -> None:
+        text = str(value or "").strip()
+        if text and text not in ids:
+            ids.append(text)
+
+    agents = active.get("agents") if isinstance(active.get("agents"), dict) else {}
+    add(agents.get("developer"))
+    last = active.get("last_result") if isinstance(active.get("last_result"), dict) else {}
+    if str(last.get("role") or "") == "developer":
+        add(last.get("agent_id"))
+    owner = str(active.get("owner") or "").strip()
+    spawned_role = str(active.get("spawned_role") or "")
+    phase = str(active.get("phase") or "develop")
+    owner_is_developer = False
+    if owner:
+        if spawned_role == "developer":
+            owner_is_developer = True
+        elif str(agents.get("developer") or "") == owner:
+            owner_is_developer = True
+        elif str(last.get("role") or "") == "developer" and str(last.get("agent_id") or "") == owner:
+            owner_is_developer = True
+        elif phase in ("develop", "checks") and spawned_role not in ("independent-reviewer", "coordinator"):
+            owner_is_developer = True
+    if owner_is_developer:
+        add(owner)
+    return ids
+
+
 def spawn_contract(
     *,
     role: str,
@@ -112,6 +146,7 @@ def spawn_contract(
     checkout: str = "",
     task: str = "",
     developer_id: str = "",
+    developer_ids: list[str] | None = None,
     extra: dict | None = None,
 ) -> dict:
     """Machine-readable spawn contract. Never creates a Cloud Agent."""
@@ -133,8 +168,10 @@ def spawn_contract(
         return payload
     if role == "independent-reviewer":
         must_separate = ["developer"]
-        if developer_id:
-            must_separate.append(developer_id)
+        for item in [developer_id, *(developer_ids or [])]:
+            text = str(item or "").strip()
+            if text and text not in must_separate:
+                must_separate.append(text)
         prompt = [
             "使用独立上下文审查，不能只复述开发结论。",
             "自行检出被审提交、复算指纹、阅读 diff 和日志。",
@@ -142,7 +179,11 @@ def spawn_contract(
             "结论只能是 approved、changes_requested 或 rejected。",
         ]
     elif role == "coordinator":
-        must_separate = ["developer"] if developer_id else []
+        must_separate = ["developer"] if (developer_id or developer_ids) else []
+        for item in [developer_id, *(developer_ids or [])]:
+            text = str(item or "").strip()
+            if text and text not in must_separate:
+                must_separate.append(text)
         prompt = [
             "审查通过后执行 pr-pipeline.sh create-or-update、monitor-ci、merge-if-ready。",
             "merge-if-ready 默认 dry-run，合并必须绑定 expected_head_sha。",
@@ -222,7 +263,14 @@ def _preview_next(root: Path) -> dict:
     }
 
 
-def _spawn_for_phase(phase: str, *, checkout: str = "", task: str = "", developer_id: str = "") -> dict:
+def _spawn_for_phase(
+    phase: str,
+    *,
+    checkout: str = "",
+    task: str = "",
+    developer_id: str = "",
+    developer_ids: list[str] | None = None,
+) -> dict:
     if phase == "review":
         return spawn_contract(
             role="independent-reviewer",
@@ -230,6 +278,7 @@ def _spawn_for_phase(phase: str, *, checkout: str = "", task: str = "", develope
             checkout=checkout,
             task=task,
             developer_id=developer_id,
+            developer_ids=developer_ids,
         )
     if phase == "pr":
         return spawn_contract(
@@ -238,6 +287,7 @@ def _spawn_for_phase(phase: str, *, checkout: str = "", task: str = "", develope
             checkout=checkout,
             task=task,
             developer_id=developer_id,
+            developer_ids=developer_ids,
         )
     return spawn_contract(
         role="developer",
@@ -245,6 +295,7 @@ def _spawn_for_phase(phase: str, *, checkout: str = "", task: str = "", develope
         checkout=checkout,
         task=task,
         developer_id=developer_id,
+        developer_ids=developer_ids,
     )
 
 
@@ -330,7 +381,7 @@ def build_plan(root: Path | None = None) -> tuple[dict, int]:
         if hint.get("action") == "resume":
             phase = str(active.get("phase") or "develop")
             checkout = str(hint.get("checkout") or "")
-            agents = active.get("agents") if isinstance(active.get("agents"), dict) else {}
+            developer_ids = known_developer_ids(active)
             payload.update({
                 "action": "plan",
                 "kind": "resume",
@@ -342,7 +393,8 @@ def build_plan(root: Path | None = None) -> tuple[dict, int]:
                     phase,
                     checkout=checkout,
                     task=str(active.get("task") or ""),
-                    developer_id=str(agents.get("developer") or ""),
+                    developer_id=developer_ids[0] if developer_ids else "",
+                    developer_ids=developer_ids,
                 ),
                 "steps": _steps_resume(active),
                 "next": "总控按 spawn.role 另开对应 Cloud Agent。本脚本不创建该 Agent。先 dispatch.sh once 领取或续租，再按 LOOP 执行。",

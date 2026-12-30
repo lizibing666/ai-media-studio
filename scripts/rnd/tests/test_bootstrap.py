@@ -24,6 +24,7 @@ class BootstrapFromGit(RepoCase):
         res = self.run_script("bootstrap-from-git.sh", expect=0)
         self.assertIn("boot_exit: 0", res.stdout)
         self.assertIn("scripts/rnd/dispatch-plan.sh", res.stdout)
+        self.assertIn("scripts/rnd/agent-handoff.sh plan", res.stdout)
         self.assertIn("scripts/rnd/dispatch.sh once", res.stdout)
         shown = json.loads(self.run_script("rnd-state.sh", "show").stdout)
         self.assertEqual(shown["control"]["mode"], "running")

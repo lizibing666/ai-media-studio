@@ -36,6 +36,8 @@ class DispatchPlan(RepoCase):
         loop1 = next(step for step in payload["loop"] if step["id"] == 1)
         self.assertIn("退出码 3", loop1["paused"])
         self.assertNotIn("允许只安装依赖和读取状态", loop1["paused"])
+        loop2 = next(step for step in payload["loop"] if step["id"] == 2)
+        self.assertIn("agent-handoff.sh plan", loop2["paused"])
 
     def test_paused_create_or_update_and_merge_still_refuse(self):
         self.run_script("pr-pipeline.sh", "create-or-update", "--task", "T-1", expect=2)

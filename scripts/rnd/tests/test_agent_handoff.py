@@ -217,6 +217,8 @@ class AgentHandoff(RepoCase):
             "agent_id": "rev-1",
             "task": "ZZ-PR",
             "conclusion": "approved",
+            "head": "abc123",
+            "fingerprint": "sha256:deadbeef",
             "pr": 21,
         })
         self.run_script(
@@ -350,6 +352,135 @@ class AgentHandoff(RepoCase):
         self.assertEqual(self.show(), before)
         self.assertEqual(payload["action"], "deferred")
         self.assertEqual(payload["spawn"]["role"], "none")
+
+    def test_same_id_reviewer_rejected_without_developer_spawn(self):
+        self.resume_control()
+        self.add_task("ZZ-OWN")
+        self.set_active("ZZ-OWN", owner="dev-1", phase="develop")
+        before = self.show()
+        res = self.run_script(
+            "agent-handoff.sh", "record-spawn",
+            "--role", "independent-reviewer", "--agent-id", "dev-1", "--task", "ZZ-OWN",
+            expect=2,
+        )
+        self.assertIn("审查者", res.stderr)
+        after = self.show()
+        self.assertEqual(after["active"].get("agents"), before["active"].get("agents"))
+        self.assertNotEqual((after["active"].get("agents") or {}).get("independent-reviewer"), "dev-1")
+
+    def test_collect_requires_record_spawn(self):
+        self.resume_control()
+        self.add_task("ZZ-NOSPAWN")
+        self.set_active("ZZ-NOSPAWN", owner="dev-1")
+        before = self.show()
+        result = self.write_result("nospawn.json", {
+            "role": "developer",
+            "agent_id": "dev-1",
+            "task": "ZZ-NOSPAWN",
+            "conclusion": "develop_complete",
+            "head": "abc123",
+            "branch": "feat/work",
+        })
+        res = self.run_script(
+            "agent-handoff.sh", "collect",
+            "--role", "developer", "--agent-id", "dev-1", "--result-file", result,
+            expect=2,
+        )
+        self.assertIn("record-spawn", res.stderr)
+        self.assertEqual(self.show()["active"].get("last_result"), before["active"].get("last_result"))
+
+    def test_timeout_recover_next_does_not_wait_collect(self):
+        self.resume_control()
+        self.add_task("ZZ-LOST")
+        self.run_script("ledger.sh", "task-status", "ZZ-LOST", "进行中")
+        self.set_active("ZZ-LOST", owner="dev-1")
+        self.run_script(
+            "agent-handoff.sh", "record-spawn",
+            "--role", "developer", "--agent-id", "dev-1", "--task", "ZZ-LOST",
+        )
+
+        def expire(state, review):
+            state = dict(state)
+            active = dict(state.get("active") or {})
+            active["lease_until"] = "2000-01-01 00:00:00 Asia/Shanghai"
+            state["active"] = active
+            return state, review
+
+        rnd_state.mutate(self.repo, expire)
+        recovered = json.loads(self.run_script("agent-handoff.sh", "timeout-recover").stdout)
+        self.assertEqual(recovered["action"], "recoverable")
+        active = self.show()["active"]
+        self.assertFalse(active.get("spawned_role"))
+        self.assertFalse(active.get("spawned_agent_id"))
+        nxt = json.loads(self.run_script("agent-handoff.sh", "next").stdout)
+        self.assertNotEqual(nxt["action"], "collect")
+        self.assertIsNone(nxt.get("collect"))
+
+    def test_reviewer_collect_rejects_developer_owner(self):
+        self.resume_control()
+        self.add_task("ZZ-COL")
+        self.set_active("ZZ-COL", owner="dev-1", phase="review")
+        self.run_script(
+            "agent-handoff.sh", "record-spawn",
+            "--role", "developer", "--agent-id", "dev-1", "--task", "ZZ-COL",
+        )
+        done = self.write_result("done.json", {
+            "role": "developer",
+            "agent_id": "dev-1",
+            "task": "ZZ-COL",
+            "conclusion": "develop_complete",
+            "head": "abc123",
+            "branch": "feat/work",
+        })
+        self.run_script(
+            "agent-handoff.sh", "collect",
+            "--role", "developer", "--agent-id", "dev-1", "--result-file", done,
+        )
+        nxt = json.loads(self.run_script("agent-handoff.sh", "next").stdout)
+        self.assertIn("dev-1", nxt["spawn"]["must_separate_from"])
+        self.run_script(
+            "agent-handoff.sh", "record-spawn",
+            "--role", "independent-reviewer", "--agent-id", "rev-1", "--task", "ZZ-COL",
+        )
+        bad = self.write_result("bad-rev.json", {
+            "role": "independent-reviewer",
+            "agent_id": "dev-1",
+            "task": "ZZ-COL",
+            "conclusion": "approved",
+            "head": "abc123",
+            "fingerprint": "sha256:deadbeef",
+        })
+        res = self.run_script(
+            "agent-handoff.sh", "collect",
+            "--role", "independent-reviewer", "--agent-id", "dev-1", "--result-file", bad,
+            expect=2,
+        )
+        self.assertTrue("登记" in res.stderr or "审查者" in res.stderr)
+
+    def test_approved_collect_requires_head_and_fingerprint(self):
+        self.resume_control()
+        self.add_task("ZZ-HEAD")
+        self.set_active("ZZ-HEAD", phase="review")
+        self.run_script(
+            "agent-handoff.sh", "record-spawn",
+            "--role", "developer", "--agent-id", "dev-1", "--task", "ZZ-HEAD",
+        )
+        self.run_script(
+            "agent-handoff.sh", "record-spawn",
+            "--role", "independent-reviewer", "--agent-id", "rev-1", "--task", "ZZ-HEAD",
+        )
+        missing = self.write_result("nohead.json", {
+            "role": "independent-reviewer",
+            "agent_id": "rev-1",
+            "task": "ZZ-HEAD",
+            "conclusion": "approved",
+        })
+        res = self.run_script(
+            "agent-handoff.sh", "collect",
+            "--role", "independent-reviewer", "--agent-id", "rev-1", "--result-file", missing,
+            expect=2,
+        )
+        self.assertIn("head", res.stderr)
 
     def test_handoff_source_never_creates_agents(self):
         text = (ROOT / "scripts" / "rnd" / "lib" / "agent_handoff.py").read_text(encoding="utf-8")

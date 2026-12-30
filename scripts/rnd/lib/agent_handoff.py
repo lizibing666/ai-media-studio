@@ -157,7 +157,8 @@ def decide_next(state: dict, limits: dict) -> dict:
     last = _last_result(active)
     task = str((active or {}).get("task") or "")
     checkout = _checkout(active)
-    developer_id = str(agents.get("developer") or "")
+    developer_ids = dispatch_plan.known_developer_ids(active)
+    developer_id = developer_ids[0] if developer_ids else str(agents.get("developer") or "")
     max_retries = limits.get("max_retries", 3)
 
     if active and progress.retries_exhausted(active.get("attempt"), max_retries):
@@ -183,9 +184,11 @@ def decide_next(state: dict, limits: dict) -> dict:
     spawned_id = str((active or {}).get("spawned_agent_id") or "")
     collected_id = str((last or {}).get("agent_id") or "")
     collected_role = str((last or {}).get("role") or "")
+    lease_lost = bool(active and active.get("recoverable") and progress.lease_expired(active))
     awaiting_collect = bool(
         spawned_role
         and spawned_id
+        and not lease_lost
         and (not last or collected_id != spawned_id or collected_role != spawned_role)
     )
     if awaiting_collect:
@@ -228,6 +231,7 @@ def decide_next(state: dict, limits: dict) -> dict:
                 checkout=checkout,
                 task=task,
                 developer_id=developer_id,
+                developer_ids=developer_ids,
             )
             return {
                 "action": "spawn",
@@ -279,6 +283,7 @@ def decide_next(state: dict, limits: dict) -> dict:
                 checkout=checkout,
                 task=task,
                 developer_id=developer_id,
+                developer_ids=developer_ids,
             )
             return {
                 "action": "sync",
@@ -466,12 +471,9 @@ def cmd_record_spawn(args) -> int:
         state = dict(state)
         active = _require_active(state, task)
         agents = _agents(active)
-        developer_id = str(agents.get("developer") or "")
-        if role == "independent-reviewer":
-            if developer_id and developer_id == agent_id:
-                r.die("拒绝：审查者 ID 不得等于开发者 ID。", 2)
-            if str(active.get("owner") or "") == agent_id and developer_id == agent_id:
-                r.die("拒绝：审查者 ID 不得等于开发者 ID。", 2)
+        developer_ids = dispatch_plan.known_developer_ids(active)
+        if role == "independent-reviewer" and agent_id in developer_ids:
+            r.die("拒绝：审查者 ID 不得等于开发者 ID。", 2)
         if role == "developer" and agents.get("independent-reviewer") == agent_id:
             r.die("拒绝：开发者 ID 不得等于已登记的审查者 ID。", 2)
         agents[role] = agent_id
@@ -522,19 +524,31 @@ def cmd_collect(args) -> int:
     conclusion = str(result.get("conclusion") or "").strip()
     if not conclusion:
         r.die("拒绝：结果缺少 conclusion。", 2)
+    if role == "independent-reviewer" and conclusion == "approved":
+        head = str(result.get("head") or "").strip()
+        fingerprint = str(result.get("fingerprint") or "").strip()
+        review_file = str(result.get("review_file") or result.get("conclusion_file") or "").strip()
+        if not head:
+            r.die("拒绝：审查 approved 必须提供 head。", 2)
+        if not fingerprint and not review_file:
+            r.die("拒绝：审查 approved 必须提供 fingerprint 或结论文件路径。", 2)
 
     def editor(state, review):
         state = dict(state)
         task = str(result.get("task") or "")
         active = _require_active(state, task)
+        spawned_role = str(active.get("spawned_role") or "")
+        spawned_id = str(active.get("spawned_agent_id") or "")
+        if not spawned_role or not spawned_id:
+            r.die("拒绝：collect 要求先 record-spawn。", 2)
+        if spawned_role != role or spawned_id != agent_id:
+            r.die("拒绝：collect 的 role 与 agent_id 必须与当前登记一致。", 2)
         agents = _agents(active)
-        recorded = str(agents.get(role) or active.get("spawned_agent_id") or "")
+        recorded = str(agents.get(role) or "")
         if recorded and recorded != agent_id:
             r.die("拒绝：回收的 agent_id 与已登记 spawn 不一致。", 2)
-        if role == "independent-reviewer":
-            developer_id = str(agents.get("developer") or "")
-            if developer_id and developer_id == agent_id:
-                r.die("拒绝：审查者 ID 不得等于开发者 ID。", 2)
+        if role == "independent-reviewer" and agent_id in dispatch_plan.known_developer_ids(active):
+            r.die("拒绝：审查者 ID 不得等于开发者 ID。", 2)
         collected = {
             "role": role,
             "agent_id": agent_id,
@@ -545,6 +559,8 @@ def cmd_collect(args) -> int:
             "conclusion": conclusion,
             "ci": result.get("ci"),
             "error": result.get("error"),
+            "fingerprint": result.get("fingerprint") or "",
+            "review_file": result.get("review_file") or result.get("conclusion_file") or "",
             "collected_at": r.now(),
         }
         active["last_result"] = collected
@@ -623,6 +639,8 @@ def cmd_timeout_recover(_args) -> int:
         active = dict(active)
         if not progress.lease_expired(active):
             r.die("拒绝：租约尚未过期，不能超时回收。", 2)
+        active.pop("spawned_role", None)
+        active.pop("spawned_agent_id", None)
         if progress.retries_exhausted(active.get("attempt"), max_retries) or str(active.get("phase") or "") == "blocked":
             active["phase"] = "blocked"
             active["note"] = "超过 max_retries，timeout-recover 标为 blocked"
