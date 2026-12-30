@@ -89,9 +89,9 @@
       "id": "P-03-FFMPEG",
       "title": "审核通过的图片、配音和字幕进入 FFmpeg 成片",
       "priority": "P1",
-      "status": "待授权",
-      "auth": "未授权",
-      "note": "依赖字幕。不得把任务 `ready` 或配音完成写成成片成功。"
+      "status": "进行中",
+      "auth": "已授权",
+      "note": "依赖字幕。不得把任务 `ready` 或配音完成写成成片成功。（授权说明：项目所有者 2026-12-30 15:21 Asia/Shanghai 授权推进项目整体产品研发，优先打通字幕与成片 MVP）"
     },
     "P-02-PAID-IMAGE": {
       "id": "P-02-PAID-IMAGE",
