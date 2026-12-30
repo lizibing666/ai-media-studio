@@ -19,4 +19,4 @@
 - 不成片审核、发布或 n8n 编排。
 - 不用静音文件冒充配音，也不用占位图冒充出图。
 
-零付费产品验收准备见 `docs/architecture/P-03_FILM_MVP_ACCEPTANCE.md`。该记录不是所有者产品验收。
+零付费产品验收准备见 `docs/architecture/P-03_FILM_MVP_ACCEPTANCE.md`。统一清单见 `docs/architecture/P-03_VIDEO_MVP_ACCEPTANCE_CHECKLIST.md`。这些记录不是所有者产品验收。

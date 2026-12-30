@@ -14,7 +14,10 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from types import SimpleNamespace
+
 from app.core.config import Settings
+from app.services.film_production import choose_visual_style
 from tests.test_film_production import _accept_script, _mp3_bytes, _png_bytes
 
 TWO_SHOTS = {
@@ -495,3 +498,73 @@ def test_corrupt_audio_compose_fails_then_retry_succeeds(
     target.write_bytes(video.content)
     _assert_playable_synced_film(target, min_duration=1.8)
     _save_evidence("retry-film.mp4", video.content)
+
+
+def _shot_text(**kwargs: str) -> SimpleNamespace:
+    payload = {"visual_description": "", "scene_description": "", "image_prompt": ""}
+    payload.update(kwargs)
+    return SimpleNamespace(**payload)
+
+
+def test_visual_style_follows_shot_keywords() -> None:
+    assert choose_visual_style([_shot_text(visual_description="清晨码头全景")]) == "documentary_motion"
+    assert choose_visual_style([_shot_text(image_prompt="科技芯片界面")]) == "tech_3d"
+    assert choose_visual_style([_shot_text(scene_description="卡通角色")]) == "character_2d3d"
+
+
+def _long_mp3_bytes(directory: Path) -> bytes:
+    target = directory / "long-tone.mp3"
+    subprocess.check_call(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1.4",
+            "-ac",
+            "1",
+            "-ar",
+            "24000",
+            "-b:a",
+            "64k",
+            str(target),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return target.read_bytes()
+
+
+def test_voice_longer_than_shot_sets_film_duration(
+    workflow_client: TestClient,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    _VoiceStub.mp3 = _long_mp3_bytes(tmp_path)
+    chain = _create_topic_chain(
+        workflow_client, chat_server, voice_server, monkeypatch, tmp_path, "长配音验收"
+    )
+    job_id = chain["job"]["id"]
+    voiced = workflow_client.post(f"/api/v1/video-productions/{job_id}/voiceovers", json={})
+    assert voiced.status_code == 200, voiced.text
+    assembled = workflow_client.post(f"/api/v1/video-productions/{job_id}/assemble", json={})
+    assert assembled.status_code == 200, assembled.text
+    srt_body = assembled.json()["subtitles"]["body"]
+    last_end = srt_body.strip().splitlines()[-2].split(" --> ")[1]
+    hours, minutes, rest = last_end.split(":")
+    seconds, millis = rest.split(",")
+    subtitle_seconds = int(hours) * 3600 + int(minutes) * 60 + int(seconds) + int(millis) / 1000
+    assert subtitle_seconds > 2.0
+    video = workflow_client.get(f"/api/v1/assets/{assembled.json()['compose']['output_asset_id']}/file")
+    assert video.status_code == 200
+    target = tmp_path / "long-voice-film.mp4"
+    target.write_bytes(video.content)
+    probe = _assert_playable_synced_film(target, min_duration=2.6)
+    film_duration = float((probe.get("format") or {}).get("duration") or 0)
+    assert abs(film_duration - subtitle_seconds) <= 0.35
+    _save_evidence("long-voice-film.mp4", video.content)

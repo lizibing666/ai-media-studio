@@ -67,6 +67,8 @@ scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- \
 5. 是否在本机工作室库执行迁移 `c4a8e21d90b3`。Agent 不操作正式库。
 6. 产品验收通过前，是否继续保持 PR #19 不合并。
 
+统一验收清单见 `docs/architecture/P-03_VIDEO_MVP_ACCEPTANCE_CHECKLIST.md`。
+
 ## 明确不成立的结论
 
 - 不把 Mock 出图或 Mock 配音写成真实供应商成功。
