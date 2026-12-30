@@ -75,3 +75,9 @@ conftest.py 的夹具是按需的，部分测试使用默认数据库配置。Ho
 - **时间**：2026-12-29 14:20 Asia/Shanghai
 - **授权**：在共享开关为 `running`、独立审查 `approved`、`run-checks.sh --all` PASS、全部 CI 完成且必需项 SUCCESS、且 `merge-if-ready --task <编号>` dry-run 通过时，允许 Cloud Agent 通过平台 PR 管理工具合并，并把合并绑定到闸门输出的 `expected_head_sha`。`paused` 时一律拒绝合并。
 - **边界**：不自动合并未授权任务；任务授权以共享状态为准；共享调度状态只存在 orphan 分支 `rnd-state`。平台合并必须绑定闸门输出的 `expected_head_sha`。本 PR 合并后共享开关必须保持 `paused`。
+
+## D-19 独立审查默认走 Cursor，暂停 Codex 与 DeepSeek 调用
+
+- **时间**：2026-12-29
+- **决定**：云端独立审查默认由另一个 Cursor Cloud Agent 在独立上下文中执行。开发 Agent 与审查 Agent 必须分离。审查不通过时开发整改，再由独立审查复审。Codex 与 DeepSeek 审查调用暂停。流程见 `docs/rnd/CODEX_REVIEW.md` 与 `docs/rnd/LOOP.md`。
+- **边界**：不把 Cursor 审查写成 DeepSeek Codex 审查。不执行 `invoke-ai-review.sh run`。不把开发自测写成独立审查。

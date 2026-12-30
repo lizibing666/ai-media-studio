@@ -25,6 +25,8 @@ scripts/rnd/bootstrap-from-git.sh
 scripts/rnd/status.sh
 ```
 
+`bootstrap-from-git.sh` 在 `progress.sh boot` 退出码非 0 时以同一退出码结束。`paused` 时退出码 3，不把 dispatch 写成下一步。
+
 以下目录在 `tmp/` 下，可能为空：
 
 - `tmp/rnd-state/review.json` — 用 `record-review.sh import` 或 `progress.sh recover-review` 重新导入
@@ -42,8 +44,10 @@ scripts/rnd/pr-pipeline.sh monitor-ci --branch <分支>
 scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号>
 ```
 
-`merge-if-ready` 默认 dry-run，并打印 `expected_head_sha`。平台合并必须绑定该 SHA。Cloud Agent Hook 会拒绝直接 `gh pr merge`。
+`create-or-update` 已实现创建或更新 PR，`paused` 时拒绝。`merge-if-ready` 默认 dry-run，并打印 `expected_head_sha`。平台合并必须绑定该 SHA。Cloud Agent Hook 会拒绝直接 `gh pr merge`。
+
+总控在 `running` 时先运行 `scripts/rnd/dispatch-plan.sh` 取得派发计划，再 `dispatch.sh once`。`dispatch-plan.sh` 不创建 Cloud Agent，不 `resume`，不写共享状态。`paused` 时退出码 3。
 
 ## 可选 AI 审查辅助
 
-`scripts/rnd/invoke-ai-review.sh validate` 默认关闭，只读取进程环境中的 `AI_*` 变量，不读取 `.env`。真实调用仅在预算、开关和网络条件同时满足时由 `invoke-ai-review.sh run` 发起，且只允许 `https://api.deepseek.com`。独立审查仍以审查包 + `record-review.sh` 为准，见 `docs/rnd/CODEX_REVIEW.md`。
+独立审查默认走 Cursor 独立审查 Agent，使用独立上下文，见 `docs/rnd/CODEX_REVIEW.md`。Codex 与 DeepSeek 审查调用当前暂停。`scripts/rnd/invoke-ai-review.sh validate` 默认关闭，只读取进程环境中的审查开关变量，不读取仓库密钥文件。本阶段不执行 `invoke-ai-review.sh run`。

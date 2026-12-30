@@ -1,12 +1,12 @@
 # 研发问题台账
 
-修订：2026-12-29。
+修订：2026-12-30。
 
 | 编号 | 严重程度 | 状态 | 问题 | 处理 |
 | --- | --- | --- | --- | --- |
 | ISS-01 | P1 | 已关闭 | 建设开始时本云环境没有 Docker，且多数后端测试需要 `DATABASE_URL` 和已初始化的 local 工作区。 | 已增加 scripts/rnd/with-isolated-test-db.sh。未连接工作室 5432。本轮结果见 DELIVERY_REPORT.md。 |
 | ISS-02 | P1 | 开放 | 当前 Cloud Agent 不能创建或改写 Cursor Automations，只能读取已有自动化元数据。 | 已记录三份现有自动化。新的定时闭环需项目所有者在 Automations 页面确认。 |
-| ISS-03 | P1 | 开放 | DeepSeek Codex 独立审查通道未接入当前 Worker 模型列表。 | invoke-ai-review.sh 默认关闭，仅校验进程环境中的 AI_*；真实 HTTP 未实现。主路径仍是审查包。 |
+| ISS-03 | P1 | 开放 | Codex 与 DeepSeek 独立审查通道未接入，且本阶段暂停调用。 | 默认审查路径改为 Cursor 独立审查，见 `docs/rnd/CODEX_REVIEW.md`。`invoke-ai-review.sh` 保持默认关闭。不执行真实审查调用。 |
 | ISS-04 | P2 | 开放 | 仓库原先没有 GitHub Actions。 | 已新增 rnd-checks 工作流，含 rnd、backend、frontend。是否设为合并必需项由项目所有者决定。 |
 | ISS-05 | P2 | 开放 | `docs/architecture/PRODUCTION_LOOP_LEDGER.md` 仍写着配音分支未合并。 | 以 `main` 上 `bcd52c0` 已合并 PR #5 为准。产品台账需后续单独修订，避免和本研发体系 PR 混在一起扩大范围。 |
 | ISS-06 | P1 | 已关闭 | PR #7 后端 CI 失败：GitHub runner 没有 `ffmpeg`，42 个配音用例在准备测试音频时出错。前端 CI 已通过。 | ea3fb76 在后端 CI 安装 ffmpeg，该提交的后端 CI 已通过。整改后 run-checks.sh 还会预先检查 ffmpeg 和 ffprobe。 |
@@ -30,3 +30,14 @@
 | ISS-24 | P3 | 开放 | main 的上游被改写后，部分只快进同步写法仍会放行；功能分支上的只快进合并接受任意目标。 | 后续统一核对上游为 origin/<当前分支>。 |
 | ISS-25 | P3 | 开放 | worktree 同步 origin/main 后，所有权检查会把上游文件误报为越权修改。 | 后续改为相对最新 main 计算改动。 |
 | ISS-26 | P3 | 已关闭 | 闭环细节未写全：隔离库示例不产出指纹，仅在功能分支恢复开关会被新分支重置，合并后标记已完成未指明分支。 | LOOP.md 已写明共享开关、功能分支收尾和检查指纹。 |
+| ISS-27 | P2 | 开放 | `AUTOMATION_COORDINATOR.md` 曾写 paused 时可 `progress.sh boot`，与实测不符。总控 Automation 仍是草稿，未创建、未启用。 | 文档已按 LOOP 与实测改正：paused 时 boot 退出码 3 并 refuse。本环境只能读 Automation 元数据，不能创建或启用。核对见 `docs/rnd/AUTOMATIONS.md`。 |
+| ISS-28 | P3 | 开放 | PR #14 与尚未合并的 PR #12 仍有后续合并冲突风险：`RESUME_TEST_PLAN.md`、`STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`。 | 本轮不合并两边。PR #14 作为单一合入候选。不关闭 PR #12 或 PR #13。 |
+| ISS-29 | P3 | 开放 | `STATUS.md` 与 `DELIVERY_REPORT.md` 自动段仍是 2026-12-29 的旧自检摘要。 | 手工段已记录 PR #14 HEAD `1b4ad3d` 审查回写。自动段未把 RND-VERIFY 标为已完成，也没有把模拟写成验收通过。 |
+| ISS-30 | P3 | 已关闭 | `RESUME_TEST_PLAN.md` 回滚第 3 步未点名 `dispatch-plan.sh`。 | 回滚步骤已点名 `bootstrap-from-git.sh` 与 `dispatch-plan.sh`。方案仍尚未执行。 |
+| ISS-31 | P3 | 已关闭 | `bootstrap-from-git.sh` 在 paused 时内部 boot 退出码 3，但脚本自身仍退出 0，并继续打印后续派发步骤。 | 已改为 boot 非 0 时脚本以同一退出码结束；paused 时不再把 dispatch 写成下一步。回归测试见 `scripts/rnd/tests/test_bootstrap.py`。 |
+| ISS-32 | P3 | 开放 | PR #14 CI 三项各有 1 条 annotation，对应既有 Node.js 20 弃用一类提示。 | 与 ISS-13 同类。本轮不升级 Actions 版本。 |
+| ISS-33 | P3 | 开放 | 独立审查在 detached worktree 中导出时，结论文件 `branch` 字段为 `HEAD`。 | `head` 与指纹正确。不影响本轮 approved 建议。 |
+| ISS-34 | P3 | 开放 | 本轮独立审查未收到审查 ZIP，改为直接检出已推送的被审 HEAD 并复算指纹。 | 审查者已自行复跑 `--all`。完整 ZIP 仍可按打包命令补交。 |
+| ISS-35 | P3 | 开放 | `RESUME_TEST_PLAN.md` 建议步骤第 9 步仍只写确认 dispatch / boot / merge-if-ready 再次拒绝，未点名 `bootstrap-from-git.sh` 与 `dispatch-plan.sh`。 | 回滚第 3 步已点名。方案仍尚未执行。本轮不为 P3 改该文件。 |
+| ISS-36 | P3 | 开放 | `scripts/rnd/lib/dispatch_plan.py` 的 LOOP 第 1 步 paused 说明仍写允许只安装依赖和读取状态。 | 当前 `bootstrap-from-git.sh` 在 paused 时退出码 3。paused 时 `dispatch-plan.sh` 自身仍 refuse。本轮不为 P3 改该文件。 |
+| ISS-37 | P3 | 开放 | `AUTOMATION_COORDINATOR.md` 触发建议段仍只点名 `progress.sh boot` 与 `dispatch-plan.sh` 在 paused 时退出码 3。 | 提示词正文已写明 bootstrap 退出码非 0 必须停止。本轮不为 P3 改该文件。 |

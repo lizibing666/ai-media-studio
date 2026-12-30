@@ -14,10 +14,12 @@ readonly: true
 规则：
 
 - 实施该改动的 Agent 不能调用自己充当本角色后给出通过结论。
+- 使用独立上下文。自行检出被审提交，自行阅读 diff、调用链、测试和日志。不能只复述开发结论或开发自测。
 - 核对收到的审查包：`meta/SHA256.txt`、`meta/FINGERPRINT.txt` 和 `logs/latest.json` 中的指纹必须一致，并与 `scripts/rnd/record-review.sh fingerprint` 输出的当前指纹一致。确认包内没有凭据文件和媒体。
 - 需要额外证据时，要求测试 Agent 执行并交付带指纹的日志。
-- 不把 Cursor 本地审查写成 DeepSeek Codex 审查。DeepSeek Codex 通道未接通时，结论必须标明审查者身份。
+- 不把 Cursor 本地审查写成 DeepSeek Codex 审查。Codex 与 DeepSeek 审查调用当前暂停。结论必须标明审查者身份。
 - 审查未完成或审查者身份无法确认时，任务保持待审查。
+- 审查不通过时，把问题交回开发整改。整改后的复审仍由独立审查执行。
 
 - 审查 `docs/rnd/STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`、`ISSUE_LEDGER.md` 时注意它们不计入树哈希。任务状态列和授权列都不进入指纹。权威任务状态在 `origin/rnd-state`。
 

@@ -33,9 +33,36 @@
 - CI：`rnd` / `frontend` / `backend` 三项 SUCCESS
 - 独立审查：**approved**。审查者 `bc-92914332-c8d5-5a7b-95f1-6bcc99ffe40d`。Cursor 独立审查，不是 DeepSeek Codex
 - `scripts/rnd/pr-pipeline.sh merge-if-ready --task RND-VERIFY --pr 11`：退出码 2，`拒绝：CONTROL 为 paused，禁止合并。`
-- PR #11 未合并
+- 当时记录为 PR #11 未合并。其后 PR #11 已按所有者指示合入 `main`，合并提交 `0c3a5423f7a544f674578a04c18475cb5af8c40a`。这不是 paused 下的自动合并闸门通过
 - `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`，共享 `review` 仍为 `null`
 - 共享状态中 RND-VERIFY 仍为待审查
+
+## 不需要 Resume 的云端基础设施（2026-12-29）
+
+这是开发侧记录，不是独立审查，也不是把 RND-VERIFY 标为已完成。模拟不得写成真实验收通过。
+
+- 独立审查默认路径改为 Cursor 独立审查、整改、复审。开发与审查分离，审查使用独立上下文。Codex 与 DeepSeek 审查调用暂停
+- 修正 `AUTOMATION_COORDINATOR.md`：paused 时 `progress.sh boot` 退出码 3 并 refuse，以 LOOP 与实测为准
+- 新增 `docs/rnd/RESUME_TEST_PLAN.md`。并入尚未合入 `main` 的 PR #12 方案，并补上任务范围、次数上限、停止条件和回滚。方案尚未执行，未 resume
+- 总控 Automation 核对写入 `docs/rnd/AUTOMATIONS.md`。草稿未启用。本环境不能创建、启用或改写 Automation
+- 本轮未改 `origin/rnd-state`，开关保持 paused
+- 开发自测：`scripts/rnd/run-checks.sh --rnd` PASS（88 tests）；`--all` PASS（rnd 88、backend 543、vitest 111、typecheck、build）。`simulated: false`。不是独立审查，不是真实验收通过
+- 开发自测和模拟都不是真实验收通过
+
+## PR #13 独立审查回写（2026-12-29）
+
+这是开发侧按独立审查结论回写豁免台账，不是开发者自行宣布通过，也不是复审通过，也不把 RND-VERIFY 标为已完成。
+
+- PR：https://github.com/lizibing666/ai-media-studio/pull/13 。未合并
+- 被审 HEAD：`68be2ae86f6b8549baf2a0ce187f18db3dca4220`
+- 指纹：`sha256:3286dc473de6f0c0c85d5c2e3ed490f9e3c6b7e58917ef36cceaa9bffcfb454c`
+- 独立审查：**approved**。审查者 `bc-517aeb96-ab19-55fe-99fa-b1334d13b0c6`。这是 Cursor 独立审查，不是 DeepSeek Codex 审查
+- approved 不表示可以合并、resume 或启用总控
+- 结论未写入 `origin/rnd-state`，共享 `review` 仍为 `null`
+- `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`
+- 共享状态中 RND-VERIFY 仍为待审查
+- 与尚未合并的 PR #12 在 `docs/rnd/RESUME_TEST_PLAN.md`、`docs/rnd/STATUS.md`、`docs/rnd/DELIVERY_REPORT.md`、`docs/rnd/TASK_LEDGER.md` 上有后续合并冲突风险
+- 开发自测和模拟都不是真实验收通过
 
 ## 已验证（开发自测）
 
@@ -51,11 +78,56 @@
 - macOS 环境下的运行。
 - Hook 不保证在每个 Cloud Agent 会话中加载。
 
+## 无人值守闭环基础设施（2026-12-30）
+
+这是开发侧记录，不是独立审查，也不是把 RND-VERIFY 标为已完成。本 PR 包含 PR #13 内容，并作为 PR #12 / PR #13 冲突后的单一合入候选。未关闭 PR #12 或 PR #13。未改这两份 PR 的已有分支。
+
+- 新增 `scripts/rnd/dispatch-plan.sh`：`paused` 时退出码 3 并 refuse；`running` 时只输出计划。不创建 Cloud Agent，不 resume，不写 `rnd-state`
+- `pr-pipeline.sh create-or-update` 早已实现自动创建或更新 PR。上一版把“自动创建 PR”写成未实现，与代码不符，本轮按代码事实改正
+- `docs/rnd/RESUME_TEST_PLAN.md` 写入基础设施测试任务 RND-LOOP-SMOKE。最多 1 个真实任务。LIMITS 不变，`extra_budget_usd=0`。方案尚未执行
+- 该任务未写入 `origin/rnd-state`
+- 本轮未 resume，未启用总控 Automation，未改 LIMITS
+- 开发自测：`--rnd` PASS（95 tests）；`--all` PASS（rnd 95、backend 543、vitest 111、typecheck、build）。`simulated: false`。不是独立审查，不是真实验收通过
+- paused 探针：dispatch / dispatch-plan / boot / next-task 退出码 3；`merge-if-ready --pr 13` 退出码 2。`origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`
+
+## PR #14 独立审查回写（2026-12-30）
+
+这是开发侧按独立审查结论回写豁免台账，不是开发者自行宣布通过，也不是复审通过，也不把 RND-VERIFY 标为已完成。
+
+- PR：https://github.com/lizibing666/ai-media-studio/pull/14 。未合并
+- 被审 HEAD：`5fe5ebcbc897adbbcbb4c1abc02b537447510a83`
+- 指纹：`sha256:b8defdcfeb510e272780be6dfdad68a417f90d84901df180c796c7e543d4a66f`
+- 独立审查：**approved**。审查者 `bc-c1fbfa2b-e656-5720-8058-fef6f138c364`。这是 Cursor 独立审查，不是 DeepSeek Codex 审查
+- 该结论只是审查建议，不是验收通过。不能合并，不能 resume，不能启用总控
+- 结论未写入 `origin/rnd-state`，共享 `review` 仍为 `null`
+- `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`
+- 共享状态中 RND-VERIFY 仍为待审查
+- 审查残留 P3 已记入 ISS-28 至 ISS-34。本轮不为 P3 改非豁免文件
+- 开发自测和模拟都不是真实验收通过
+
+## bootstrap fail-closed 独立审查回写（2026-12-30）
+
+这是开发侧按独立审查结论回写豁免台账，不是开发者自行宣布通过，也不把 RND-VERIFY 标为已完成。
+
+- 被审 HEAD：`1b4ad3daf9720684ae219edd0225148cca64fa0a`
+- 指纹：`sha256:bda2f6aaf756841989171800795458be2c70b4fd8dc8ee6156794cad2cf665b9`
+- 独立审查：**approved**。审查者 `bc-c1fbfa2b-e656-5720-8058-fef6f138c364`。这是 Cursor 独立审查，不是 DeepSeek Codex 审查
+- 该结论只是审查建议，不是验收通过。不能合并，不能 resume，不能启用总控
+- 结论未写入 `origin/rnd-state`，共享 `review` 仍为 `null`。本轮未 import
+- `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`
+- 共享状态中 RND-VERIFY 仍为待审查
+- `bootstrap-from-git.sh` 在 paused 时退出码 3，不再把 dispatch 写成下一步。ISS-30、ISS-31 已关闭
+- 审查残留 P3 已记入 ISS-28、ISS-29、ISS-32 至 ISS-37。本轮不为 P3 改非豁免文件
+- 开发自测和模拟都不是真实验收通过
+
 ## 未实现
 
-- DeepSeek Codex 审查及其自动通道
+- Codex 与 DeepSeek 审查及其自动通道（本阶段暂停调用）
+- 受控 Resume 真实运行
+- 总控 Automation 创建与启用
 - 改写或关闭 Cursor Automations
-- 身份密码学证明、自动创建 PR、非 Shell 工具拦截
+- 由脚本真正创建 Cloud Agent
+- 身份密码学证明、非 Shell 工具拦截
 - 跨 checkout 的统一暂停
 - 字幕、FFmpeg 成片和真实付费验收
 

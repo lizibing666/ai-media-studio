@@ -9,7 +9,7 @@ alwaysApply: true
 
 共享开关为 `paused` 时，不选择新任务，不开新开发，不写调度状态。恢复必须提供所有者授权说明。
 
-已授权范围内的普通任务按 `docs/rnd/LOOP.md` 推进，不要在完成一个普通步骤后空等用户。
+已授权范围内的普通任务按 `docs/rnd/LOOP.md` 推进，不要在完成一个普通步骤后空等用户。独立审查见 `docs/rnd/CODEX_REVIEW.md`：开发与审查分离，审查使用独立上下文；不通过则整改后再独立复审。Codex 与 DeepSeek 审查调用当前暂停。
 
 同步分支只用 `git pull --ff-only`、`git merge --ff-only`，或在功能分支上 `git merge origin/main`。
 

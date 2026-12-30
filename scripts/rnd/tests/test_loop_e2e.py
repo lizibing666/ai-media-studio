@@ -118,6 +118,7 @@ class LoopE2E(RepoCase):
         # paused refuses
         self.run_script("progress.sh", "boot", expect=3)
         self.run_script("dispatch.sh", "once", expect=3)
+        self.run_script("dispatch-plan.sh", expect=3)
 
         # resume creates shared branch
         self.run_script("set-control.sh", "resume", "--owner-authorization", "owner resume e2e loop 2026-12-29")
@@ -135,6 +136,10 @@ class LoopE2E(RepoCase):
         self.commit("tasks")
         self.git("push", "origin", "feat/work")
 
+        plan = json.loads(self.run_script("dispatch-plan.sh").stdout)
+        self.assertEqual(plan["action"], "plan")
+        self.assertIs(plan["creates_cloud_agents"], False)
+        self.assertEqual(plan["spawn"]["role"], "developer")
         dispatched = json.loads(self.run_script("dispatch.sh", "once").stdout.splitlines()[-1])
         self.assertEqual(dispatched["action"], "next")
         self.assertEqual(dispatched["task"], "ZZ-E2E")
@@ -191,6 +196,7 @@ class LoopE2E(RepoCase):
 
         self.run_script("set-control.sh", "pause", "e2e done")
         self.run_script("dispatch.sh", "once", expect=3)
+        self.run_script("dispatch-plan.sh", expect=3)
         self.run_script("progress.sh", "update", "--task", "ZZ-NEXT", "--phase", "develop", expect=2)
 
     def _body(self):

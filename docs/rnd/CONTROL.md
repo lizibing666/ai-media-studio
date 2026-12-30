@@ -27,7 +27,7 @@ scripts/rnd/set-control.sh init-paused --owner-authorization "项目所有者、
 scripts/rnd/set-control.sh pause "项目所有者要求暂停"
 ```
 
-`paused` 时不选择新任务，不写调度状态，不合并。已经开始且不会扩大范围的检查可以收尾。`record-review.sh export` 与 `import` 在暂停时仍可使用。
+`paused` 时不选择新任务，不写调度状态，不合并。`progress.sh boot` 在 `paused` 时退出码 3 并 `refuse`。已经开始且不会扩大范围的检查可以收尾。`record-review.sh export` 与 `import` 在暂停时仍可使用。
 
 已配置的 Cursor Automations 需要在 Automations 页面关闭，仓库脚本不能代替该开关。
 

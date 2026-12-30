@@ -12,7 +12,7 @@
 
 ## 闭环
 
-完整顺序和分支同步方式见 `docs/rnd/LOOP.md`。整改时回到提交和检查步骤后重新送审。
+完整顺序和分支同步方式见 `docs/rnd/LOOP.md`。独立审查见 `docs/rnd/CODEX_REVIEW.md`：开发 Agent 与审查 Agent 必须分离，审查使用独立上下文，不通过则整改后再独立复审。Codex 与 DeepSeek 审查调用当前暂停。整改时回到提交和检查步骤后重新送审。
 
 普通已授权任务完成后继续推进。需要产品授权、架构变更、正式库迁移、付费调用或发布时暂停。
 
@@ -34,6 +34,7 @@
 ```bash
 scripts/rnd/status.sh
 scripts/rnd/next-task.sh
+scripts/rnd/dispatch-plan.sh
 scripts/rnd/run-checks.sh --all
 scripts/rnd/pack-review-zip.sh --prepare --task <编号>
 scripts/rnd/record-review.sh fingerprint
