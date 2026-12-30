@@ -20,7 +20,7 @@ LOOP_STEPS = (
         "id": 1,
         "name": "云端自动初始化依赖和测试环境",
         "commands": ["scripts/rnd/cloud-bootstrap.sh", "scripts/rnd/bootstrap-from-git.sh"],
-        "paused": "cloud-bootstrap 可安装依赖。paused 时不执行 bootstrap-from-git.sh 或 progress.sh boot。scripts/rnd/inspect.sh 直接读取共享状态做独立只读巡检并生成状态报告。不写共享状态。",
+        "paused": "cloud-bootstrap 可安装依赖。paused 时不执行 bootstrap-from-git.sh 或 progress.sh boot；这两项若被执行则退出码 3，不是只读成功。scripts/rnd/inspect.sh 直接读取共享状态做独立只读巡检并生成状态报告。不写共享状态。",
     },
     {
         "id": 2,
