@@ -12,10 +12,15 @@
     "branch": "",
     "head": "",
     "fingerprint": "",
-    "owner": "bc-4eaaa9fc-8da2-52aa-a58d-258d973387b9",
-    "lease_until": "2026-12-30 14:58:09 Asia/Shanghai",
+    "owner": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9",
+    "lease_until": "2026-12-30 14:58:25 Asia/Shanghai",
     "attempt": 0,
-    "updated_at": "2026-12-30 10:58:09 Asia/Shanghai"
+    "updated_at": "2026-12-30 10:58:25 Asia/Shanghai",
+    "agents": {
+      "developer": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9"
+    },
+    "spawned_role": "developer",
+    "spawned_agent_id": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9"
   },
   "day": "2026-12-30",
   "tasks_started_today": 1,
