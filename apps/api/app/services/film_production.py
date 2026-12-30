@@ -412,6 +412,8 @@ def compose_film(
                     str(audio_path),
                     "-vf",
                     _style_filter(style, frames),
+                    "-af",
+                    "apad",
                     "-t",
                     seconds,
                     "-c:v",
@@ -420,7 +422,6 @@ def compose_film(
                     "yuv420p",
                     "-c:a",
                     "aac",
-                    "-shortest",
                     str(clip),
                 ]
             )
