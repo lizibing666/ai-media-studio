@@ -46,6 +46,7 @@ scripts/rnd/prepare-pr.sh --task <编号>
 scripts/rnd/pr-pipeline.sh monitor-ci --branch <分支>
 scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号>
 scripts/rnd/bootstrap-from-git.sh
+scripts/rnd/inspect.sh
 scripts/rnd/rnd-state.sh show
 scripts/rnd/invoke-ai-review.sh validate
 scripts/rnd/ledger.sh --help

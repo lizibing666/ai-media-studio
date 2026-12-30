@@ -20,13 +20,13 @@ LOOP_STEPS = (
         "id": 1,
         "name": "云端自动初始化依赖和测试环境",
         "commands": ["scripts/rnd/cloud-bootstrap.sh", "scripts/rnd/bootstrap-from-git.sh"],
-        "paused": "cloud-bootstrap 可安装依赖。bootstrap-from-git.sh 在 paused 时退出码 3，停止自动推进。不写共享状态。",
+        "paused": "cloud-bootstrap 可安装依赖。bootstrap-from-git.sh 在 paused 时退出码 3，不是只读成功。随后 scripts/rnd/inspect.sh 做独立只读巡检并生成状态报告。不写共享状态。",
     },
     {
         "id": 2,
         "name": "总控自动读取任务台账并拆解任务",
-        "commands": ["scripts/rnd/status.sh", "scripts/rnd/rnd-state.sh show", "scripts/rnd/dispatch-plan.sh", "scripts/rnd/agent-handoff.sh plan"],
-        "paused": "status/show 允许。dispatch-plan 与 agent-handoff.sh plan 退出码 3 并 refuse。",
+        "commands": ["scripts/rnd/status.sh", "scripts/rnd/rnd-state.sh show", "scripts/rnd/inspect.sh", "scripts/rnd/dispatch-plan.sh", "scripts/rnd/agent-handoff.sh plan"],
+        "paused": "status/show 与 inspect.sh 允许。dispatch-plan 与 agent-handoff.sh plan 退出码 3 并 refuse。",
     },
     {
         "id": 3,

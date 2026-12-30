@@ -15,7 +15,7 @@
 | 专业 Agent | `.cursor/agents/` | 项目经理、前端、后端、测试、审查 |
 | Skills / Commands | `.cursor/skills/`、`.cursor/commands/` | 可重复执行的研发动作。两者名称不重复 |
 | Hooks | `.cursor/hooks.json` | 辅助拦截危险 Shell 命令和凭据读取 |
-| 脚本 | `scripts/rnd/` | 状态、检查、打包、审查闸门、台账、worktree、暂停恢复、总控派发计划 |
+| 脚本 | `scripts/rnd/` | 状态、检查、打包、审查闸门、台账、worktree、暂停恢复、总控派发计划、paused 只读巡检 |
 | 脚本实现与测试 | `scripts/rnd/lib/`、`scripts/rnd/tests/` | Python 3.12 标准库实现和回归测试 |
 | 台账 | `docs/rnd/` | 状态、任务、问题、决策、交付、控制开关、worktree 规则、独立审查流程、受控 Resume 方案、Automation 核对 |
 | Worktree | `.cursor/worktrees.json` | 隔离安装依赖，不复制 `.env` |
@@ -45,7 +45,7 @@
 - 独立审查由另一个 Cursor Cloud Agent 执行，使用独立上下文。审查者自行检出被审提交、复算指纹、阅读 diff 和日志，不能只复述开发结论。开发者不能审查自己的改动。结论为 `changes_requested` 或 `rejected` 时，开发整改后重新送审，再由独立审查复审。
 - Codex 与 DeepSeek 审查调用当前暂停。`scripts/rnd/invoke-ai-review.sh` 保持默认关闭；本阶段不把它们当作审查路径。
 - `scripts/rnd/record-review.sh` 记录开发者、审查者、结论、HEAD 和指纹。审查者为空或与开发者相同时拒绝。`export` 生成可携带的结论文件，`import` 从被审提交复算指纹后导入。四份状态台账不计入树哈希；任务状态列和授权列也不进入指纹。
-- `paused` 时 `progress.sh boot` 与 `dispatch-plan.sh` 退出码 3，`action` 为 `refuse`。这不是只读成功。
+- `paused` 时 `progress.sh boot` 与 `dispatch-plan.sh` 退出码 3，`action` 为 `refuse`。这不是只读成功。总控在 `paused` 时改跑 `scripts/rnd/inspect.sh` 做独立只读巡检并生成状态报告，不把 boot 或 bootstrap 的退出码 3 伪装成成功。
 - `scripts/rnd/dispatch-plan.sh` 在 `running` 时只输出总控可执行计划：开发 Agent 与独立审查 Agent 分离、审查失败整改复审、下一步命令，以及机器可读 `spawn` 合同（`role`、`must_separate_from`、`checkout`、`prompt`、`collect_command`、`forbidden`）。它不创建 Cloud Agent，不 `resume`，不写共享状态。实际派工仍走 `dispatch.sh once`。
 - `scripts/rnd/agent-handoff.sh` 是总控可执行的衔接层：`plan` 只读给出下一步 spawn/collect/sync；`record-spawn` 登记角色 Agent；`collect` 回收 head、branch、pr、conclusion、ci、error；`next` 按回收结果给出独立审查、整改复审、PR/CI/合并或台账结清；`heartbeat` 续租；`timeout-recover` 处理过期租约。审查者 ID 不得等于开发者 ID。开发者结果不得自行宣布独立审查通过。仓库脚本不能调用 Cursor 平台 CreateAgent。`paused` 时拒绝推进，不写共享状态。
 - 受控 Resume 真实运行测试方案在 `docs/rnd/RESUME_TEST_PLAN.md`，尚未执行。总控 Automation 草稿未启用，核对记录在 `docs/rnd/AUTOMATIONS.md`。
@@ -61,7 +61,7 @@
 | 已验证 | 研发脚本与 Hook 脚本的回归测试；整改会话中 Shell 和读取 Hook 的实际拦截；审查包过滤和密钥扫描；隔离库检查；worktree 脚本创建和安装 |
 | 仅配置，未在宿主中验证 | `.cursor/agents/`、`.cursor/skills/`、`.cursor/commands/` 的宿主加载；`.cursor/worktrees.json` 由 Agents Window 自动执行；macOS 上的实际运行；`stop` Hook 的执行情况（未配置） |
 | 已验证（Linux Cloud） | `cloud-bootstrap.sh` 幂等；`pr-pipeline` 单测；DeepSeek 桩；`rnd-state` 恢复；Hook 拦截 `gh pr merge` |
-| 部分实现 | `pr-pipeline.sh` 创建/更新 PR、CI 监控、闸门后 `merge-if-ready`（输出 `expected_head_sha`）；`dispatch.sh`；`dispatch-plan.sh` 只输出计划与 spawn 合同、不创建 Cloud Agent；`agent-handoff.sh` 登记生命周期、回收结果、给出下一步，不创建 Cloud Agent；`invoke-ai-review.sh run`（预算>0 + 桩） |
+| 部分实现 | `pr-pipeline.sh` 创建/更新 PR、CI 监控、闸门后 `merge-if-ready`（输出 `expected_head_sha`）；`dispatch.sh`；`dispatch-plan.sh` 只输出计划与 spawn 合同、不创建 Cloud Agent；`agent-handoff.sh` 登记生命周期、回收结果、给出下一步，不创建 Cloud Agent；`inspect.sh` 在 paused 时只读巡检并输出状态报告；`invoke-ai-review.sh run`（预算>0 + 桩） |
 | 未实现 | Dashboard 自动绑定 `environment.json`；Automations 改写；macOS 云主机 Docker（见 internal macos-cloud-verify）；非 Shell 工具拦截；受控 Resume 真实运行；总控 Automation 创建与启用；由脚本真正创建 Cloud Agent |
 
 ## 明确不做

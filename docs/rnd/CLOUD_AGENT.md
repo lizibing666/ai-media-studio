@@ -25,7 +25,7 @@ scripts/rnd/bootstrap-from-git.sh
 scripts/rnd/status.sh
 ```
 
-`bootstrap-from-git.sh` 在 `progress.sh boot` 退出码非 0 时以同一退出码结束。`paused` 时退出码 3，不把 dispatch 写成下一步。
+`bootstrap-from-git.sh` 在 `progress.sh boot` 退出码非 0 时以同一退出码结束。`paused` 时退出码 3，不把 dispatch 写成下一步。不得把该退出码 3 当成只读成功。`paused` 时总控改跑独立只读巡检 `scripts/rnd/inspect.sh`，读取开关、活动任务、开放 PR、CI 和遗留任务后停止。
 
 以下目录在 `tmp/` 下，可能为空：
 
