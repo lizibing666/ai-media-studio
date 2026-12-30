@@ -38,6 +38,6 @@
 | ISS-32 | P3 | 开放 | PR #14 CI 三项各有 1 条 annotation，对应既有 Node.js 20 弃用一类提示。 | 与 ISS-13 同类。本轮不升级 Actions 版本。 |
 | ISS-33 | P3 | 开放 | 独立审查在 detached worktree 中导出时，结论文件 `branch` 字段为 `HEAD`。 | `head` 与指纹正确。不影响本轮 approved 建议。 |
 | ISS-34 | P3 | 开放 | 本轮独立审查未收到审查 ZIP，改为直接检出已推送的被审 HEAD 并复算指纹。 | 审查者已自行复跑 `--all`。完整 ZIP 仍可按打包命令补交。 |
-| ISS-35 | P3 | 开放 | `RESUME_TEST_PLAN.md` 建议步骤第 9 步仍只写确认 dispatch / boot / merge-if-ready 再次拒绝，未点名 `bootstrap-from-git.sh` 与 `dispatch-plan.sh`。 | 回滚第 3 步已点名。方案仍尚未执行。本轮不为 P3 改该文件。 |
-| ISS-36 | P3 | 开放 | `scripts/rnd/lib/dispatch_plan.py` 的 LOOP 第 1 步 paused 说明仍写允许只安装依赖和读取状态。 | 当前 `bootstrap-from-git.sh` 在 paused 时退出码 3。paused 时 `dispatch-plan.sh` 自身仍 refuse。本轮不为 P3 改该文件。 |
-| ISS-37 | P3 | 开放 | `AUTOMATION_COORDINATOR.md` 触发建议段仍只点名 `progress.sh boot` 与 `dispatch-plan.sh` 在 paused 时退出码 3。 | 提示词正文已写明 bootstrap 退出码非 0 必须停止。本轮不为 P3 改该文件。 |
+| ISS-35 | P3 | 已关闭 | `RESUME_TEST_PLAN.md` 建议步骤第 9 步仍只写确认 dispatch / boot / merge-if-ready 再次拒绝，未点名 `bootstrap-from-git.sh` 与 `dispatch-plan.sh`。 | 建议步骤第 9 步已点名 `bootstrap-from-git.sh` 与 `dispatch-plan.sh`。方案仍尚未执行。 |
+| ISS-36 | P3 | 已关闭 | `scripts/rnd/lib/dispatch_plan.py` 的 LOOP 第 1 步 paused 说明仍写允许只安装依赖和读取状态。 | 已改为 paused 时 `bootstrap-from-git.sh` 退出码 3，停止自动推进。 |
+| ISS-37 | P3 | 已关闭 | `AUTOMATION_COORDINATOR.md` 触发建议段仍只点名 `progress.sh boot` 与 `dispatch-plan.sh` 在 paused 时退出码 3。 | 触发建议段已点名 `bootstrap-from-git.sh` 退出码非 0 必须停止。草稿仍未启用。 |

@@ -103,7 +103,7 @@ PR #12（https://github.com/lizibing666/ai-media-studio/pull/12 ，分支 `curso
 6. 检查：`run-checks.sh --all`。独立审查由另一个 Cloud Agent 在独立上下文中执行，不得只复述开发结论。审查者 `record-review.sh export --no-push`；开发侧 import。不通过则开发整改，再独立复审。
 7. PR 与合并：仅当开关为 `running` 时才允许 `pr-pipeline.sh create-or-update` 与 `merge-if-ready`。合并必须绑定 `expected_head_sha`。本方案默认不合并到 `main`，除非所有者对应该测试 PR 另有书面指示。
 8. 失败恢复：人为制造一次检查失败或审查 `changes_requested`，确认回到提交与检查步骤，且不消耗错误的任务名额。租约未过期时不得被其他 Agent 抢走。达到 `max_retries` 必须停止。
-9. 测试结束后立即按回滚方案 pause，确认 dispatch / boot / merge-if-ready 再次拒绝。
+9. 测试结束后立即按回滚方案 pause，确认 `bootstrap-from-git.sh`、`dispatch-plan.sh`、`dispatch.sh once`、`progress.sh boot`、`agent-handoff.sh plan` 与 `merge-if-ready` 再次拒绝。
 10. 全程记录命令、退出码、`rnd-state` SHA 和 CI。任何一步调用付费 API 或改 LIMITS 即判失败。
 
 ## 通过标准

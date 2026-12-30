@@ -20,18 +20,18 @@ LOOP_STEPS = (
         "id": 1,
         "name": "云端自动初始化依赖和测试环境",
         "commands": ["scripts/rnd/cloud-bootstrap.sh", "scripts/rnd/bootstrap-from-git.sh"],
-        "paused": "允许。只安装依赖和读取状态，不写共享状态。",
+        "paused": "cloud-bootstrap 可安装依赖。bootstrap-from-git.sh 在 paused 时退出码 3，停止自动推进。不写共享状态。",
     },
     {
         "id": 2,
         "name": "总控自动读取任务台账并拆解任务",
-        "commands": ["scripts/rnd/status.sh", "scripts/rnd/rnd-state.sh show", "scripts/rnd/dispatch-plan.sh"],
+        "commands": ["scripts/rnd/status.sh", "scripts/rnd/rnd-state.sh show", "scripts/rnd/dispatch-plan.sh", "scripts/rnd/agent-handoff.sh plan"],
         "paused": "status/show 允许。dispatch-plan 退出码 3 并 refuse。",
     },
     {
         "id": 3,
         "name": "自动派发 Cloud Agent",
-        "commands": ["scripts/rnd/dispatch-plan.sh", "scripts/rnd/dispatch.sh once"],
+        "commands": ["scripts/rnd/dispatch-plan.sh", "scripts/rnd/dispatch.sh once", "scripts/rnd/agent-handoff.sh record-spawn"],
         "paused": "两者都拒绝。本脚本即使在 running 时也不创建 Cloud Agent。",
     },
     {
@@ -76,8 +76,13 @@ LOOP_STEPS = (
     {
         "id": 10,
         "name": "失败恢复、任务租约、跨日调度",
-        "commands": ["scripts/rnd/progress.sh boot", "scripts/rnd/dispatch.sh once"],
-        "paused": "boot 与 dispatch 退出码 3。租约、max_retries、max_tasks_per_day 仍以共享状态和 LIMITS 为准。",
+        "commands": [
+            "scripts/rnd/progress.sh boot",
+            "scripts/rnd/dispatch.sh once",
+            "scripts/rnd/agent-handoff.sh heartbeat",
+            "scripts/rnd/agent-handoff.sh timeout-recover",
+        ],
+        "paused": "boot、dispatch 与 agent-handoff plan 退出码 3。租约、max_retries、max_tasks_per_day 仍以共享状态和 LIMITS 为准。",
     },
 )
 
@@ -89,12 +94,88 @@ REVIEW_FAILURE = {
 
 FORBIDDEN = (
     "本脚本不创建 Cloud Agent",
+    "仓库脚本不能调用 Cursor 平台创建 Cloud Agent 的接口",
     "本脚本不调用 set-control.sh resume",
     "本脚本不写 origin/rnd-state",
     "paused 时不得 dispatch、不得建 PR、不得合并",
     "不得调用 Codex、DeepSeek 或真实付费 API",
     "不得启用总控 Automation",
+    "开发者不得自行宣布独立审查通过",
+    "审查者 ID 不得等于开发者 ID",
 )
+
+
+def spawn_contract(
+    *,
+    role: str,
+    reason: str,
+    checkout: str = "",
+    task: str = "",
+    developer_id: str = "",
+    extra: dict | None = None,
+) -> dict:
+    """Machine-readable spawn contract. Never creates a Cloud Agent."""
+    collect = ""
+    prompt: list[str] = []
+    must_separate: list[str] = []
+    if role == "none":
+        payload = {
+            "role": "none",
+            "must_separate_from": [],
+            "checkout": "",
+            "prompt": [],
+            "collect_command": "",
+            "forbidden": list(FORBIDDEN),
+            "reason": reason,
+        }
+        if extra:
+            payload.update(extra)
+        return payload
+    if role == "independent-reviewer":
+        must_separate = ["developer"]
+        if developer_id:
+            must_separate.append(developer_id)
+        prompt = [
+            "使用独立上下文审查，不能只复述开发结论。",
+            "自行检出被审提交、复算指纹、阅读 diff 和日志。",
+            "record-review.sh export --no-push；不得与开发者使用同一 Agent ID。",
+            "结论只能是 approved、changes_requested 或 rejected。",
+        ]
+    elif role == "coordinator":
+        must_separate = ["developer"] if developer_id else []
+        prompt = [
+            "审查通过后执行 pr-pipeline.sh create-or-update、monitor-ci、merge-if-ready。",
+            "merge-if-ready 默认 dry-run，合并必须绑定 expected_head_sha。",
+            "paused 时这些入口拒绝，不得合并。",
+        ]
+    else:
+        prompt = [
+            "按 docs/rnd/LOOP.md 开发、提交、run-checks.sh --all。",
+            "失败则修复后重跑。不得自行宣布独立审查通过。",
+            "完成后由总控 collect，再由独立审查 Agent 审查。",
+        ]
+        if task:
+            prompt.append(f"当前任务 {task}。")
+    if role != "none":
+        collect = (
+            "scripts/rnd/agent-handoff.sh collect --role "
+            f"{role} --agent-id <id> --result-file <json>"
+        )
+    payload = {
+        "role": role,
+        "must_separate_from": must_separate,
+        "checkout": checkout,
+        "prompt": prompt,
+        "collect_command": collect,
+        "forbidden": list(FORBIDDEN),
+        "reason": reason,
+        "separate_from_developer": role in ("independent-reviewer", "coordinator", "developer"),
+    }
+    if role == "independent-reviewer":
+        payload["developer_must_not_review"] = True
+    if extra:
+        payload.update(extra)
+    return payload
 
 
 def _limits_or_die() -> dict:
@@ -141,25 +222,30 @@ def _preview_next(root: Path) -> dict:
     }
 
 
-def _spawn_for_phase(phase: str) -> dict:
+def _spawn_for_phase(phase: str, *, checkout: str = "", task: str = "", developer_id: str = "") -> dict:
     if phase == "review":
-        return {
-            "role": "independent-reviewer",
-            "separate_from_developer": True,
-            "developer_must_not_review": True,
-            "reason": "phase=review：另开独立审查 Cloud Agent，独立上下文，不能由开发 Agent 审查自己。",
-        }
+        return spawn_contract(
+            role="independent-reviewer",
+            reason="phase=review：另开独立审查 Cloud Agent，独立上下文，不能由开发 Agent 审查自己。",
+            checkout=checkout,
+            task=task,
+            developer_id=developer_id,
+        )
     if phase == "pr":
-        return {
-            "role": "coordinator",
-            "separate_from_developer": True,
-            "reason": "phase=pr：总控执行 create-or-update、monitor-ci、merge-if-ready dry-run。paused 时这些入口拒绝。",
-        }
-    return {
-        "role": "developer",
-        "separate_from_developer": True,
-        "reason": f"phase={phase or 'develop'}：派开发 Agent 继续 LOOP 对应步骤。审查仍须另开独立 Agent。",
-    }
+        return spawn_contract(
+            role="coordinator",
+            reason="phase=pr：总控执行 create-or-update、monitor-ci、merge-if-ready dry-run。paused 时这些入口拒绝。",
+            checkout=checkout,
+            task=task,
+            developer_id=developer_id,
+        )
+    return spawn_contract(
+        role="developer",
+        reason=f"phase={phase or 'develop'}：派开发 Agent 继续 LOOP 对应步骤。审查仍须另开独立 Agent。",
+        checkout=checkout,
+        task=task,
+        developer_id=developer_id,
+    )
 
 
 def _steps_resume(active: dict) -> list[str]:
@@ -205,7 +291,7 @@ def build_plan(root: Path | None = None) -> tuple[dict, int]:
         payload.update({
             "action": "refuse",
             "reason": f"CONTROL 为 {mode}，禁止输出派发计划与派工",
-            "spawn": {"role": "none", "reason": "paused 时不派发 Cloud Agent"},
+            "spawn": spawn_contract(role="none", reason="paused 时不派发 Cloud Agent"),
             "next": "停止本轮。不要 dispatch，不要创建 Cloud Agent，不要 resume，不要写 rnd-state。",
         })
         return payload, 3
@@ -216,7 +302,7 @@ def build_plan(root: Path | None = None) -> tuple[dict, int]:
         payload.update({
             "action": "blocked",
             "reason": hint.get("reason"),
-            "spawn": {"role": "none", "reason": "活动任务不可续跑"},
+            "spawn": spawn_contract(role="none", reason="活动任务不可续跑"),
             "next": "停止本轮并报告。不要创建 Cloud Agent。",
         })
         return payload, 2
@@ -229,7 +315,7 @@ def build_plan(root: Path | None = None) -> tuple[dict, int]:
             payload.update({
                 "action": "blocked",
                 "reason": "超过 max_retries",
-                "spawn": {"role": "none"},
+                "spawn": spawn_contract(role="none", reason="超过 max_retries"),
                 "next": "停止本轮。",
             })
             return payload, 2
@@ -237,20 +323,27 @@ def build_plan(root: Path | None = None) -> tuple[dict, int]:
             payload.update({
                 "action": "wait",
                 "reason": "活动任务租约仍由其他 Agent 持有",
-                "spawn": {"role": "none", "reason": "等待租约过期或原持有者完成"},
+                "spawn": spawn_contract(role="none", reason="等待租约过期或原持有者完成"),
                 "next": "本轮不派发。下一次触发再读 boot 与本计划。",
             })
             return payload, 0
         if hint.get("action") == "resume":
             phase = str(active.get("phase") or "develop")
+            checkout = str(hint.get("checkout") or "")
+            agents = active.get("agents") if isinstance(active.get("agents"), dict) else {}
             payload.update({
                 "action": "plan",
                 "kind": "resume",
                 "task": active.get("task"),
                 "phase": phase,
                 "branch": active.get("branch"),
-                "checkout": hint.get("checkout"),
-                "spawn": _spawn_for_phase(phase),
+                "checkout": checkout,
+                "spawn": _spawn_for_phase(
+                    phase,
+                    checkout=checkout,
+                    task=str(active.get("task") or ""),
+                    developer_id=str(agents.get("developer") or ""),
+                ),
                 "steps": _steps_resume(active),
                 "next": "总控按 spawn.role 另开对应 Cloud Agent。本脚本不创建该 Agent。先 dispatch.sh once 领取或续租，再按 LOOP 执行。",
             })
@@ -264,7 +357,7 @@ def build_plan(root: Path | None = None) -> tuple[dict, int]:
             "action": "deferred",
             "reason": "本日已达 max_tasks_per_day，下一项保留到次日",
             "day": day,
-            "spawn": {"role": "none"},
+            "spawn": spawn_contract(role="none", reason="本日已达 max_tasks_per_day"),
             "next": "本轮正常结束。下一次触发必须能接着做。",
         })
         return payload, 0
@@ -279,7 +372,7 @@ def build_plan(root: Path | None = None) -> tuple[dict, int]:
                 "action": "blocked",
                 "reason": f"预览到的任务 {task_id} 属于产品或未授权范围，本计划拒绝派发",
                 "preview": preview,
-                "spawn": {"role": "none"},
+                "spawn": spawn_contract(role="none", reason="产品或未授权范围，拒绝派发"),
                 "next": "停止。产品任务保持待授权。",
             })
             return payload, 2
@@ -288,11 +381,12 @@ def build_plan(root: Path | None = None) -> tuple[dict, int]:
             "kind": "next",
             "task": task_id,
             "preview": preview,
-            "spawn": {
-                "role": "developer",
-                "separate_from_developer": True,
-                "reason": "新任务先派开发 Agent。独立审查必须另开 Agent。",
-            },
+            "spawn": spawn_contract(
+                role="developer",
+                reason="新任务先派开发 Agent。独立审查必须另开 Agent。",
+                checkout="git fetch origin main && git switch -c feat/<名称> origin/main",
+                task=task_id,
+            ),
             "steps": [
                 "scripts/rnd/dispatch.sh once",
                 "从 origin/main 新建功能分支并推送",
@@ -310,7 +404,7 @@ def build_plan(root: Path | None = None) -> tuple[dict, int]:
         "action": preview.get("action") or "none",
         "reason": preview.get("reason") or "当前没有可派发任务",
         "preview": preview,
-        "spawn": {"role": "none"},
+        "spawn": spawn_contract(role="none", reason=str(preview.get("reason") or "当前没有可派发任务")),
         "next": "本轮正常结束。下一次触发继续。",
     })
     return payload, 0 if preview.get("action") in ("none", "deferred") else int(preview.get("exit") or 2)

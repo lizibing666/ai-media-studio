@@ -1,6 +1,6 @@
 # Cursor Cloud Agent 运行约定
 
-修订：2026-12-29。云端执行平台仅为 **Cursor Cloud Agents**。流程见 `docs/rnd/LOOP.md`。
+修订：2026-12-30。云端执行平台仅为 **Cursor Cloud Agents**。流程见 `docs/rnd/LOOP.md`。
 
 ## 环境
 
@@ -46,7 +46,19 @@ scripts/rnd/pr-pipeline.sh merge-if-ready --task <编号>
 
 `create-or-update` 已实现创建或更新 PR，`paused` 时拒绝。`merge-if-ready` 默认 dry-run，并打印 `expected_head_sha`。平台合并必须绑定该 SHA。Cloud Agent Hook 会拒绝直接 `gh pr merge`。
 
-总控在 `running` 时先运行 `scripts/rnd/dispatch-plan.sh` 取得派发计划，再 `dispatch.sh once`。`dispatch-plan.sh` 不创建 Cloud Agent，不 `resume`，不写共享状态。`paused` 时退出码 3。
+总控在 `running` 时先运行 `scripts/rnd/dispatch-plan.sh` 取得派发计划与 `spawn` 合同，再 `scripts/rnd/agent-handoff.sh plan`，然后 `dispatch.sh once`。`dispatch-plan.sh` 与 `agent-handoff.sh plan` 不创建 Cloud Agent，不 `resume`，不写共享状态。`paused` 时退出码 3。
+
+平台侧创建 Cloud Agent 后，总控执行：
+
+```bash
+scripts/rnd/agent-handoff.sh record-spawn --role <developer|independent-reviewer|coordinator> --agent-id <id> --task <编号>
+scripts/rnd/agent-handoff.sh collect --role <角色> --agent-id <id> --result-file <json>
+scripts/rnd/agent-handoff.sh next
+scripts/rnd/agent-handoff.sh heartbeat
+scripts/rnd/agent-handoff.sh timeout-recover
+```
+
+`record-spawn` 要求审查者 ID 不得等于开发者 ID。`collect` 回收 `head`、`branch`、`pr`、`conclusion`、`ci`、`error`。`next` 按回收结果给出独立审查、整改复审、PR/CI/`merge-if-ready` 或台账结清。仓库脚本不能调用 Cursor 平台 CreateAgent。`paused` 时写入类子命令拒绝。
 
 ## 可选 AI 审查辅助
 
