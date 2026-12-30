@@ -326,6 +326,45 @@ def test_subtitles_and_compose_export_qc_passed_film(
     )
     kinds = {item.get("codec_type") for item in json.loads(probe)["streams"]}
     assert "video" in kinds and "audio" in kinds
+    srt_asset = workflow_client.get(f"/api/v1/assets/{subtitles.json()['asset_id']}/file")
+    assert srt_asset.status_code == 200
+    assert "雾还没有散。" in srt_asset.content.decode("utf-8")
+    if "subtitle" in kinds:
+        extracted = tmp_path / "extracted.srt"
+        subprocess.check_call(
+            ["ffmpeg", "-y", "-i", str(target), "-map", "0:s:0", str(extracted)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        assert "雾还没有散。" in extracted.read_text(encoding="utf-8")
+    else:
+        raw = subprocess.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-ss",
+                "0.2",
+                "-i",
+                str(target),
+                "-frames:v",
+                "1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "pipe:1",
+            ]
+        )
+        width, height = 1280, 720
+        assert len(raw) == width * height * 3
+        bottom = raw[(height - 90) * width * 3 :]
+        white = sum(
+            1
+            for index in range(0, len(bottom), 3)
+            if bottom[index] > 200 and bottom[index + 1] > 200 and bottom[index + 2] > 200
+        )
+        assert white > 50
     again = workflow_client.post(f"/api/v1/video-productions/{job['id']}/compose", json={})
     assert again.json()["id"] == body["id"]
     assembled = workflow_client.post(f"/api/v1/video-productions/{job['id']}/assemble", json={})
@@ -359,5 +398,11 @@ def test_cancelled_job_cannot_assemble(
     blocked = workflow_client.post(f"/api/v1/video-productions/{job['id']}/assemble", json={})
     assert blocked.status_code == 409
     assert blocked.json()["detail"]["code"] == "video_production_cancelled"
+    blocked_subtitles = workflow_client.post(f"/api/v1/video-productions/{job['id']}/subtitles", json={})
+    assert blocked_subtitles.status_code == 409
+    assert blocked_subtitles.json()["detail"]["code"] == "video_production_cancelled"
+    blocked_compose = workflow_client.post(f"/api/v1/video-productions/{job['id']}/compose", json={})
+    assert blocked_compose.status_code == 409
+    assert blocked_compose.json()["detail"]["code"] == "video_production_cancelled"
     missing = workflow_client.get(f"/api/v1/video-productions/{job['id']}/subtitles")
     assert missing.status_code == 404
