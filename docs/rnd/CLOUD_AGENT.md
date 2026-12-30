@@ -25,6 +25,8 @@ scripts/rnd/bootstrap-from-git.sh
 scripts/rnd/status.sh
 ```
 
+`bootstrap-from-git.sh` 在 `progress.sh boot` 退出码非 0 时以同一退出码结束。`paused` 时退出码 3，不把 dispatch 写成下一步。
+
 以下目录在 `tmp/` 下，可能为空：
 
 - `tmp/rnd-state/review.json` — 用 `record-review.sh import` 或 `progress.sh recover-review` 重新导入

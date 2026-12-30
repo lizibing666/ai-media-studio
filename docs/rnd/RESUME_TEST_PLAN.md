@@ -77,7 +77,7 @@ PR #12（https://github.com/lizibing666/ai-media-studio/pull/12 ，分支 `curso
 
 1. 立即执行 `scripts/rnd/set-control.sh pause "受控 Resume 测试结束或中止"`。
 2. 确认 `scripts/rnd/rnd-state.sh show` 中 `control.mode` 为 `paused`。
-3. 确认 `dispatch.sh once`、`progress.sh boot`、`next-task.sh` 再次退出码 3，`merge-if-ready` 拒绝合并。
+3. 确认 `bootstrap-from-git.sh`、`dispatch-plan.sh`、`dispatch.sh once`、`progress.sh boot`、`next-task.sh` 再次退出码 3，`merge-if-ready` 拒绝合并。
 4. 不把测试分支合入 `main`。未完成的测试 PR 保持打开或由所有者决定关闭，不自动合并。
 5. 不 force push，不改写 `rnd-state` 历史。若共享状态被误写，停止并报告所有者，不自行覆盖。
 6. 保持 `LIMITS.json`、产品任务授权和 Automation 开关不变。

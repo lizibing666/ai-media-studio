@@ -17,7 +17,7 @@
 身份：优先设置 RND_AGENT_ID。未设置时使用 Cloud Agent 会话标识 CURSOR_CONVERSATION_ID。两者都不存在则停止调度，不要使用共享默认身份。
 
 1. Linux：scripts/rnd/cloud-bootstrap.sh；然后 bootstrap-from-git.sh 与 progress.sh boot。
-2. 若开关为 paused，或 boot 为 refuse/blocked：停止本轮。paused 时 boot 与 dispatch-plan.sh 退出码 3，action 为 refuse。blocked 时 boot 退出码非 0。不要把 paused 下的 boot 当成只读成功。不要 dispatch、不要 dispatch-plan 之后继续派工、不要合并、不要写 rnd-state、不要创建 Cloud Agent。
+2. 若开关为 paused，或 bootstrap / boot 退出码非 0，或 boot 为 refuse/blocked：停止本轮。paused 时 boot、bootstrap-from-git.sh 与 dispatch-plan.sh 退出码 3，action 为 refuse。blocked 时 boot 退出码非 0。不要把 paused 下的 boot 或 bootstrap 退出码 0 当成只读成功。不要 dispatch、不要 dispatch-plan 之后继续派工、不要合并、不要写 rnd-state、不要创建 Cloud Agent。
 3. 若开关为 running：先 scripts/rnd/dispatch-plan.sh，再按计划执行 scripts/rnd/dispatch.sh once。
    - dispatch-plan 只输出计划：creates_cloud_agents、resumes、writes_shared_state 均为 false。按 spawn.role 另开开发 Agent 或独立审查 Agent。审查失败按 on_review_failure 整改并复审。
    - action=resume：按返回的 checkout 检出并推送功能分支，再按 LOOP 阶段映射继续。

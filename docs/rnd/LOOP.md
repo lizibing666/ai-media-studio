@@ -4,13 +4,13 @@
 
 权威控制开关、任务状态和授权在 `origin/rnd-state` 的 `state.json`。`docs/rnd/CONTROL.md` 只保留说明。`docs/rnd/TASK_LEDGER.md` 是说明和镜像，调度与合并结清以共享状态为准。共享分支不存在时，开关视为 `paused`。远程首次创建 orphan 分支只能经 `set-control.sh`，且须 `--owner-authorization`：`init-paused` 创建后为 `paused`；`resume` 在分支不存在时创建后为 `running`，是把开关设为 `running` 的唯一路径。`pause` 在分支不存在时不创建。其他写入在分支不存在时拒绝。
 
-`paused` 时：`dispatch.sh once`、`dispatch-plan.sh`、`progress.sh boot`、`progress.sh update`、`next-task.sh`、`pr-pipeline.sh create-or-update`、`merge-if-ready` 一律拒绝，且不写共享状态。`progress.sh boot` 与 `dispatch-plan.sh` 在 `paused` 时退出码 3，`action` 为 `refuse`。这不是只读成功。`record-review.sh export` 与 `import` 在 `paused` 时允许，便于审查收尾，但共享分支必须已经存在。
+`paused` 时：`dispatch.sh once`、`dispatch-plan.sh`、`progress.sh boot`、`progress.sh update`、`next-task.sh`、`pr-pipeline.sh create-or-update`、`merge-if-ready` 一律拒绝，且不写共享状态。`progress.sh boot`、`dispatch-plan.sh` 与 `bootstrap-from-git.sh` 在 `paused` 时退出码 3。`boot` 与 `dispatch-plan` 的 `action` 为 `refuse`。这不是只读成功。`record-review.sh export` 与 `import` 在 `paused` 时允许，便于审查收尾，但共享分支必须已经存在。
 
 调度和进度写入要求 Agent 身份：优先 `RND_AGENT_ID`；未设置时使用 Cloud Agent 环境中的 `CURSOR_CONVERSATION_ID`；两者都不存在则拒绝，不退回到共享默认身份。
 
 ## 步骤
 
-1. **读状态。** `scripts/rnd/status.sh`；`scripts/rnd/bootstrap-from-git.sh`（只读 `rnd-state.sh show` 与 `progress.sh boot`）。任务状态和授权以 `origin/rnd-state` 为准；`docs/rnd/TASK_LEDGER.md` 是镜像。共享状态不可读时 `status.sh` 报错退出。开关不是 `running` 时停止自动推进。`paused` 时 `progress.sh boot` 退出码 3 并 `refuse`。`blocked` 时退出码非 0。
+1. **读状态。** `scripts/rnd/status.sh`；`scripts/rnd/bootstrap-from-git.sh`（只读 `rnd-state.sh show` 与 `progress.sh boot`）。任务状态和授权以 `origin/rnd-state` 为准；`docs/rnd/TASK_LEDGER.md` 是镜像。共享状态不可读时 `status.sh` 报错退出。开关不是 `running` 时停止自动推进。`paused` 时 `progress.sh boot` 退出码 3 并 `refuse`。`blocked` 时退出码非 0。`bootstrap-from-git.sh` 在 `boot` 退出码非 0 时以同一非 0 退出码结束，且不把 dispatch 写成下一步。
 2. **选任务。** 先运行 `scripts/rnd/dispatch-plan.sh`。它只读共享状态，输出总控可执行计划：开发 Agent 与独立审查 Agent 分离、审查失败后的整改复审、下一步命令。它不创建 Cloud Agent，不 `resume`，不写 `rnd-state`。`paused` 时退出码 3。`running` 时再运行 `scripts/rnd/dispatch.sh once` 做实际派工。`dispatch.sh once` 读取共享状态：有可续跑活动任务则返回要检出的分支和下一步。否则先结清已合并 PR 并清空对应活动任务，这一步不消耗任务名额。然后再检查日上限。`max_tasks_per_day` 为 1，计入指纹，未经所有者重新授权不得改动。达到上限时返回 `deferred`，下一项保留到次日，不算失败。无任务时退出，下一次触发继续。并用共享任务编号查重 Open PR。`gh` 失败则拒绝。暂停时退出码 3。
 3. **打包准备。** `scripts/rnd/pack-review-zip.sh --prepare --task <编号>`。
 4. **建分支。** `git fetch origin main && git switch -c feat/<名称> origin/main`，或 `scripts/rnd/worktree-add.sh`。续跑时按 dispatch 给出的 `checkout` 检出已有分支。
