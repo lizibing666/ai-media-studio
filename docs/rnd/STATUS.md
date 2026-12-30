@@ -180,6 +180,9 @@ CI 通过和独立审查 approved 都不表示可以合并。本轮未 resume，
 - `pr-pipeline.sh create-or-update` 已存在。交付报告不再把“自动创建 PR”写成未实现
 - Resume 方案写入基础设施测试任务 RND-LOOP-SMOKE，最多 1 个真实任务，LIMITS 不变。方案未执行。该任务未写入 `origin/rnd-state`
 - 未 resume，未启用总控 Automation，未做产品功能，未调用 Codex / DeepSeek / 付费 API
+- 开发自测：`scripts/rnd/run-checks.sh --rnd` PASS（95 tests）；`--all` PASS（rnd 95、backend 543、vitest 111、typecheck、build）。检查 HEAD `89e397178179a1d2115f87bdd51fb0522978511a`，指纹 `sha256:b8defdcfeb510e272780be6dfdad68a417f90d84901df180c796c7e543d4a66f`，`simulated: false`。这是开发自测，不是独立审查
+- paused 探针：`dispatch.sh once` 退出码 3；`dispatch-plan.sh` 退出码 3 且 `creates_cloud_agents: false`；`progress.sh boot` 退出码 3；`next-task.sh` 退出码 3；`merge-if-ready --task RND-VERIFY --pr 13` 退出码 2，`拒绝：CONTROL 为 paused，禁止合并。`
+- 探针后 `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`，RND-VERIFY 仍为待审查
 - 开发自测和模拟都不是真实验收通过
 
 <!-- rnd:auto:begin -->

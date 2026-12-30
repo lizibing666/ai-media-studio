@@ -87,6 +87,8 @@
 - `docs/rnd/RESUME_TEST_PLAN.md` 写入基础设施测试任务 RND-LOOP-SMOKE。最多 1 个真实任务。LIMITS 不变，`extra_budget_usd=0`。方案尚未执行
 - 该任务未写入 `origin/rnd-state`
 - 本轮未 resume，未启用总控 Automation，未改 LIMITS
+- 开发自测：`--rnd` PASS（95 tests）；`--all` PASS（rnd 95、backend 543、vitest 111、typecheck、build）。`simulated: false`。不是独立审查，不是真实验收通过
+- paused 探针：dispatch / dispatch-plan / boot / next-task 退出码 3；`merge-if-ready --pr 13` 退出码 2。`origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`
 
 ## 未实现
 
