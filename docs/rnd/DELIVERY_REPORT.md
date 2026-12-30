@@ -134,28 +134,28 @@
 <!-- rnd:auto:begin -->
 ## 自动生成的交付数据
 
-- 生成时间：2026-12-29 16:17:12 Asia/Shanghai
+- 生成时间：2026-12-30 15:45:02 Asia/Shanghai
 - 性质：开发自检记录。
-- 任务：RND-VERIFY 云端研发体系真实验证（待审查）
-- 独立审查：本工作区没有登记独立审查记录。
+- 任务：P-03-SUB 字幕生成和字幕管理（待审查）
+- 独立审查记录：RND-PAUSED-INSPECT，开发者 bc-e35d0142-d7c3-52dd-ba81-0b589e8e6910，审查者 bc-e64f5aa2-2306-504e-9c81-2caa663716de，结论 approved，指纹 `sha256:ab4c4bb29addfe6ec64bbd84974be76d223df6122e746614890fde10ff81e9cc`，回写时校验为无效（代码在审查后已改动，审查失效；当前 HEAD 必须等于被审提交，或处于只修改豁免文件的后代）。身份为自报。
 
 ### 检查结果
 
-- 检查轮次：`20261229-161331-145862`（2026-12-29 16:17:06 Asia/Shanghai）
+- 检查轮次：`20261230-154009-115011`（2026-12-30 15:44:14 Asia/Shanghai）
 - 范围：`all`；结果：**PASS**
-- 检查时 HEAD：`209f922e86cf2f589a8c5f885d4b1b9c9bdd1aeb`
-- 检查时指纹：`sha256:aaac42fb21fe500dee7cdec9b01d67e814e361085378a9d168e5a79d07a7eaad`
-- rnd：PASS Ran 77 tests in 28.763s
+- 检查时 HEAD：`003a0bce1fd6ccd42efdb5ce9760f75c11c256f3`
+- 检查时指纹：`sha256:52c9ed97fa06b672e0d242ada2bfa81fccf719d1d6146b33783a8689b215aaa5`
+- rnd：PASS Ran 126 tests in 73.145s
 - backend-prereq：PASS ffmpeg and ffprobe found
-- backend：PASS 543 passed, 1 warning in 164.99s (0:02:44)
-- vitest：PASS Tests  111 passed (111)
+- backend：PASS 546 passed, 1 warning in 154.69s (0:02:34)
+- vitest：PASS Tests  112 passed (112)
 - typecheck：PASS
 - build：PASS
 
 ### 未关闭问题
 
 - ISS-02（P1，开放）：当前 Cloud Agent 不能创建或改写 Cursor Automations，只能读取已有自动化元数据。
-- ISS-03（P1，开放）：DeepSeek Codex 独立审查通道未接入当前 Worker 模型列表。
+- ISS-03（P1，开放）：Codex 与 DeepSeek 独立审查通道未接入，且本阶段暂停调用。
 - ISS-04（P2，开放）：仓库原先没有 GitHub Actions。
 - ISS-05（P2，开放）：`docs/architecture/PRODUCTION_LOOP_LEDGER.md` 仍写着配音分支未合并。
 - ISS-07（P1，开放）：首轮独立审查所用的 Cloud Agent 会话中，仓库 beforeShellExecution Hook 没有拦截命令。
@@ -169,4 +169,10 @@
 - ISS-23（P3，开放）：Hook 的分支跟踪状态在整条命令中共用，跨 worktree 或切换失败的组合命令可能误判当前分支。
 - ISS-24（P3，开放）：main 的上游被改写后，部分只快进同步写法仍会放行；功能分支上的只快进合并接受任意目标。
 - ISS-25（P3，开放）：worktree 同步 origin/main 后，所有权检查会把上游文件误报为越权修改。
+- ISS-27（P2，开放）：`AUTOMATION_COORDINATOR.md` 曾写 paused 时可 `progress.sh boot`，与实测不符。总控 Automation 仍是草稿，未创建、未启用。
+- ISS-28（P3，开放）：PR #14 与尚未合并的 PR #12 仍有后续合并冲突风险：`RESUME_TEST_PLAN.md`、`STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`。
+- ISS-29（P3，开放）：`STATUS.md` 与 `DELIVERY_REPORT.md` 自动段仍是 2026-12-29 的旧自检摘要。
+- ISS-32（P3，开放）：PR #14 CI 三项各有 1 条 annotation，对应既有 Node.js 20 弃用一类提示。
+- ISS-33（P3，开放）：独立审查在 detached worktree 中导出时，结论文件 `branch` 字段为 `HEAD`。
+- ISS-34（P3，开放）：本轮独立审查未收到审查 ZIP，改为直接检出已推送的被审 HEAD 并复算指纹。
 <!-- rnd:auto:end -->

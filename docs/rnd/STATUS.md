@@ -219,14 +219,23 @@ CI 通过和独立审查 approved 都不表示可以合并。本轮未 resume，
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
 
-- 刷新时间：2026-12-29 17:32 Asia/Shanghai（与上文基线手工对齐；非 `ledger refresh-status` 产物）
-- 分支：`cursor/cloud-paused-verify-f074`（台账回写：CI 通过、独立审查 approved、paused 禁止合并）
-- 对照基线：`main` `a940fe808a8841c124e83fbe1f57126ab0835c13`（PR #10 已合入）
-- 控制开关：远程 `origin/rnd-state` 为 `paused`；状态提交 `44be8a3378cfc5bfea822ccdc35a4afa40896857`；`active` 为 `null`；共享 `review` 仍为 `null`
-- 任务 / 问题 / 独立审查：任务镜像见共享 `state.json` 与 `docs/rnd/TASK_LEDGER.md`。RND-VERIFY 仍为待审查。PR #11 的 Cursor 独立审查结论为 approved，未 import 到共享状态，未启动产品任务
+- 刷新时间：2026-12-30 15:45:02 Asia/Shanghai
+- 分支：`cursor/p03-film-mvp-defc`；刷新时 HEAD：`003a0bce1fd6ccd42efdb5ce9760f75c11c256f3`
+- 控制开关：`running`
+- 任务：待审查 4，待授权 6，已完成 2
+- 问题：开放 21，已关闭 16
+- 独立审查记录：RND-PAUSED-INSPECT，开发者 bc-e35d0142-d7c3-52dd-ba81-0b589e8e6910，审查者 bc-e64f5aa2-2306-504e-9c81-2caa663716de，结论 approved，指纹 `sha256:ab4c4bb29addfe6ec64bbd84974be76d223df6122e746614890fde10ff81e9cc`，回写时校验为无效（代码在审查后已改动，审查失效；当前 HEAD 必须等于被审提交，或处于只修改豁免文件的后代）。身份为自报。
 
-### 最近一轮检查（PR #11）
+### 最近一轮检查
 
-- 范围：CI 三项 SUCCESS；独立审查 approved；`merge-if-ready` 因 paused 拒绝。完整 `--all` 不是本台账分支的目标
-- 说明：被审 HEAD `5b267010ef755ab077aaedb7a7bed257526541ab`。`merge-if-ready --task RND-VERIFY --pr 11` 退出码 2。PR #11 未合并。未执行 `resume`，未把模式设为 `running`
+- 检查轮次：`20261230-154009-115011`（2026-12-30 15:44:14 Asia/Shanghai）
+- 范围：`all`；结果：**PASS**
+- 检查时 HEAD：`003a0bce1fd6ccd42efdb5ce9760f75c11c256f3`
+- 检查时指纹：`sha256:52c9ed97fa06b672e0d242ada2bfa81fccf719d1d6146b33783a8689b215aaa5`
+- rnd：PASS Ran 126 tests in 73.145s
+- backend-prereq：PASS ffmpeg and ffprobe found
+- backend：PASS 546 passed, 1 warning in 154.69s (0:02:34)
+- vitest：PASS Tests  112 passed (112)
+- typecheck：PASS
+- build：PASS
 <!-- rnd:auto:end -->
