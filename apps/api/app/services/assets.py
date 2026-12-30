@@ -767,6 +767,66 @@ def create_generated_audio_asset(
     return asset
 
 
+def create_rendered_asset(
+    session: Session,
+    workspace_id: UUID,
+    project_id: UUID,
+    *,
+    asset_id: UUID,
+    kind: str,
+    origin: str,
+    logical_name: str,
+    storage_path: str,
+    byte_size: int,
+    file_format: str,
+    mime_type: str,
+    checksum_sha256: str,
+    duration_ms: int | None,
+    content_idea_id: UUID,
+    video_task_id: UUID | None = None,
+) -> Asset:
+    if kind not in ASSET_KINDS:
+        raise AssetKindInvalidError
+    if origin not in {"ffmpeg", "generate", "manual"}:
+        raise AssetOriginInvalidError
+    ensure_storage_path(get_storage_root(), storage_path, workspace_id, project_id)
+    project = lock_project(session, workspace_id, project_id)
+    if project.status == "archived":
+        raise ProjectArchivedError
+    _require_idea(session, workspace_id, project.id, content_idea_id)
+    version = _next_version(
+        session,
+        workspace_id=workspace_id,
+        project_id=project.id,
+        kind=kind,
+        logical_name=logical_name,
+        video_task_id=video_task_id,
+    )
+    asset = Asset(
+        id=asset_id,
+        workspace_id=workspace_id,
+        project_id=project.id,
+        video_task_id=video_task_id,
+        task_execution_id=None,
+        kind=kind,
+        logical_name=logical_name,
+        version=version,
+        storage_path=storage_path,
+        byte_size=byte_size,
+        format=file_format,
+        origin=origin,
+        status="active",
+        checksum_sha256=checksum_sha256,
+        duration_ms=duration_ms,
+        content_idea_id=content_idea_id,
+        shot_key=None,
+        mime_type=mime_type,
+    )
+    session.add(asset)
+    _flush_asset(session)
+    return asset
+
+
 def require_reviewable_asset(session: Session, workspace_id: UUID, asset_id: UUID) -> Asset:
     from app.services.asset_files import AssetFileMissingError, resolve_asset_file
 

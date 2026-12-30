@@ -11,7 +11,9 @@ from app.models.script_shot import ScriptShot
 from app.models.shot_asset_link import ShotAssetLink
 from app.models.shot_breakdown import ShotBreakdown
 from app.models.shot_material_requirement import ShotMaterialRequirement
+from app.models.subtitle_track import SubtitleTrack
 from app.models.task_execution import TaskExecution
+from app.models.video_compose_job import VideoComposeJob
 from app.models.video_production_job import VideoProductionJob
 from app.models.voice_generation_task import VoiceGenerationTask
 from app.models.video_task import VideoTask
@@ -34,7 +36,9 @@ __all__ = [
     "ShotAssetLink",
     "ShotBreakdown",
     "ShotMaterialRequirement",
+    "SubtitleTrack",
     "TaskExecution",
+    "VideoComposeJob",
     "VideoProductionJob",
     "VideoTask",
     "VoiceGenerationTask",

@@ -31,6 +31,8 @@ EXPECTED_TABLES = {
     "image_generation_tasks",
     "video_production_jobs",
     "voice_generation_tasks",
+    "subtitle_tracks",
+    "video_compose_jobs",
 }
 
 DEFERRED_TABLES = {

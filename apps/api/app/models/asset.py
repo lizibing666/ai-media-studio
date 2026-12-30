@@ -108,7 +108,8 @@ class Asset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint(
             "mime_type IS NULL OR mime_type IN "
-            "('image/png', 'image/jpeg', 'image/webp', 'image/gif', 'audio/mpeg', 'audio/wav')",
+            "('image/png', 'image/jpeg', 'image/webp', 'image/gif', 'audio/mpeg', 'audio/wav', "
+            "'application/x-subrip', 'video/mp4')",
             name="ck_assets_mime_type",
         ),
         Index(

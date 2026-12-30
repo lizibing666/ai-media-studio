@@ -6,15 +6,20 @@ import { assetFileUrl } from "../api/resources"
 import {
   cancelProductionJob,
   createProductionJob,
+  assembleProductionFilm,
   generateProductionVoiceovers,
   listProductionJobs,
+  readProductionCompose,
   readProductionReadiness,
+  readProductionSubtitles,
   readProductionVoiceovers,
   refreshProductionJob,
   retryVoiceGeneration,
   type ProductionJob,
   type ProductionReadiness,
   type ProductionVoiceover,
+  type SubtitleTrack,
+  type VideoComposeJob,
 } from "../api/productions"
 import { listIdeas, type ContentIdea } from "../api/resources"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
@@ -34,6 +39,8 @@ const ideaId = ref("")
 const readiness = ref<ProductionReadiness | null>(null)
 const jobs = ref<ProductionJob[]>([])
 const voiceovers = ref<ProductionVoiceover | null>(null)
+const subtitles = ref<SubtitleTrack | null>(null)
+const compose = ref<VideoComposeJob | null>(null)
 const selectedId = ref("")
 const loading = ref(true)
 const error = ref("")
@@ -72,6 +79,10 @@ function explain(caught: unknown) {
       project_archived: "已归档项目不能建立生产任务或生成配音。",
       content_idea_archived: "已归档选题不能建立生产任务或生成配音。",
       voice_not_configured: "配音尚未配置，不能生成音频。",
+      film_materials_incomplete: "仍有镜头缺少已通过图片，不能合成成片。",
+      film_voice_incomplete: "仍有镜头缺少当前旁白配音，不能合成成片。",
+      film_compose_failed: "FFmpeg 合成失败，没有写成片成功。",
+      film_qc_failed: "成片没有通过质量检查。",
       voice_generation_retry_blocked: "上次配音结果不明确，确认后才能再次调用。",
       lock_timeout: "当前记录正被其他操作占用，请稍后重试。",
     }
@@ -111,11 +122,23 @@ async function loadJobs(token: number) {
 
 async function loadVoiceovers(token: number) {
   voiceovers.value = null
+  subtitles.value = null
+  compose.value = null
   const jobId = selectedId.value || jobs.value[0]?.id
   if (!jobId) return
   const result = await readProductionVoiceovers(jobId)
   if (!pageGuard.active(token)) return
   voiceovers.value = result
+  try {
+    subtitles.value = await readProductionSubtitles(jobId)
+  } catch (caught) {
+    if (!(caught instanceof ApiError) || caught.status !== 404) throw caught
+  }
+  try {
+    compose.value = await readProductionCompose(jobId)
+  } catch (caught) {
+    if (!(caught instanceof ApiError) || caught.status !== 404) throw caught
+  }
 }
 
 async function load() {
@@ -134,6 +157,8 @@ async function load() {
     readiness.value = null
     jobs.value = []
     voiceovers.value = null
+    subtitles.value = null
+    compose.value = null
     error.value = caught instanceof ApiError ? caught.message : "网络异常，没有得到服务器数据。"
   } finally {
     if (pageGuard.active(token)) loading.value = false
@@ -165,7 +190,7 @@ async function createJob() {
     selectedId.value = job.id
     notice.value =
       job.status === "ready"
-        ? "生产任务已建立。镜头图片已齐，可以开始配音。字幕和成片尚未开始。"
+        ? "生产任务已建立。镜头图片已齐，可以开始配音和成片。任务就绪不等于成片成功。"
         : "生产任务已建立。当前仍缺已通过镜头图片，还不能进入后续制作。"
   })
 }
@@ -181,6 +206,21 @@ async function refreshJob() {
       job.status === "ready"
         ? "已刷新。镜头图片已齐，但任务就绪不等于成片成功。"
         : "已刷新。仍有镜头缺少已通过图片。"
+  })
+}
+
+async function assembleFilm() {
+  if (!selected.value || selected.value.status === "cancelled" || busy.value) return
+  const jobId = selected.value.id
+  await runAction(async (token) => {
+    const result = await assembleProductionFilm(jobId)
+    if (!actionGuard.active(token)) return
+    subtitles.value = result.subtitles
+    compose.value = result.compose
+    notice.value =
+      result.compose.qc_status === "passed"
+        ? "成片文件已导出，并通过本地质量检查。真实付费出图和配音尚未验收。"
+        : "已提交成片合成，但质量检查尚未通过。"
   })
 }
 
@@ -272,7 +312,7 @@ watch(ideaId, (current, previous) => {
     <template v-else>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
       <p class="fine-print">
-        本页建立视频生产任务，检查镜头图片，并按旁白生成配音。任务就绪或配音完成都不等于成片成功。字幕和 FFmpeg 剪辑尚未接入。未配置语音服务时不会用静音文件冒充配音。真实 TTS 供应商尚未验收，本地桩成功不代表真实云端配音成功。
+        本页建立视频生产任务，检查镜头图片，按旁白生成配音，并自动生成字幕、选择视觉风格后用 FFmpeg 合成成片。任务就绪或配音完成都不等于成片成功。未配置语音服务时不会用静音文件冒充配音。真实 TTS 供应商尚未验收，本地桩成功不代表真实云端配音成功。
       </p>
       <div class="toolbar">
         <label>
@@ -333,7 +373,7 @@ watch(ideaId, (current, previous) => {
               <StatusBadge :status="selected.status" :label="productionStatusLabel[selected.status]" />
             </p>
             <p class="fine-print">
-              已通过图片 {{ selected.accepted_shot_count }} / {{ selected.required_shot_count }}。关联视频任务仍为草稿，尚未开始剪辑。
+              已通过图片 {{ selected.accepted_shot_count }} / {{ selected.required_shot_count }}。关联视频任务仍为草稿。配音齐全后可生成字幕并合成成片。
             </p>
             <div class="toolbar">
               <button type="button" :disabled="busy" @click="refreshJob">刷新就绪状态</button>
@@ -344,13 +384,31 @@ watch(ideaId, (current, previous) => {
               >
                 生成配音
               </button>
+              <button
+                type="button"
+                :disabled="busy || selected.status === 'cancelled' || selected.status !== 'ready'"
+                @click="assembleFilm"
+              >
+                生成字幕并合成成片
+              </button>
               <button type="button" class="danger" :disabled="busy" @click="cancelOpen = true">取消任务</button>
             </div>
             <p v-if="voiceovers && !voiceovers.configured" class="fine-print">配音尚未配置。填写本机 TTS 配置前不能生成音频。</p>
             <p v-else-if="voiceovers" class="fine-print">
               已配音 {{ voiceovers.ready_count }} / {{ voiceovers.shot_count }}。配音完成不等于成片成功。真实 TTS 供应商尚未验收。
             </p>
-            <p v-if="selected.status === 'cancelled'" class="fine-print">已取消的生产任务不能继续生成或重试配音。</p>
+            <p v-if="selected.status === 'cancelled'" class="fine-print">已取消的生产任务不能继续生成或重试配音，也不能合成成片。</p>
+            <p v-if="subtitles" class="fine-print">已生成字幕 {{ subtitles.cue_count }} 条。字幕来自镜头旁白，不调用额外付费接口。</p>
+            <p v-if="compose" class="fine-print">
+              视觉风格 {{ compose.visual_style }}，质量检查 {{ compose.qc_status }}。
+              <span v-if="compose.qc_status === 'passed'">本地质量检查通过不等于产品验收。</span>
+            </p>
+            <video
+              v-if="compose?.output_asset_id"
+              controls
+              :src="assetFileUrl(compose.output_asset_id)"
+              style="max-width: 100%"
+            />
             <DataTable v-if="voiceovers && voiceovers.shots?.length">
               <template #head>
                 <th>镜头</th>
