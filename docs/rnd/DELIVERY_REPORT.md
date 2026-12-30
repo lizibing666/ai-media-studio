@@ -105,6 +105,21 @@
 - 审查残留 P3 已记入 ISS-28 至 ISS-34。本轮不为 P3 改非豁免文件
 - 开发自测和模拟都不是真实验收通过
 
+## bootstrap fail-closed 独立审查回写（2026-12-30）
+
+这是开发侧按独立审查结论回写豁免台账，不是开发者自行宣布通过，也不把 RND-VERIFY 标为已完成。
+
+- 被审 HEAD：`1b4ad3daf9720684ae219edd0225148cca64fa0a`
+- 指纹：`sha256:bda2f6aaf756841989171800795458be2c70b4fd8dc8ee6156794cad2cf665b9`
+- 独立审查：**approved**。审查者 `bc-c1fbfa2b-e656-5720-8058-fef6f138c364`。这是 Cursor 独立审查，不是 DeepSeek Codex 审查
+- 该结论只是审查建议，不是验收通过。不能合并，不能 resume，不能启用总控
+- 结论未写入 `origin/rnd-state`，共享 `review` 仍为 `null`。本轮未 import
+- `origin/rnd-state` 仍为 `44be8a3378cfc5bfea822ccdc35a4afa40896857`，`control.mode` 仍为 `paused`
+- 共享状态中 RND-VERIFY 仍为待审查
+- `bootstrap-from-git.sh` 在 paused 时退出码 3，不再把 dispatch 写成下一步。ISS-30、ISS-31 已关闭
+- 审查残留 P3 已记入 ISS-28、ISS-29、ISS-32 至 ISS-37。本轮不为 P3 改非豁免文件
+- 开发自测和模拟都不是真实验收通过
+
 ## 未实现
 
 - Codex 与 DeepSeek 审查及其自动通道（本阶段暂停调用）
