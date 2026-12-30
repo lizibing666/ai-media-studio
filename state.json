@@ -9,13 +9,13 @@
   "active": {
     "task": "RND-LOOP-SMOKE",
     "phase": "develop",
-    "branch": "",
-    "head": "",
-    "fingerprint": "",
+    "branch": "cursor/rnd-loop-smoke-87b9",
+    "head": "11090427a3ff18f9927813f73bcf8b02e58e7b32",
+    "fingerprint": "sha256:a004e54baf01f4205051580770e16afc8c4497ec68ddc165dc1cc0c10bfbae9e",
     "owner": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9",
-    "lease_until": "2026-12-30 14:58:25 Asia/Shanghai",
+    "lease_until": "2026-12-30 15:00:11 Asia/Shanghai",
     "attempt": 0,
-    "updated_at": "2026-12-30 10:58:25 Asia/Shanghai",
+    "updated_at": "2026-12-30 11:00:11 Asia/Shanghai",
     "agents": {
       "developer": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9"
     },
