@@ -30,7 +30,7 @@
 | ISS-24 | P3 | 开放 | main 的上游被改写后，部分只快进同步写法仍会放行；功能分支上的只快进合并接受任意目标。 | 后续统一核对上游为 origin/<当前分支>。 |
 | ISS-25 | P3 | 开放 | worktree 同步 origin/main 后，所有权检查会把上游文件误报为越权修改。 | 后续改为相对最新 main 计算改动。 |
 | ISS-26 | P3 | 已关闭 | 闭环细节未写全：隔离库示例不产出指纹，仅在功能分支恢复开关会被新分支重置，合并后标记已完成未指明分支。 | LOOP.md 已写明共享开关、功能分支收尾和检查指纹。 |
-| ISS-27 | P2 | 开放 | `AUTOMATION_COORDINATOR.md` 曾写 paused 时可 `progress.sh boot`，与实测不符。总控 Automation 仍是草稿，未创建、未启用。 | 文档已按 LOOP 与实测改正：paused 时 boot 与 bootstrap 退出码 3 并 refuse，不是只读成功。paused 巡检改走独立的 `scripts/rnd/inspect.sh`。本环境只能读 Automation 元数据，不能创建或启用。核对见 `docs/rnd/AUTOMATIONS.md`。 |
+| ISS-27 | P2 | 开放 | `AUTOMATION_COORDINATOR.md` 曾写 paused 时可 `progress.sh boot`，与实测不符。总控 Automation 仍是草稿，未创建、未启用。 | 文档已按 LOOP 改正：paused 时 boot 与 bootstrap 预期退出码 3 并 refuse，不是只读成功。paused 巡检改走独立的 `scripts/rnd/inspect.sh`，巡检本身不执行 boot 或 bootstrap。本环境只能读 Automation 元数据，不能创建或启用。核对见 `docs/rnd/AUTOMATIONS.md`。 |
 | ISS-28 | P3 | 开放 | PR #14 与尚未合并的 PR #12 仍有后续合并冲突风险：`RESUME_TEST_PLAN.md`、`STATUS.md`、`DELIVERY_REPORT.md`、`TASK_LEDGER.md`。 | 本轮不合并两边。PR #14 作为单一合入候选。不关闭 PR #12 或 PR #13。 |
 | ISS-29 | P3 | 开放 | `STATUS.md` 与 `DELIVERY_REPORT.md` 自动段仍是 2026-12-29 的旧自检摘要。 | 手工段已记录 PR #14 HEAD `1b4ad3d` 审查回写。自动段未把 RND-VERIFY 标为已完成，也没有把模拟写成验收通过。 |
 | ISS-30 | P3 | 已关闭 | `RESUME_TEST_PLAN.md` 回滚第 3 步未点名 `dispatch-plan.sh`。 | 回滚步骤已点名 `bootstrap-from-git.sh` 与 `dispatch-plan.sh`。方案仍尚未执行。 |

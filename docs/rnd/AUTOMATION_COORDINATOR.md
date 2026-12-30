@@ -7,7 +7,7 @@
 ## 触发建议
 
 - PR 合并到 `main`，或低频定时（例如工作日每 8 小时）。
-- `paused` 时走独立只读巡检：可 `status.sh`、`rnd-state.sh show`、`scripts/rnd/inspect.sh`。`bootstrap-from-git.sh`、`progress.sh boot`、`dispatch-plan.sh` 与 `agent-handoff.sh plan`/`next` 在 `paused` 时退出码 3，`action` 为 `refuse`，不是只读成功。不得把这些退出码 3 忽略或伪装成成功。巡检成功只以 `inspect.sh` 退出码 0 和报告字段为准。巡检后停止本轮。不得 `dispatch`、不得 `merge-if-ready --execute`、不得开新产品任务、不得写共享状态、不得创建 Cloud Agent、不得创建或合并 PR、不得 `resume`。
+- `paused` 时走独立只读巡检：可 `status.sh`、`rnd-state.sh show`、`scripts/rnd/inspect.sh`。`inspect.sh` 不执行 `progress.sh boot` 或 `bootstrap-from-git.sh`，直接读取共享开关，报告当前 `paused` 状态及调度入口的预期拒绝规则。`bootstrap-from-git.sh`、`progress.sh boot`、`dispatch-plan.sh` 与 `agent-handoff.sh plan`/`next` 在 `paused` 时预期退出码 3，`action` 为 `refuse`，不是只读成功。不得把这些退出码 3 忽略或伪装成成功。Open PR 与 CI 只用只读接口查询。必要状态或 PR 信息读取失败时巡检非零退出。巡检成功只以 `inspect.sh` 退出码 0 和报告字段为准。巡检后停止本轮。不得 `dispatch`、不得 `merge-if-ready --execute`、不得开新产品任务、不得写共享状态、不得创建 Cloud Agent、不得创建或合并 PR、不得 `resume`。
 
 ## 提示词
 
@@ -18,9 +18,9 @@
 
 1. Linux：scripts/rnd/cloud-bootstrap.sh。然后读取 scripts/rnd/rnd-state.sh show 或 scripts/rnd/status.sh。
 2. 若开关为 paused：
-   - scripts/rnd/bootstrap-from-git.sh 与 scripts/rnd/progress.sh boot 在 paused 时退出码 3，action 为 refuse。这不是只读成功。不要忽略这两个退出码，也不要把它们改写成 0。
-   - 改走独立只读巡检：scripts/rnd/inspect.sh。该脚本读取共享开关、活动任务、开放 PR、CI 状态和遗留任务，打印状态报告。paused 时巡检退出码 0 表示报告已生成，不表示可以调度。
-   - 巡检报告会记录 boot 与 bootstrap 的退出码，并标明 treated_as_inspect_success 为 false。
+   - 改走独立只读巡检：scripts/rnd/inspect.sh。该脚本直接读取共享开关、活动任务、遗留任务，并用只读接口查询开放 PR 与 CI，打印状态报告。paused 时巡检退出码 0 表示报告已生成，不表示可以调度。
+   - inspect.sh 不执行 progress.sh boot，也不执行 bootstrap-from-git.sh。报告中的 scheduling_gates 只给出这两项及 dispatch 入口的预期拒绝规则：退出码 3，boot / dispatch-plan 的 action 为 refuse，treated_as_inspect_success 为 false。不要为了巡检去执行 boot 或 bootstrap，不要把预期拒绝改写成成功。
+   - 共享状态或 Open PR / CI 读取失败时，inspect.sh 非零退出，没有成功报告。停止本轮。
    - 巡检完成后停止本轮。不要 dispatch，不要 dispatch-plan 之后继续派工，不要写 rnd-state，不要创建 Cloud Agent，不要创建 PR，不要合并，不要 resume。
 3. 若开关为 running：先 scripts/rnd/bootstrap-from-git.sh 与 scripts/rnd/progress.sh boot。bootstrap / boot 退出码非 0，或 boot 为 refuse/blocked 时停止本轮。然后 scripts/rnd/dispatch-plan.sh 与 scripts/rnd/agent-handoff.sh plan，再按计划执行 scripts/rnd/dispatch.sh once。
    - dispatch-plan 只输出计划：creates_cloud_agents、resumes、writes_shared_state 均为 false。spawn 合同含 role、must_separate_from、checkout、prompt、collect_command、forbidden。按 spawn.role 在平台侧另开开发 Agent 或独立审查 Agent，再用 agent-handoff.sh record-spawn 登记。仓库脚本不能调用 CreateAgent。审查失败按 on_review_failure 与 agent-handoff.sh next 整改并复审。
