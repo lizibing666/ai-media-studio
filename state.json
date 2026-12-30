@@ -103,6 +103,14 @@
       "status": "待审查",
       "auth": "已授权",
       "note": "闸门与持久化整改完成，待独立审查"
+    },
+    "RND-LOOP-SMOKE": {
+      "id": "RND-LOOP-SMOKE",
+      "title": "无人值守闭环基础设施冒烟",
+      "priority": "P0",
+      "status": "未开始",
+      "auth": "已授权",
+      "note": "只验证研发闭环脚本与台账，不改产品功能。最多 1 个真实任务。（授权说明：项目所有者 2026-12-30 10:51 Asia/Shanghai 授权执行 RND-LOOP-SMOKE，不含产品任务。）"
     }
   }
 }
