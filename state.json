@@ -1,10 +1,10 @@
 {
   "version": 1,
   "control": {
-    "mode": "running",
-    "updated": "2026-12-30 15:27:56 Asia/Shanghai",
-    "last_reason": "项目所有者 2026-12-30 15:21 Asia/Shanghai 授权仅对 PR #18 执行一次受控 Resume 和合并；合并后立即恢复 paused；不合并 PR #17 和 PR #12",
-    "owner_authorization": "项目所有者 2026-12-30 15:21 Asia/Shanghai 授权仅对 PR #18 执行一次受控 Resume 和合并；合并后立即恢复 paused；不合并 PR #17 和 PR #12"
+    "mode": "paused",
+    "updated": "2026-12-30 15:28:10 Asia/Shanghai",
+    "last_reason": "PR #18 受控合并完成，立即恢复 paused",
+    "owner_authorization": "none"
   },
   "active": {
     "task": "RND-LOOP-SMOKE",
