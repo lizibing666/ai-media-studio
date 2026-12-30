@@ -219,22 +219,22 @@ CI 通过和独立审查 approved 都不表示可以合并。本轮未 resume，
 <!-- rnd:auto:begin -->
 ## 自动刷新状态
 
-- 刷新时间：2026-12-30 15:47:16 Asia/Shanghai
-- 分支：`cursor/p03-film-mvp-defc`；刷新时 HEAD：`2b7b18ad5f94bfb3c00a00c481d594bd3f1558b6`
+- 刷新时间：2026-12-30 15:56:59 Asia/Shanghai
+- 分支：`cursor/p03-film-mvp-defc`；刷新时 HEAD：`4c8d89aade19edc3fb08d0018a9f86ea0914483c`
 - 控制开关：`running`
 - 任务：待审查 4，待授权 6，已完成 2
 - 问题：开放 21，已关闭 16
-- 独立审查记录：P-03-SUB，开发者 bc-e7f47c0c-4ebb-5089-8b5e-999be79cdefc，审查者 bc-eabfaa19-8220-55f5-96c9-3eeeb29e7021，结论 approved，指纹 `sha256:52c9ed97fa06b672e0d242ada2bfa81fccf719d1d6146b33783a8689b215aaa5`，回写时校验为有效。身份为自报。
+- 独立审查记录：P-03-SUB，开发者 bc-e7f47c0c-4ebb-5089-8b5e-999be79cdefc，审查者 bc-eabfaa19-8220-55f5-96c9-3eeeb29e7021，结论 approved，指纹 `sha256:52c9ed97fa06b672e0d242ada2bfa81fccf719d1d6146b33783a8689b215aaa5`，回写时校验为无效（代码在审查后已改动，审查失效；当前 HEAD 必须等于被审提交，或处于只修改豁免文件的后代）。身份为自报。
 
 ### 最近一轮检查
 
-- 检查轮次：`20261230-154009-115011`（2026-12-30 15:44:14 Asia/Shanghai）
+- 检查轮次：`20261230-155243-154604`（2026-12-30 15:56:39 Asia/Shanghai）
 - 范围：`all`；结果：**PASS**
-- 检查时 HEAD：`003a0bce1fd6ccd42efdb5ce9760f75c11c256f3`
-- 检查时指纹：`sha256:52c9ed97fa06b672e0d242ada2bfa81fccf719d1d6146b33783a8689b215aaa5`
-- rnd：PASS Ran 126 tests in 73.145s
+- 检查时 HEAD：`4c8d89aade19edc3fb08d0018a9f86ea0914483c`
+- 检查时指纹：`sha256:c1394118033d54ac49c8d2a22fea5ff5c9ff57529595646e86abea04ab96dfc1`
+- rnd：PASS Ran 126 tests in 70.662s
 - backend-prereq：PASS ffmpeg and ffprobe found
-- backend：PASS 546 passed, 1 warning in 154.69s (0:02:34)
+- backend：PASS 546 passed, 1 warning in 149.23s (0:02:29)
 - vitest：PASS Tests  112 passed (112)
 - typecheck：PASS
 - build：PASS
