@@ -1,10 +1,10 @@
 {
   "version": 1,
   "control": {
-    "mode": "running",
-    "updated": "2026-12-30 10:57:52 Asia/Shanghai",
-    "last_reason": "项目所有者 2026-12-30 10:51 Asia/Shanghai 授权：受控 Resume，只运行一个低风险真实任务 RND-LOOP-SMOKE。不含产品任务，不启用总控 Automation，不开启 Additional Usage。",
-    "owner_authorization": "项目所有者 2026-12-30 10:51 Asia/Shanghai 授权：受控 Resume，只运行一个低风险真实任务 RND-LOOP-SMOKE。不含产品任务，不启用总控 Automation，不开启 Additional Usage。"
+    "mode": "paused",
+    "updated": "2026-12-30 11:37:33 Asia/Shanghai",
+    "last_reason": "受控 Resume 测试结束或中止",
+    "owner_authorization": "none"
   },
   "active": {
     "task": "RND-LOOP-SMOKE",
