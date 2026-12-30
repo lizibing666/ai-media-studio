@@ -39,5 +39,6 @@ fi
 echo "1. Linux Cloud: scripts/rnd/cloud-bootstrap.sh"
 echo "2. scripts/rnd/status.sh"
 echo "3. scripts/rnd/dispatch-plan.sh"
-echo "4. scripts/rnd/dispatch.sh once"
-echo "5. 审查恢复: scripts/rnd/progress.sh recover-review"
+echo "4. scripts/rnd/agent-handoff.sh plan"
+echo "5. scripts/rnd/dispatch.sh once"
+echo "6. 审查恢复: scripts/rnd/progress.sh recover-review"

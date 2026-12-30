@@ -46,7 +46,8 @@
 - Codex 与 DeepSeek 审查调用当前暂停。`scripts/rnd/invoke-ai-review.sh` 保持默认关闭；本阶段不把它们当作审查路径。
 - `scripts/rnd/record-review.sh` 记录开发者、审查者、结论、HEAD 和指纹。审查者为空或与开发者相同时拒绝。`export` 生成可携带的结论文件，`import` 从被审提交复算指纹后导入。四份状态台账不计入树哈希；任务状态列和授权列也不进入指纹。
 - `paused` 时 `progress.sh boot` 与 `dispatch-plan.sh` 退出码 3，`action` 为 `refuse`。这不是只读成功。
-- `scripts/rnd/dispatch-plan.sh` 在 `running` 时只输出总控可执行计划：开发 Agent 与独立审查 Agent 分离、审查失败整改复审、下一步命令。它不创建 Cloud Agent，不 `resume`，不写共享状态。实际派工仍走 `dispatch.sh once`。
+- `scripts/rnd/dispatch-plan.sh` 在 `running` 时只输出总控可执行计划：开发 Agent 与独立审查 Agent 分离、审查失败整改复审、下一步命令，以及机器可读 `spawn` 合同（`role`、`must_separate_from`、`checkout`、`prompt`、`collect_command`、`forbidden`）。它不创建 Cloud Agent，不 `resume`，不写共享状态。实际派工仍走 `dispatch.sh once`。
+- `scripts/rnd/agent-handoff.sh` 是总控可执行的衔接层：`plan` 只读给出下一步 spawn/collect/sync；`record-spawn` 登记角色 Agent；`collect` 回收 head、branch、pr、conclusion、ci、error；`next` 按回收结果给出独立审查、整改复审、PR/CI/合并或台账结清；`heartbeat` 续租；`timeout-recover` 处理过期租约。审查者 ID 不得等于开发者 ID。开发者结果不得自行宣布独立审查通过。仓库脚本不能调用 Cursor 平台 CreateAgent。`paused` 时拒绝推进，不写共享状态。
 - 受控 Resume 真实运行测试方案在 `docs/rnd/RESUME_TEST_PLAN.md`，尚未执行。总控 Automation 草稿未启用，核对记录在 `docs/rnd/AUTOMATIONS.md`。
 - `scripts/rnd/prepare-pr.sh` 只在工作区干净、全量检查通过、审查通过且指纹一致时给出创建或更新计划，并拒绝与其他分支同任务 Open PR 重复。它不直接创建 PR。
 - `scripts/rnd/pr-pipeline.sh create-or-update` 已实现创建或更新 PR。`paused` 时拒绝。
@@ -60,7 +61,7 @@
 | 已验证 | 研发脚本与 Hook 脚本的回归测试；整改会话中 Shell 和读取 Hook 的实际拦截；审查包过滤和密钥扫描；隔离库检查；worktree 脚本创建和安装 |
 | 仅配置，未在宿主中验证 | `.cursor/agents/`、`.cursor/skills/`、`.cursor/commands/` 的宿主加载；`.cursor/worktrees.json` 由 Agents Window 自动执行；macOS 上的实际运行；`stop` Hook 的执行情况（未配置） |
 | 已验证（Linux Cloud） | `cloud-bootstrap.sh` 幂等；`pr-pipeline` 单测；DeepSeek 桩；`rnd-state` 恢复；Hook 拦截 `gh pr merge` |
-| 部分实现 | `pr-pipeline.sh` 创建/更新 PR、CI 监控、闸门后 `merge-if-ready`（输出 `expected_head_sha`）；`dispatch.sh`；`dispatch-plan.sh` 只输出计划、不创建 Cloud Agent；`invoke-ai-review.sh run`（预算>0 + 桩） |
+| 部分实现 | `pr-pipeline.sh` 创建/更新 PR、CI 监控、闸门后 `merge-if-ready`（输出 `expected_head_sha`）；`dispatch.sh`；`dispatch-plan.sh` 只输出计划与 spawn 合同、不创建 Cloud Agent；`agent-handoff.sh` 登记生命周期、回收结果、给出下一步，不创建 Cloud Agent；`invoke-ai-review.sh run`（预算>0 + 桩） |
 | 未实现 | Dashboard 自动绑定 `environment.json`；Automations 改写；macOS 云主机 Docker（见 internal macos-cloud-verify）；非 Shell 工具拦截；受控 Resume 真实运行；总控 Automation 创建与启用；由脚本真正创建 Cloud Agent |
 
 ## 明确不做

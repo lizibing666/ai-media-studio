@@ -7,7 +7,7 @@
 ## 触发建议
 
 - PR 合并到 `main`，或低频定时（例如工作日每 8 小时）。
-- `paused` 时只读：可 `status.sh`、`rnd-state.sh show`。`progress.sh boot` 与 `dispatch-plan.sh` 在 `paused` 时退出码 3，`action` 为 `refuse`，不是只读成功。见到 refuse 或退出码非 0 必须停止本轮。不得 `dispatch`、不得 `merge-if-ready --execute`、不得开新产品任务、不得写共享状态、不得创建 Cloud Agent。
+- `paused` 时只读：可 `status.sh`、`rnd-state.sh show`。`bootstrap-from-git.sh`、`progress.sh boot`、`dispatch-plan.sh` 与 `agent-handoff.sh plan`/`next` 在 `paused` 时退出码 3，`action` 为 `refuse`，不是只读成功。`bootstrap-from-git.sh` 退出码非 0 必须停止本轮。见到 refuse 或退出码非 0 必须停止本轮。不得 `dispatch`、不得 `merge-if-ready --execute`、不得开新产品任务、不得写共享状态、不得创建 Cloud Agent。
 
 ## 提示词
 
@@ -18,8 +18,9 @@
 
 1. Linux：scripts/rnd/cloud-bootstrap.sh；然后 bootstrap-from-git.sh 与 progress.sh boot。
 2. 若开关为 paused，或 bootstrap / boot 退出码非 0，或 boot 为 refuse/blocked：停止本轮。paused 时 boot、bootstrap-from-git.sh 与 dispatch-plan.sh 退出码 3，action 为 refuse。blocked 时 boot 退出码非 0。不要把 paused 下的 boot 或 bootstrap 退出码 0 当成只读成功。不要 dispatch、不要 dispatch-plan 之后继续派工、不要合并、不要写 rnd-state、不要创建 Cloud Agent。
-3. 若开关为 running：先 scripts/rnd/dispatch-plan.sh，再按计划执行 scripts/rnd/dispatch.sh once。
-   - dispatch-plan 只输出计划：creates_cloud_agents、resumes、writes_shared_state 均为 false。按 spawn.role 另开开发 Agent 或独立审查 Agent。审查失败按 on_review_failure 整改并复审。
+3. 若开关为 running：先 scripts/rnd/dispatch-plan.sh 与 scripts/rnd/agent-handoff.sh plan，再按计划执行 scripts/rnd/dispatch.sh once。
+   - dispatch-plan 只输出计划：creates_cloud_agents、resumes、writes_shared_state 均为 false。spawn 合同含 role、must_separate_from、checkout、prompt、collect_command、forbidden。按 spawn.role 在平台侧另开开发 Agent 或独立审查 Agent，再用 agent-handoff.sh record-spawn 登记。仓库脚本不能调用 CreateAgent。审查失败按 on_review_failure 与 agent-handoff.sh next 整改并复审。
+   - 工作中由租约持有者 heartbeat。租约过期执行 timeout-recover。回收结果用 collect，下一步用 next。
    - action=resume：按返回的 checkout 检出并推送功能分支，再按 LOOP 阶段映射继续。
    - action=next：按 LOOP 从第 3 步开始，为返回的任务新建并推送功能分支。
    - action=deferred、none，或本日已达上限：本轮正常结束。下一项保留到次日，不算失败。下一次触发必须能接着做。
@@ -30,7 +31,7 @@
    （dry-run）。仅当退出码 0 时，把输出的 expected_head_sha 交给平台合并工具，并把合并绑定到该 SHA。脚本无法强制平台工具完成这次绑定。
    CI 等待用平台订阅，或对 monitor-ci 做有上限的轮询（退出码 3 表示 pending）。
 6. 独立审查：另一个 Cloud Agent，独立上下文，不能只复述开发结论。流程见 docs/rnd/CODEX_REVIEW.md。不通过则开发整改后再独立复审。Codex 与 DeepSeek 审查调用暂停。export/import 在 paused 时允许，但共享分支必须已存在。
-7. 禁止读密钥文件、禁止未开启预算时的真实 DeepSeek 或 Codex 审查、禁止改产品业务、禁止派生未授权的 Cloud Agent。dispatch-plan.sh 本身不得被当成已经创建了 Cloud Agent。
+7. 禁止读密钥文件、禁止未开启预算时的真实 DeepSeek 或 Codex 审查、禁止改产品业务、禁止派生未授权的 Cloud Agent。dispatch-plan.sh 与 agent-handoff.sh 本身不得被当成已经创建了 Cloud Agent。
 ```
 
 ## 与进度管家的区别
