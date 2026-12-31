@@ -54,7 +54,7 @@ rnd_mask_test_env() {
   export APP_NAME="AI Media Studio"
   export SERVICE_NAME=ai-media-studio-api
   export API_PREFIX=/api/v1
-  export CORS_ORIGINS='["http://127.0.0.1:5173","http://localhost:5173"]'
+  export CORS_ORIGINS='["http://127.0.0.1:5173","http://localhost:5173","http://127.0.0.1:5174","http://localhost:5174"]'
   export PROMPT_ROOT="$(rnd_repo_root)/prompts"
   export ASSET_UPLOAD_MAX_BYTES=8388608
   export VITE_API_BASE_URL=http://127.0.0.1:8000

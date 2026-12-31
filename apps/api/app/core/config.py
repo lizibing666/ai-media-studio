@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     cors_origins: list[str] = [
         "http://127.0.0.1:5173",
         "http://localhost:5173",
+        "http://127.0.0.1:5174",
+        "http://localhost:5174",
     ]
     prompt_root: Path = Field(default_factory=default_prompt_root)
     workflow_lease_mode_enabled: bool = False
