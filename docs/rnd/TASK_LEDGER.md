@@ -15,3 +15,4 @@
 | P-03-PUBLISH | 发布 | P2 | 待授权 | 未授权 | 后置。禁止擅自公开发布。 |
 | N8N-01 | n8n 编排 | P2 | 待授权 | 未授权 | `workflows/n8n/` 仍只有占位。需要项目所有者单独授权。 |
 | RND-VERIFY | 云端研发体系真实验证 | P0 | 待审查 | 已授权 | 仍为待审查，未标为已完成。PR #14 HEAD 1b4ad3d Cursor 独立审查 approved（审查者 bc-c1fbfa2b-e656-5720-8058-fef6f138c364，不是 DeepSeek Codex）。该结论只是审查建议，不是验收通过，不能合并、不能 resume、不能启用总控。结论未写入 origin/rnd-state，review 仍为 null。权威状态仍以 origin/rnd-state 为准，开关仍 paused。RND-LOOP-SMOKE 只写在 RESUME_TEST_PLAN.md，未写入共享状态。开发自测和模拟都不是真实验收通过。 |
+| RND-LOOP-SMOKE | 无人值守闭环基础设施冒烟 | P0 | 待审查 | 已授权 | 只验证研发闭环脚本与台账，不改产品功能。最多 1 个真实任务。（授权说明：项目所有者 2026-12-30 10:51 Asia/Shanghai 授权执行 RND-LOOP-SMOKE，不含产品任务。） |
