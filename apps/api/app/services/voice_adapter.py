@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
+import subprocess
+import tempfile
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
@@ -26,7 +31,10 @@ _PLACEHOLDERS = frozenset(
     }
 )
 _GENERATE_TIMEOUT_SECONDS = 60
-_ALLOWED_PROVIDERS = frozenset({"volcengine", "local-stub"})
+_MACOS_SAY_PROVIDER = "macos-say"
+_MACOS_SAY_MODEL = "say"
+_MACOS_SAY_DEFAULT_SPEAKER = "Tingting"
+_ALLOWED_PROVIDERS = frozenset({"volcengine", "local-stub", _MACOS_SAY_PROVIDER})
 _SUCCESS_CODES = frozenset({0, 20000000})
 
 
@@ -59,10 +67,15 @@ def describe_voice(settings: Settings) -> VoiceStatus:
     model = (settings.tts_model or "").strip()
     speaker = (settings.tts_speaker or "").strip()
     try:
-        _require_config(settings)
+        config = _require_config(settings)
     except VoiceNotConfiguredError:
         return VoiceStatus(configured=False, provider=provider, model=model, speaker=speaker)
-    return VoiceStatus(configured=True, provider=provider, model=model, speaker=speaker)
+    return VoiceStatus(
+        configured=True,
+        provider=config.provider,
+        model=config.model,
+        speaker=config.speaker,
+    )
 
 
 def synthesize_speech(settings: Settings, *, text: str) -> bytes:
@@ -70,6 +83,8 @@ def synthesize_speech(settings: Settings, *, text: str) -> bytes:
     narration = text.strip()
     if not narration:
         raise VoiceResponseInvalidError("narration is empty")
+    if config.provider == _MACOS_SAY_PROVIDER:
+        return _synthesize_macos_say(config.speaker, narration)
     body = {
         "req_params": {
             "text": narration,
@@ -119,6 +134,8 @@ class _VoiceConfig:
 
 def _require_config(settings: Settings) -> _VoiceConfig:
     provider = (settings.tts_provider or "").strip()
+    if provider.lower() == _MACOS_SAY_PROVIDER:
+        return _require_macos_say_config(settings)
     base = (settings.tts_api_base_url or "").strip()
     key = (settings.tts_api_key or "").strip()
     model = (settings.tts_model or "").strip()
@@ -148,6 +165,103 @@ def _require_config(settings: Settings) -> _VoiceConfig:
             generate_url=generate_url,
         )
     raise VoiceNotConfiguredError
+
+
+def _require_macos_say_config(settings: Settings) -> _VoiceConfig:
+    if shutil.which("say") is None or shutil.which("ffmpeg") is None:
+        raise VoiceNotConfiguredError
+    raw_speaker = (settings.tts_speaker or "").strip()
+    speaker = (
+        _MACOS_SAY_DEFAULT_SPEAKER
+        if raw_speaker.lower() in _PLACEHOLDERS
+        else raw_speaker
+    )
+    if speaker not in _macos_say_voices():
+        raise VoiceNotConfiguredError
+    raw_model = (settings.tts_model or "").strip()
+    model = _MACOS_SAY_MODEL if raw_model.lower() in _PLACEHOLDERS else raw_model
+    return _VoiceConfig(
+        provider=_MACOS_SAY_PROVIDER,
+        model=model,
+        speaker=speaker,
+        api_key="",
+        generate_url="",
+    )
+
+
+@lru_cache(maxsize=1)
+def _macos_say_voices() -> frozenset[str]:
+    say_bin = shutil.which("say")
+    if say_bin is None:
+        return frozenset()
+    try:
+        completed = subprocess.run(
+            [say_bin, "-v", "?"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return frozenset()
+    voices: set[str] = set()
+    for line in (completed.stdout or "").splitlines():
+        name = line.split(None, 1)[0].strip() if line.strip() else ""
+        if name:
+            voices.add(name)
+    return frozenset(voices)
+
+
+def _synthesize_macos_say(speaker: str, text: str) -> bytes:
+    say_bin = shutil.which("say")
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if say_bin is None or ffmpeg_bin is None:
+        raise VoiceNotConfiguredError
+    with tempfile.TemporaryDirectory(prefix="macos-say-") as tmp:
+        aiff_path = Path(tmp) / "speech.aiff"
+        mp3_path = Path(tmp) / "speech.mp3"
+        try:
+            subprocess.run(
+                [say_bin, "-v", speaker, "-o", str(aiff_path), text],
+                check=True,
+                capture_output=True,
+                timeout=_GENERATE_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            raise VoiceProviderTimeoutError("provider request timed out") from None
+        except (OSError, subprocess.CalledProcessError):
+            raise VoiceProviderError("provider request failed") from None
+        if not aiff_path.is_file() or aiff_path.stat().st_size == 0:
+            raise VoiceResponseInvalidError("provider returned no audio")
+        try:
+            subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-i",
+                    str(aiff_path),
+                    "-codec:a",
+                    "libmp3lame",
+                    "-q:a",
+                    "4",
+                    str(mp3_path),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=_GENERATE_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            raise VoiceProviderTimeoutError("provider request timed out") from None
+        except (OSError, subprocess.CalledProcessError):
+            raise VoiceProviderError("provider request failed") from None
+        if not mp3_path.is_file():
+            raise VoiceResponseInvalidError("provider returned no audio")
+        payload = mp3_path.read_bytes()
+    if not payload:
+        raise VoiceResponseInvalidError("provider returned no audio")
+    if len(payload) > max_upload_bytes():
+        raise VoiceResponseInvalidError("provider returned oversized audio")
+    return payload
 
 
 def _parse_stream(raw: bytes) -> bytes:

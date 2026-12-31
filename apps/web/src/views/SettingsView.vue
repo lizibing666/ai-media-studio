@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue"
 import { ApiError, apiBaseUrl } from "../api/client"
-import { archiveProject, listProjects, readHealth, type Project } from "../api/resources"
+import { archiveProject, listProjects, readHealth, readVoiceStatus, type Project } from "../api/resources"
 import { readReaperStatus } from "../api/workflows"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
 import EmptyState from "../components/ui/EmptyState.vue"
@@ -28,6 +28,13 @@ const busy = ref(false)
 const archiveTarget = ref("")
 const projectGuard = createRequestGuard()
 const archiveGuard = createRequestGuard()
+const voiceGuard = createRequestGuard()
+const voiceLoading = ref(true)
+const voiceError = ref("")
+const voiceConfigured = ref(false)
+const voiceProvider = ref("")
+const voiceModel = ref("")
+const voiceSpeaker = ref("")
 
 async function check() {
   const token = healthGuard.next()
@@ -92,8 +99,32 @@ async function confirmArchive() {
   }
 }
 
+async function loadVoiceStatus() {
+  const token = voiceGuard.next()
+  voiceLoading.value = true
+  voiceError.value = ""
+  try {
+    const status = await readVoiceStatus()
+    if (!voiceGuard.active(token)) return
+    voiceConfigured.value = status.configured
+    voiceProvider.value = status.provider
+    voiceModel.value = status.model
+    voiceSpeaker.value = status.speaker
+  } catch (caught) {
+    if (!voiceGuard.active(token)) return
+    voiceConfigured.value = false
+    voiceProvider.value = ""
+    voiceModel.value = ""
+    voiceSpeaker.value = ""
+    voiceError.value = caught instanceof ApiError ? caught.message : "网络异常，没有得到配音配置状态。"
+  } finally {
+    if (voiceGuard.active(token)) voiceLoading.value = false
+  }
+}
+
 onMounted(() => {
   void loadProjects()
+  void loadVoiceStatus()
 })
 </script>
 
@@ -139,9 +170,24 @@ onMounted(() => {
       </ul>
     </article>
     <article class="panel">
+      <h2>配音状态</h2>
+      <p class="fine-print">这里只显示当前语音服务是否可用，不填写、不展示密钥和供应商地址。本机可用 macOS 系统语音，不产生订阅费用。</p>
+      <LoadingState v-if="voiceLoading" />
+      <ErrorState v-else-if="voiceError" :message="voiceError" @retry="loadVoiceStatus" />
+      <template v-else>
+        <p v-if="voiceConfigured" class="notice info" role="status">
+          配音已配置：{{ voiceProvider || "未知提供方" }}
+          <span v-if="voiceModel">，模型 {{ voiceModel }}</span>
+          <span v-if="voiceSpeaker">，音色 {{ voiceSpeaker }}</span>
+        </p>
+        <p v-else class="notice" role="status">配音尚未配置。未配置时不会用静音或测试音频冒充人声。</p>
+        <p v-if="voiceProvider === 'macos-say'" class="fine-print">当前使用本机系统语音，不是云端付费配音，也不等于云端 TTS 验收。</p>
+      </template>
+    </article>
+    <article class="panel">
       <h2>尚未建设</h2>
       <ul class="plain-list">
-        <li><span>模型供应商、密钥和调用配置还没有对应的管理接口。</span></li>
+        <li><span>模型供应商密钥仍只写在本机配置里，这个页面不提供密钥管理接口。</span></li>
         <li><span>自动化编排和自动发布不在这个控制台里配置。</span></li>
         <li><span>这里不会展示虚构的模型、账号或任务。</span></li>
       </ul>

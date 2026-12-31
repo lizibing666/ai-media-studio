@@ -12,10 +12,12 @@ from pathlib import Path
 import pytest
 
 from app.core.config import Settings
+from app.services.asset_files import validate_audio_bytes
 from app.services.voice_adapter import (
     VoiceNotConfiguredError,
     VoiceProviderError,
     VoiceResponseInvalidError,
+    _macos_say_voices,
     describe_voice,
     synthesize_speech,
 )
@@ -160,3 +162,102 @@ def test_empty_audio_is_rejected(stub_server) -> None:
     _Stub.response_body = json.dumps({"code": 0, "message": "OK", "data": None}).encode("utf-8")
     with pytest.raises(VoiceResponseInvalidError):
         synthesize_speech(_settings(stub_server), text="码头")
+
+
+def _macos_settings(**overrides: str) -> Settings:
+    values = {
+        "tts_provider": "macos-say",
+        "tts_api_base_url": "",
+        "tts_api_key": "",
+        "tts_model": "say",
+        "tts_speaker": "Tingting",
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def test_macos_say_is_unconfigured_without_say(monkeypatch: pytest.MonkeyPatch) -> None:
+    _macos_say_voices.cache_clear()
+    monkeypatch.setattr("app.services.voice_adapter.shutil.which", lambda _name: None)
+    status = describe_voice(_macos_settings())
+    assert status.configured is False
+    with pytest.raises(VoiceNotConfiguredError):
+        synthesize_speech(_macos_settings(), text="流程清楚。")
+
+
+def test_macos_say_does_not_need_api_key(monkeypatch: pytest.MonkeyPatch, mp3_bytes: bytes) -> None:
+    _macos_say_voices.cache_clear()
+    monkeypatch.setattr(
+        "app.services.voice_adapter.shutil.which",
+        lambda name: f"/usr/bin/{name}" if name in {"say", "ffmpeg"} else None,
+    )
+    monkeypatch.setattr(
+        "app.services.voice_adapter._macos_say_voices",
+        lambda: frozenset({"Tingting"}),
+    )
+    captured: dict[str, object] = {}
+
+    def fake_run(command, **kwargs):  # noqa: ANN001
+        captured["command"] = command
+        if command[0].endswith("say"):
+            Path(command[command.index("-o") + 1]).write_bytes(b"FORM-fake-aiff")
+        elif command[0].endswith("ffmpeg"):
+            Path(command[-1]).write_bytes(mp3_bytes)
+        return subprocess.CompletedProcess(command, 0, b"", b"")
+
+    monkeypatch.setattr("app.services.voice_adapter.subprocess.run", fake_run)
+    status = describe_voice(_macos_settings(tts_api_key=""))
+    assert status.configured is True
+    assert status.provider == "macos-say"
+    assert status.speaker == "Tingting"
+    payload = synthesize_speech(_macos_settings(tts_api_key="replace-with-local-secret"), text="流程清楚。")
+    assert payload == mp3_bytes
+    command = captured["command"]
+    assert isinstance(command, list)
+    assert "流程清楚。" not in json.dumps(status.__dict__)
+
+
+def test_macos_say_rejects_unknown_speaker(monkeypatch: pytest.MonkeyPatch) -> None:
+    _macos_say_voices.cache_clear()
+    monkeypatch.setattr(
+        "app.services.voice_adapter.shutil.which",
+        lambda name: f"/usr/bin/{name}" if name in {"say", "ffmpeg"} else None,
+    )
+    monkeypatch.setattr(
+        "app.services.voice_adapter._macos_say_voices",
+        lambda: frozenset({"Tingting"}),
+    )
+    status = describe_voice(_macos_settings(tts_speaker="NotARealVoice"))
+    assert status.configured is False
+
+
+@pytest.mark.skipif(
+    __import__("shutil").which("say") is None or __import__("shutil").which("ffmpeg") is None,
+    reason="macOS say and ffmpeg are required for local speech",
+)
+def test_macos_say_produces_real_speech_mp3(tmp_path: Path) -> None:
+    _macos_say_voices.cache_clear()
+    payload = synthesize_speech(_macos_settings(), text="个人工作室做内容，流程要清楚。")
+    mime, extension, _digest = validate_audio_bytes(payload)
+    assert mime == "audio/mpeg"
+    assert extension == "mp3"
+    assert len(payload) > 1000
+    target = tmp_path / "speech.mp3"
+    target.write_bytes(payload)
+    probe = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=nw=1:nk=1",
+            str(target),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    duration = float(probe.stdout.strip())
+    assert duration > 0.8

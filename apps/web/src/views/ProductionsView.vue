@@ -393,7 +393,7 @@ watch(ideaId, (current, previous) => {
               </button>
               <button type="button" class="danger" :disabled="busy" @click="cancelOpen = true">取消任务</button>
             </div>
-            <p v-if="voiceovers && !voiceovers.configured" class="fine-print">配音尚未配置。填写本机 TTS 配置前不能生成音频。</p>
+            <p v-if="voiceovers && !voiceovers.configured" class="fine-print">配音尚未配置。启用本机系统语音或填写本机 TTS 配置前不能生成音频。</p>
             <p v-else-if="voiceovers" class="fine-print">
               已配音 {{ voiceovers.ready_count }} / {{ voiceovers.shot_count }}。配音完成不等于成片成功。真实 TTS 供应商尚未验收。
             </p>
