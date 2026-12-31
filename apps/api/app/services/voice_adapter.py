@@ -47,6 +47,48 @@ class VoiceResponseInvalidError(Exception):
 
 
 @dataclass(frozen=True)
+class VoiceOptions:
+    """Optional delivery controls for seed-tts-2.0.
+
+    Ranges follow the provider protocol: speech_rate and loudness_rate are
+    -50..100 (0 is normal), emotion_scale is 1..5 and only applies to
+    voices that support the named emotion.  Every field left as None is
+    omitted from the request, preserving the legacy payload exactly.
+    """
+
+    speech_rate: int | None = None
+    loudness_rate: int | None = None
+    emotion: str | None = None
+    emotion_scale: int | None = None
+
+    def validated(self) -> "VoiceOptions":
+        for name, value in (
+            ("speech_rate", self.speech_rate),
+            ("loudness_rate", self.loudness_rate),
+        ):
+            if value is not None and not -50 <= value <= 100:
+                raise VoiceResponseInvalidError(f"{name} must be between -50 and 100")
+        if self.emotion_scale is not None and not 1 <= self.emotion_scale <= 5:
+            raise VoiceResponseInvalidError("emotion_scale must be between 1 and 5")
+        emotion = self.emotion.strip() if self.emotion else None
+        return VoiceOptions(
+            speech_rate=self.speech_rate,
+            loudness_rate=self.loudness_rate,
+            emotion=emotion or None,
+            emotion_scale=self.emotion_scale,
+        )
+
+
+def voice_options_from_settings(settings: Settings) -> VoiceOptions:
+    return VoiceOptions(
+        speech_rate=settings.tts_speech_rate,
+        loudness_rate=settings.tts_loudness_rate,
+        emotion=settings.tts_emotion or None,
+        emotion_scale=settings.tts_emotion_scale,
+    ).validated()
+
+
+@dataclass(frozen=True)
 class VoiceStatus:
     configured: bool
     provider: str
@@ -65,19 +107,34 @@ def describe_voice(settings: Settings) -> VoiceStatus:
     return VoiceStatus(configured=True, provider=provider, model=model, speaker=speaker)
 
 
-def synthesize_speech(settings: Settings, *, text: str) -> bytes:
+def synthesize_speech(
+    settings: Settings,
+    *,
+    text: str,
+    options: VoiceOptions | None = None,
+) -> bytes:
     config = _require_config(settings)
     narration = text.strip()
     if not narration:
         raise VoiceResponseInvalidError("narration is empty")
+    effective = (options or voice_options_from_settings(settings)).validated()
+    audio_params: dict[str, object] = {
+        "format": "mp3",
+        "sample_rate": 24000,
+    }
+    if effective.speech_rate is not None:
+        audio_params["speech_rate"] = effective.speech_rate
+    if effective.loudness_rate is not None:
+        audio_params["loudness_rate"] = effective.loudness_rate
+    if effective.emotion is not None:
+        audio_params["emotion"] = effective.emotion
+    if effective.emotion_scale is not None:
+        audio_params["emotion_scale"] = effective.emotion_scale
     body = {
         "req_params": {
             "text": narration,
             "speaker": config.speaker,
-            "audio_params": {
-                "format": "mp3",
-                "sample_rate": 24000,
-            },
+            "audio_params": audio_params,
         }
     }
     payload = json.dumps(body, ensure_ascii=False).encode("utf-8")

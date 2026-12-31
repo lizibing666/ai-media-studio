@@ -57,6 +57,9 @@ export const imageGenerationStatusLabel: Record<string, string> = {
 export const productionStatusLabel: Record<string, string> = {
   blocked: "阻塞",
   ready: "图片已齐",
+  composing: "合成中",
+  done: "成片完成",
+  failed: "合成失败",
   cancelled: "已取消",
 }
 

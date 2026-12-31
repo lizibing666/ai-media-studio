@@ -2,8 +2,12 @@
 
 from uuid import UUID
 
+from datetime import datetime
+
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
+    DateTime,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -52,6 +56,12 @@ class VideoProductionJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             name="fk_video_production_jobs_breakdown_project_workspace",
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["composed_asset_id", "project_id", "workspace_id"],
+            ["assets.id", "assets.project_id", "assets.workspace_id"],
+            name="fk_video_production_jobs_composed_asset",
+            ondelete="RESTRICT",
+        ),
         UniqueConstraint(
             "id",
             "project_id",
@@ -60,7 +70,7 @@ class VideoProductionJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         UniqueConstraint("video_task_id", name="uq_video_production_jobs_video_task"),
         CheckConstraint(
-            "status IN ('blocked', 'ready', 'cancelled')",
+            "status IN ('blocked', 'ready', 'composing', 'done', 'failed', 'cancelled')",
             name="ck_video_production_jobs_status",
         ),
         CheckConstraint("title <> ''", name="ck_video_production_jobs_title"),
@@ -77,7 +87,7 @@ class VideoProductionJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "uq_video_production_jobs_active_idea",
             "content_idea_id",
             unique=True,
-            postgresql_where=text("status IN ('blocked', 'ready')"),
+            postgresql_where=text("status IN ('blocked', 'ready', 'composing')"),
         ),
         Index(
             "ix_video_production_jobs_workspace_project_created",
@@ -98,3 +108,9 @@ class VideoProductionJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     shot_count: Mapped[int] = mapped_column(Integer, nullable=False)
     required_shot_count: Mapped[int] = mapped_column(Integer, nullable=False)
     accepted_shot_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    composed_asset_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), nullable=True)
+    composition_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    composed_duration_ms: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    composed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

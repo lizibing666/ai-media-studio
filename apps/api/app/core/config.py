@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     tts_api_key: str = ""
     tts_model: str = ""
     tts_speaker: str = ""
+    # Optional Doubao TTS delivery controls.  None keeps the provider
+    # default and the exact legacy request shape.
+    tts_speech_rate: int | None = None
+    tts_loudness_rate: int | None = None
+    tts_emotion: str = ""
+    tts_emotion_scale: int | None = None
     asset_upload_max_bytes: int = 8 * 1024 * 1024
 
     model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore")

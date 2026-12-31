@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-ProductionStatus = Literal["blocked", "ready", "cancelled"]
+ProductionStatus = Literal["blocked", "ready", "composing", "done", "failed", "cancelled"]
 RequirementStatus = Literal["missing", "linked", "submitted", "accepted", "rejected"]
 ReadinessBlocker = Literal[
     "script_not_accepted",
@@ -48,6 +48,12 @@ class VideoProductionReadinessResponse(BaseModel):
     shots: list[VideoProductionShotResponse]
 
 
+class VideoProductionComposeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bgm_asset_id: UUID | None = None
+
+
 class VideoProductionJobResponse(BaseModel):
     id: UUID
     workspace_id: UUID
@@ -62,6 +68,10 @@ class VideoProductionJobResponse(BaseModel):
     required_shot_count: int
     accepted_shot_count: int
     shots: list[VideoProductionShotResponse]
+    composed_asset_id: UUID | None = None
+    composition_error: str | None = None
+    composed_duration_ms: int | None = None
+    composed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -71,3 +81,12 @@ class VideoProductionJobListResponse(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class VideoProductionCompositionResponse(BaseModel):
+    job_id: UUID
+    status: ProductionStatus
+    composed_asset_id: UUID | None
+    composition_error: str | None
+    composed_duration_ms: int | None
+    composed_at: datetime | None

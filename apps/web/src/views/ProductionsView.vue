@@ -5,6 +5,7 @@ import { ApiError } from "../api/client"
 import { assetFileUrl } from "../api/resources"
 import {
   cancelProductionJob,
+  composeProductionJob,
   createProductionJob,
   generateProductionVoiceovers,
   listProductionJobs,
@@ -72,6 +73,9 @@ function explain(caught: unknown) {
       project_archived: "已归档项目不能建立生产任务或生成配音。",
       content_idea_archived: "已归档选题不能建立生产任务或生成配音。",
       voice_not_configured: "配音尚未配置，不能生成音频。",
+      composition_not_ready: "镜头图片和配音还没有全部齐备，不能合成成片。",
+      composition_in_progress: "成片正在合成中，请稍后再看。",
+      composition_bgm_invalid: "所选背景音乐不是本项目可用的音频素材。",
       voice_generation_retry_blocked: "上次配音结果不明确，确认后才能再次调用。",
       lock_timeout: "当前记录正被其他操作占用，请稍后重试。",
     }
@@ -165,7 +169,7 @@ async function createJob() {
     selectedId.value = job.id
     notice.value =
       job.status === "ready"
-        ? "生产任务已建立。镜头图片已齐，可以开始配音。字幕和成片尚未开始。"
+        ? "生产任务已建立。镜头图片已齐，可以开始配音。可以继续生成配音并合成成片。"
         : "生产任务已建立。当前仍缺已通过镜头图片，还不能进入后续制作。"
   })
 }
@@ -179,8 +183,22 @@ async function refreshJob() {
     selectedId.value = job.id
     notice.value =
       job.status === "ready"
-        ? "已刷新。镜头图片已齐，但任务就绪不等于成片成功。"
+        ? "已刷新。镜头图片已齐，配音齐备后可以合成成片。"
         : "已刷新。仍有镜头缺少已通过图片。"
+  })
+}
+
+async function composeJob() {
+  if (!selected.value || selected.value.status === "cancelled" || busy.value) return
+  const jobId = selected.value.id
+  await runAction(async (token) => {
+    const job = await composeProductionJob(jobId)
+    if (!actionGuard.active(token)) return
+    selectedId.value = job.id
+    notice.value =
+      job.status === "done"
+        ? "成片合成完成，可以在下方预览竖屏视频。"
+        : `成片合成失败：${job.composition_error || "未知错误"}`
   })
 }
 
@@ -272,7 +290,7 @@ watch(ideaId, (current, previous) => {
     <template v-else>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
       <p class="fine-print">
-        本页建立视频生产任务，检查镜头图片，并按旁白生成配音。任务就绪或配音完成都不等于成片成功。字幕和 FFmpeg 剪辑尚未接入。未配置语音服务时不会用静音文件冒充配音。真实 TTS 供应商尚未验收，本地桩成功不代表真实云端配音成功。
+        本页建立视频生产任务，检查镜头图片，按旁白生成配音，并用 FFmpeg 合成带字幕的竖屏成片。未配置语音服务时不会用静音文件冒充配音。真实 TTS 供应商尚未验收，本地桩成功不代表真实云端配音成功。
       </p>
       <div class="toolbar">
         <label>
@@ -333,7 +351,7 @@ watch(ideaId, (current, previous) => {
               <StatusBadge :status="selected.status" :label="productionStatusLabel[selected.status]" />
             </p>
             <p class="fine-print">
-              已通过图片 {{ selected.accepted_shot_count }} / {{ selected.required_shot_count }}。关联视频任务仍为草稿，尚未开始剪辑。
+              已通过图片 {{ selected.accepted_shot_count }} / {{ selected.required_shot_count }}。图片与配音齐备后可合成 1080×1920 竖屏成片。
             </p>
             <div class="toolbar">
               <button type="button" :disabled="busy" @click="refreshJob">刷新就绪状态</button>
@@ -344,6 +362,14 @@ watch(ideaId, (current, previous) => {
               >
                 生成配音
               </button>
+              <button
+                type="button"
+                class="primary"
+                :disabled="busy || selected.status === 'cancelled' || selected.status === 'composing'"
+                @click="composeJob"
+              >
+                {{ selected.status === "done" ? "重新合成成片" : "合成成片" }}
+              </button>
               <button type="button" class="danger" :disabled="busy" @click="cancelOpen = true">取消任务</button>
             </div>
             <p v-if="voiceovers && !voiceovers.configured" class="fine-print">配音尚未配置。填写本机 TTS 配置前不能生成音频。</p>
@@ -351,6 +377,22 @@ watch(ideaId, (current, previous) => {
               已配音 {{ voiceovers.ready_count }} / {{ voiceovers.shot_count }}。配音完成不等于成片成功。真实 TTS 供应商尚未验收。
             </p>
             <p v-if="selected.status === 'cancelled'" class="fine-print">已取消的生产任务不能继续生成或重试配音。</p>
+            <p v-if="selected.status === 'failed' && selected.composition_error" class="fine-print">
+              上次合成失败：{{ selected.composition_error }}
+            </p>
+            <div v-if="selected.composed_asset_id" class="panel">
+              <h4>成片预览</h4>
+              <video
+                controls
+                playsinline
+                style="width: min(360px, 100%); aspect-ratio: 9 / 16; background: #000"
+                :src="assetFileUrl(selected.composed_asset_id)"
+              />
+              <p class="fine-print">
+                时长 {{ selected.composed_duration_ms ? (selected.composed_duration_ms / 1000).toFixed(1) : "-" }} 秒，
+                1080×1920，带字幕与响度标准化。
+              </p>
+            </div>
             <DataTable v-if="voiceovers && voiceovers.shots?.length">
               <template #head>
                 <th>镜头</th>
