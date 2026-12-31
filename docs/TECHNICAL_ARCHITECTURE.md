@@ -123,7 +123,7 @@ P-03 第一批在已通过脚本和拆镜头之后建立最小生产任务。新
 
 ## 字幕与 FFmpeg 成片
 
-P-03 字幕与成片 MVP 在镜头图片已通过且每个镜头有当前旁白配音后，按镜头旁白生成 SRT，写入 `storage/projects/`，再按镜头画面描述选择 `documentary_motion`、`tech_3d` 或 `character_2d3d`，用本机 FFmpeg 把静帧做成对应运镜并拼接。优先把字幕烧进画面；若本机 FFmpeg 不能烧字幕，则封装 `mov_text` 字幕轨。成片写入 `storage/videos/`，并用 ffprobe 检查视频流、音频流、时长和字幕文件。`POST /api/v1/video-productions/{job_id}/assemble` 串联字幕和合成。任务 `ready`、配音完成或本地质量检查通过都不等于产品验收。迁移 `c4a8e21d90b3` 可回滚。合同见 `docs/architecture/P-03_FILM_MVP_PLAN.md`。
+P-03 字幕与成片 MVP 在镜头图片已通过且每个镜头有当前旁白配音后，按镜头旁白生成 SRT，写入 `storage/projects/`，再按镜头画面描述选择 `documentary_motion`、`tech_3d` 或 `character_2d3d`，用本机 FFmpeg 把静帧做成对应运镜并拼接。优先把字幕烧进画面；若本机 FFmpeg 不能烧字幕，则封装 `mov_text` 字幕轨。成片写入 `storage/videos/`，并用 ffprobe 检查视频流、音频流、时长和字幕文件。`POST /api/v1/video-productions/{job_id}/assemble` 串联字幕和合成。任务 `ready`、配音完成或本地质量检查通过都不等于产品验收。迁移 `c4a8e21d90b3` 可回滚。合同见 `docs/architecture/P-03_FILM_MVP_PLAN.md`。零付费验收准备见 `docs/architecture/P-03_FILM_MVP_ACCEPTANCE.md`。
 
 ## 容器
 

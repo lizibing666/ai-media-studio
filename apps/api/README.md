@@ -41,7 +41,7 @@ scripts/rnd/with-isolated-test-db.sh --cwd apps/api -- .venv/bin/python -m pytes
 
 配音：`GET /api/v1/ai/voice-status`，`POST`、`GET /api/v1/shots/{shot_id}/voice-generations`，`GET /api/v1/voice-generations/{task_id}`，`POST /api/v1/voice-generations/{task_id}/retry`，`GET`、`POST /api/v1/video-productions/{job_id}/voiceovers`。未配置时返回 503，不写静音文件。配音完成不等于成片成功。
 
-字幕与成片：`GET`、`POST /api/v1/video-productions/{job_id}/subtitles`，`GET`、`POST /api/v1/video-productions/{job_id}/compose`，`POST /api/v1/video-productions/{job_id}/assemble`。合成需要已通过镜头图片和当前旁白配音。本地质量检查通过不等于产品验收。
+字幕与成片：`GET`、`POST /api/v1/video-productions/{job_id}/subtitles`，`GET`、`POST /api/v1/video-productions/{job_id}/compose`，`POST /api/v1/video-productions/{job_id}/assemble`。合成需要已通过镜头图片和当前旁白配音。本地质量检查通过不等于产品验收。零付费验收测试见 `tests/test_film_acceptance.py`，说明见 `docs/architecture/P-03_FILM_MVP_ACCEPTANCE.md`。
 
 初始化本地工作区，命令可以重复执行。它会写入本机配置的数据库，由项目所有者在本机执行；Agent 只在隔离测试库中使用：
 

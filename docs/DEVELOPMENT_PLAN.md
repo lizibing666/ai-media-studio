@@ -52,7 +52,7 @@ PostgreSQL 与 n8n 已在本机启动。后端已能读取项目根目录 `.env`
 
 ## 阶段 5：媒体与自动化
 
-状态：部分完成。P-02 第一批已实现本地图片上传、校验、存储、预览和素材审核。P-02 第二批已实现已审核脚本拆镜头、镜头管理和素材关联。P-02 第三批已实现镜头图片生成任务、校验落盘和自动关联，等待人工验收。真实付费出图尚未执行。P-03 第一批已实现视频生产任务创建、就绪检查、刷新和取消，页面入口 `/productions`。P-03 第二批已实现配音适配层、音频落盘和生产页试听，测试使用本地桩。真实付费配音尚未执行。P-03 字幕与 FFmpeg 成片 MVP 已实现按旁白生成 SRT、按内容选择视觉风格、本地合成 MP4 和质量检查；测试使用本地桩。成片审核、发布和 n8n 流程仍未开始。合同见 `docs/architecture/P-02_IMAGE_ASSET_PLAN.md`、`docs/architecture/P-02_SHOT_BREAKDOWN_PLAN.md`、`docs/architecture/P-02_IMAGE_GENERATION_PLAN.md`、`docs/architecture/P-03_VIDEO_PRODUCTION_PLAN.md`、`docs/architecture/P-03_VOICEOVER_PLAN.md` 和 `docs/architecture/P-03_FILM_MVP_PLAN.md`。
+状态：部分完成。P-02 第一批已实现本地图片上传、校验、存储、预览和素材审核。P-02 第二批已实现已审核脚本拆镜头、镜头管理和素材关联。P-02 第三批已实现镜头图片生成任务、校验落盘和自动关联，等待人工验收。真实付费出图尚未执行。P-03 第一批已实现视频生产任务创建、就绪检查、刷新和取消，页面入口 `/productions`。P-03 第二批已实现配音适配层、音频落盘和生产页试听，测试使用本地桩。真实付费配音尚未执行。P-03 字幕与 FFmpeg 成片 MVP 已实现按旁白生成 SRT、按内容选择视觉风格、本地合成 MP4 和质量检查；测试使用本地桩。成片审核、发布和 n8n 流程仍未开始。合同见 `docs/architecture/P-02_IMAGE_ASSET_PLAN.md`、`docs/architecture/P-02_SHOT_BREAKDOWN_PLAN.md`、`docs/architecture/P-02_IMAGE_GENERATION_PLAN.md`、`docs/architecture/P-03_VIDEO_PRODUCTION_PLAN.md`、`docs/architecture/P-03_VOICEOVER_PLAN.md` 和 `docs/architecture/P-03_FILM_MVP_PLAN.md`。零付费验收准备见 `docs/architecture/P-03_FILM_MVP_ACCEPTANCE.md`，该记录不是产品验收通过。
 
 ## 阶段 6A：本地工作区初始化
 
