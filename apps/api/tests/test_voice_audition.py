@@ -82,7 +82,7 @@ def test_unconfigured_providers_are_skipped() -> None:
 
 def test_aliyun_key_still_cannot_confirm_quota() -> None:
     settings = _settings(
-        tts_aliyun_api_key="aliyun-secret",
+        tts_aliyun_api_key="stub-aliyun-secret",
         tts_aliyun_workspace_id="ws-demo",
         tts_aliyun_voice="custom-male",
     )
@@ -90,20 +90,20 @@ def test_aliyun_key_still_cannot_confirm_quota() -> None:
     assert decision.configured is True
     assert decision.allowed is False
     assert "不能查询剩余免费额度" in decision.reason
-    assert "aliyun-secret" not in decision.reason
+    assert "stub-aliyun-secret" not in decision.reason
 
 
 def test_volcengine_without_openapi_keys_is_skipped() -> None:
-    settings = _settings(tts_volcengine_api_key="volc-secret")
+    settings = _settings(tts_volcengine_api_key="stub-volc-secret")
     decision = inspect_volcengine(settings, characters=len(P01_NARRATION))
     assert decision.configured is True
     assert decision.allowed is False
     assert "无法确认免费额度" in decision.reason
-    assert "volc-secret" not in decision.reason
+    assert "stub-volc-secret" not in decision.reason
 
 
 def test_elevenlabs_paid_or_overage_is_blocked(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = _settings(tts_elevenlabs_api_key="eleven-secret")
+    settings = _settings(tts_elevenlabs_api_key="stub-eleven-secret")
 
     def fake_subscription(_key: str) -> dict:
         return {
@@ -133,7 +133,7 @@ def test_elevenlabs_paid_or_overage_is_blocked(monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_elevenlabs_free_quota_can_allow(monkeypatch: pytest.MonkeyPatch) -> None:
-    settings = _settings(tts_elevenlabs_api_key="eleven-secret")
+    settings = _settings(tts_elevenlabs_api_key="stub-eleven-secret")
 
     def fake_free(_key: str) -> dict:
         return {
@@ -147,7 +147,7 @@ def test_elevenlabs_free_quota_can_allow(monkeypatch: pytest.MonkeyPatch) -> Non
     decision = inspect_elevenlabs(settings, characters=20)
     assert decision.allowed is True
     assert decision.remaining == 9990
-    assert "eleven-secret" not in json.dumps(decision.__dict__)
+    assert "stub-eleven-secret" not in json.dumps(decision.__dict__)
 
 
 @pytest.fixture
