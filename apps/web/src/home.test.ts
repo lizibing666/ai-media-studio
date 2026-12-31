@@ -99,12 +99,23 @@ describe("studio console", () => {
   })
 
   it("keeps settings free of provider configuration", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => json({ items: [], total: 0, page: 1, page_size: 100 })))
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes("/ai/voice-status")) {
+          return json({ configured: false, provider: "", model: "", speaker: "" })
+        }
+        return json({ items: [], total: 0, page: 1, page_size: 100 })
+      }),
+    )
     const wrapper = await open("/settings")
     expect(wrapper.text()).toContain("尚未建设")
     expect(wrapper.text()).toContain("项目归档")
     expect(wrapper.text()).toContain("模型供应商")
+    expect(wrapper.text()).toContain("配音尚未配置")
     expect(wrapper.text()).not.toContain("已连接")
+    expect(wrapper.text()).not.toContain("replace-with-local-secret")
     vi.unstubAllGlobals()
   })
 })

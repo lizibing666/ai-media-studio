@@ -80,13 +80,24 @@
 
 ## 7. 页面
 
-`/productions` 增加配音状态、生成、失败提示、安全重试和试听。素材页可播放已入库音频。页面继续写明：配音完成不等于成片成功。
+`/productions` 增加配音状态、生成、失败提示、安全重试和试听。素材页可播放已入库音频。页面继续写明：配音完成不等于成片成功。系统设置页只读展示 `GET /api/v1/ai/voice-status`，不提供密钥填写。
 
-## 8. 不做
+## 8. 本机免费配音
 
-- 本阶段不调用真实付费语音 API
-- 不用静音、提示音或空文件冒充配音
-- 不生成字幕，不调用 FFmpeg，不发布
-- 不引入 Redis、Celery、供应商 SDK
+产品负责人本机若不能或不愿调用付费语音 API，可启用系统语音：
+
+- `TTS_PROVIDER=macos-say`
+- `TTS_SPEAKER=Tingting`（或本机 `say -v '?'` 列出的其他音色）
+- `TTS_MODEL=say`
+- 不需要 `TTS_API_KEY` 和 `TTS_API_BASE_URL`
+
+适配层调用 `/usr/bin/say` 生成 AIFF，再用本机 FFmpeg 转成 MP3 后走既有校验和落盘。该路径产生真实人声，不是测试桩正弦波。它只在本机存在 `say` 和 `ffmpeg` 时视为已配置。Linux CI 继续使用 `local-stub`。系统语音观感需要所有者试听确认，不能写成云端 TTS 验收通过。
+
+## 9. 不做
+
+- 本阶段不擅自调用真实付费语音 API
+- 不用静音、提示音、空文件或测试桩冒充真实配音
+- 不生成字幕，不调用 FFmpeg 成片合成，不发布
+- 不引入 Redis、Celery、供应商 SDK、Ollama 或本地大模型
 - 不改 VideoTask 状态机，不改 OI-05 租约
 - 不把生产任务 `ready` 改成配音完成或成片成功
