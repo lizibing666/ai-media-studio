@@ -160,7 +160,11 @@ def read_session(session_id: str) -> dict:
 def clip_path(session_id: str, provider: str) -> Path:
     manifest = _load_manifest(session_id)
     for clip in manifest.get("clips", []):
-        if clip.get("provider") == provider and clip.get("status") == "generated":
+        if (
+            clip.get("provider") == provider
+            and clip.get("status") == "generated"
+            and clip.get("real_provider_audio") is True
+        ):
             path = audition_root() / session_id / f"{provider}.mp3"
             if path.is_file():
                 return path

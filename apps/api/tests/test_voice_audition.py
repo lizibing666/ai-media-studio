@@ -181,6 +181,43 @@ def test_create_session_skips_without_mock_audio(
     assert missing.status_code == 404
 
 
+def test_generated_flag_without_real_audio_is_not_served(
+    storage_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    audio = _mp3_bytes(tmp_path)
+    session_id = "22222222-2222-2222-2222-222222222222"
+    folder = storage_root / "auditions" / session_id
+    folder.mkdir(parents=True)
+    (folder / "volcengine.mp3").write_bytes(audio)
+    (folder / "manifest.json").write_text(
+        json.dumps(
+            {
+                "id": session_id,
+                "created_at": "2026-12-31T00:00:00+00:00",
+                "content_kind": "knowledge",
+                "text": P01_NARRATION,
+                "character_count": len(P01_NARRATION),
+                "source": "p01-voiceover",
+                "clips": [
+                    {
+                        "provider": "volcengine",
+                        "status": "generated",
+                        "real_provider_audio": False,
+                    }
+                ],
+                "scores": {},
+                "notes": "",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("app.api.v1.voice_auditions.get_settings", lambda: _settings())
+    client = TestClient(app)
+    missing = client.get(f"/api/v1/voice-auditions/{session_id}/clips/volcengine")
+    assert missing.status_code == 404
+
+
 def test_generated_clip_is_served_only_after_real_synth(
     storage_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

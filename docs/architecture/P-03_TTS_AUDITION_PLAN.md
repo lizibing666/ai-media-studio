@@ -115,7 +115,7 @@ P-01 验收旁白默认按 `knowledge` 选音。
 - `GET /api/v1/voice-auditions/{session_id}/clips/{provider}`
 - `POST /api/v1/voice-auditions/{session_id}/scores`
 
-页面入口 `/voice-auditions`。响应不含密钥和供应商基址。
+页面入口 `/voice-auditions`。页面支持播放、切换供应商，并用同一段中文旁白并排对比。只有 `real_provider_audio` 为真的结果标记为真实音频并提供播放器；未确认免费额度或未生成的供应商标记为未试听。响应不含密钥和供应商基址。
 
 ## 9. 不做
 

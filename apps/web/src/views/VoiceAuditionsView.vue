@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from "vue"
+import { computed, onMounted, reactive, ref, watch } from "vue"
 import { ApiError } from "../api/client"
 import {
   auditionClipUrl,
@@ -9,6 +9,7 @@ import {
   readLatestAudition,
   saveAuditionScores,
   type AuditionCatalog,
+  type AuditionClip,
   type AuditionSession,
   type AuditionStatus,
 } from "../api/auditions"
@@ -42,7 +43,32 @@ const catalog = ref<AuditionCatalog | null>(null)
 const session = ref<AuditionSession | null>(null)
 const overrides = reactive<Record<string, { speaker: string; speed: number }>>({})
 const scores = reactive<Record<string, Record<string, number | null>>>({})
+const activeProvider = ref("aliyun-cosyvoice")
 const pageGuard = createRequestGuard()
+
+function clipIsReal(clip: AuditionClip | null | undefined) {
+  return Boolean(clip && clip.status === "generated" && clip.real_provider_audio && clip.audio_path)
+}
+
+const compareClip = computed(() => {
+  const clips = session.value?.clips || []
+  return clips.find((clip) => clip.provider === activeProvider.value) || clips[0] || null
+})
+
+function selectProvider(provider: string) {
+  activeProvider.value = provider
+}
+
+watch(session, (next, previous) => {
+  if (!next?.clips.length) return
+  if (!previous) {
+    activeProvider.value = next.clips.find(clipIsReal)?.provider || next.clips[0].provider
+    return
+  }
+  const current = next.clips.find((clip) => clip.provider === activeProvider.value)
+  if (current) return
+  activeProvider.value = next.clips.find(clipIsReal)?.provider || next.clips[0].provider
+})
 
 function explain(caught: unknown) {
   return caught instanceof ApiError ? caught.message : "网络异常，没有得到试听结果。"
@@ -101,6 +127,8 @@ async function generate() {
       }
     }
     session.value = await createAudition({ content_kind: kind.value, overrides: payload })
+    const firstReal = session.value.clips.find(clipIsReal)
+    activeProvider.value = firstReal?.provider || session.value.clips[0]?.provider || activeProvider.value
     notice.value = "已按同一段 P-01 旁白完成三家检查。未确认免费额度的供应商已跳过。"
   } catch (caught) {
     notice.value = explain(caught)
@@ -180,6 +208,51 @@ onMounted(() => {
         </div>
       </article>
       <article class="panel">
+        <h2>同一段旁白对比试听</h2>
+        <p class="fine-print">三家使用同一段 P-01 中文旁白。可切换供应商播放对比；只有标记为真实音频的结果才会出现播放器。</p>
+        <EmptyState
+          v-if="!session"
+          title="还没有试听记录"
+          detail="点击生成后，只有真实供应商音频会显示播放器。"
+        />
+        <template v-else>
+          <p class="fine-print">当前试听记录内容类型：{{ session.content_kind }}。旁白 {{ session.character_count }} 字。</p>
+          <div class="toolbar" role="tablist" aria-label="切换试听供应商">
+            <button
+              v-for="clip in session.clips"
+              :key="clip.provider"
+              type="button"
+              :class="{ primary: activeProvider === clip.provider }"
+              :aria-pressed="activeProvider === clip.provider"
+              @click="selectProvider(clip.provider)"
+            >
+              {{ providerLabel[clip.provider] || clip.provider }}
+            </button>
+          </div>
+          <article v-if="compareClip" class="panel">
+            <h3>{{ providerLabel[compareClip.provider] || compareClip.provider }}</h3>
+            <p>
+              <StatusBadge
+                :status="clipIsReal(compareClip) ? 'ready' : 'blocked'"
+                :label="clipIsReal(compareClip) ? '真实音频' : '未试听'"
+              />
+            </p>
+            <p>模型 {{ compareClip.model }} · 音色 {{ compareClip.speaker || "未指定" }} · 语速 {{ compareClip.speed }}</p>
+            <p v-if="clipIsReal(compareClip) && compareClip.audio_path">
+              <audio :key="compareClip.provider" controls :src="auditionClipUrl(compareClip.audio_path)" />
+            </p>
+            <p v-else class="notice" role="status">未试听：{{ compareClip.skip_reason }}</p>
+            <p class="fine-print">
+              耗时 {{ compareClip.elapsed_ms ?? "—" }} ms · 时长 {{ compareClip.duration_ms ?? "—" }} ms · 费用
+              {{ compareClip.cost_cny ?? "—" }}
+            </p>
+            <p v-if="compareClip.provider === 'elevenlabs'" class="fine-print">
+              ElevenLabs Free 试听需保留归属：音频由 ElevenLabs 生成，仅限内部非商业对比。
+            </p>
+          </article>
+        </template>
+      </article>
+      <article class="panel">
         <h2>并排试听</h2>
         <EmptyState
           v-if="!session"
@@ -189,8 +262,14 @@ onMounted(() => {
         <div v-else class="metrics">
           <article v-for="clip in session.clips" :key="clip.provider" class="panel">
             <h3>{{ providerLabel[clip.provider] || clip.provider }}</h3>
+            <p>
+              <StatusBadge
+                :status="clipIsReal(clip) ? 'ready' : 'blocked'"
+                :label="clipIsReal(clip) ? '真实音频' : '未试听'"
+              />
+            </p>
             <p>模型 {{ clip.model }} · 音色 {{ clip.speaker || "未指定" }} · 语速 {{ clip.speed }}</p>
-            <p v-if="clip.status === 'generated' && clip.audio_path">
+            <p v-if="clipIsReal(clip) && clip.audio_path">
               <audio controls :src="auditionClipUrl(clip.audio_path)" />
             </p>
             <p v-else class="notice" role="status">未试听：{{ clip.skip_reason }}</p>
@@ -201,7 +280,7 @@ onMounted(() => {
             <p v-if="clip.provider === 'elevenlabs'" class="fine-print">
               ElevenLabs Free 试听需保留归属：音频由 ElevenLabs 生成，仅限内部非商业对比。
             </p>
-            <div v-if="clip.status === 'generated'" class="toolbar">
+            <div v-if="clipIsReal(clip)" class="toolbar">
               <label>发音 <input v-model.number="(scores[clip.provider] ||= {}).pronunciation" type="number" min="1" max="5" /></label>
               <label>自然 <input v-model.number="(scores[clip.provider] ||= {}).naturalness" type="number" min="1" max="5" /></label>
               <label>韵律 <input v-model.number="(scores[clip.provider] ||= {}).rhythm" type="number" min="1" max="5" /></label>
