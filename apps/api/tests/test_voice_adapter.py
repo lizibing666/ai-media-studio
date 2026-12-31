@@ -14,6 +14,7 @@ import pytest
 from app.core.config import Settings
 from app.services.voice_adapter import (
     VoiceNotConfiguredError,
+    VoiceOptions,
     VoiceProviderError,
     VoiceResponseInvalidError,
     describe_voice,
@@ -160,3 +161,45 @@ def test_empty_audio_is_rejected(stub_server) -> None:
     _Stub.response_body = json.dumps({"code": 0, "message": "OK", "data": None}).encode("utf-8")
     with pytest.raises(VoiceResponseInvalidError):
         synthesize_speech(_settings(stub_server), text="码头")
+
+
+def test_voice_options_are_sent_inside_audio_params(stub_server, mp3_bytes: bytes) -> None:
+    payload = synthesize_speech(
+        _settings(stub_server),
+        text="语速和情感都要带上。",
+        options=VoiceOptions(
+            speech_rate=15, loudness_rate=5, emotion="happy", emotion_scale=4
+        ),
+    )
+    assert payload == mp3_bytes
+    assert _Stub.last_body["req_params"]["audio_params"] == {
+        "format": "mp3",
+        "sample_rate": 24000,
+        "speech_rate": 15,
+        "loudness_rate": 5,
+        "emotion": "happy",
+        "emotion_scale": 4,
+    }
+
+
+def test_voice_options_from_settings_and_range_validation(stub_server) -> None:
+    settings = _settings(
+        stub_server, tts_speech_rate="10", tts_emotion="calm"
+    )
+    synthesize_speech(settings, text="设置里的参数也要生效。")
+    audio_params = _Stub.last_body["req_params"]["audio_params"]
+    assert audio_params["speech_rate"] == 10
+    assert audio_params["emotion"] == "calm"
+    assert "loudness_rate" not in audio_params
+    with pytest.raises(VoiceResponseInvalidError):
+        synthesize_speech(
+            _settings(stub_server),
+            text="越界参数应被拒绝。",
+            options=VoiceOptions(speech_rate=101),
+        )
+    with pytest.raises(VoiceResponseInvalidError):
+        synthesize_speech(
+            _settings(stub_server),
+            text="情感强度越界。",
+            options=VoiceOptions(emotion_scale=6),
+        )

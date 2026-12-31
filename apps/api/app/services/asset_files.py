@@ -138,6 +138,14 @@ def relative_audio_path(
     return f"audio/{workspace_id}/{project_id}/{asset_id}.{extension}"
 
 
+def relative_video_path(
+    workspace_id: UUID,
+    project_id: UUID,
+    asset_id: UUID,
+) -> str:
+    return f"videos/{workspace_id}/{project_id}/{asset_id}.mp4"
+
+
 def write_image_file(
     storage_root: Path,
     relative: str,

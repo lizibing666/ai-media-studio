@@ -1,7 +1,7 @@
 import { apiGet, apiSend } from "./client"
 import type { Page } from "./resources"
 
-export type ProductionStatus = "blocked" | "ready" | "cancelled"
+export type ProductionStatus = "blocked" | "ready" | "composing" | "done" | "failed" | "cancelled"
 export type RequirementStatus = "missing" | "linked" | "submitted" | "accepted" | "rejected"
 
 export interface ProductionShot {
@@ -43,6 +43,10 @@ export interface ProductionJob {
   required_shot_count: number
   accepted_shot_count: number
   shots: ProductionShot[]
+  composed_asset_id: string | null
+  composition_error: string | null
+  composed_duration_ms: number | null
+  composed_at: string | null
   created_at: string
   updated_at: string
 }
@@ -63,6 +67,12 @@ export function listProductionJobs(projectId: string, page = 1, pageSize = 20, i
 
 export function refreshProductionJob(jobId: string) {
   return apiSend<ProductionJob>(`/api/v1/video-productions/${jobId}/refresh`, "POST", {})
+}
+
+export function composeProductionJob(jobId: string, bgmAssetId?: string) {
+  return apiSend<ProductionJob>(`/api/v1/video-productions/${jobId}/compose`, "POST", {
+    bgm_asset_id: bgmAssetId || null,
+  })
 }
 
 export function cancelProductionJob(jobId: string) {

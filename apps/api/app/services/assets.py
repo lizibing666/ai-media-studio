@@ -767,6 +767,58 @@ def create_generated_audio_asset(
     return asset
 
 
+def create_composed_video_asset(
+    session: Session,
+    workspace_id: UUID,
+    project_id: UUID,
+    *,
+    asset_id: UUID,
+    storage_path: str,
+    byte_size: int,
+    checksum_sha256: str,
+    duration_ms: int,
+    content_idea_id: UUID,
+    video_task_id: UUID,
+) -> Asset:
+    """Register an FFmpeg-composed MP4 as a versioned video asset."""
+    ensure_storage_path(get_storage_root(), storage_path, workspace_id, project_id)
+    project = lock_project(session, workspace_id, project_id)
+    if project.status == "archived":
+        raise ProjectArchivedError
+    _require_idea(session, workspace_id, project.id, content_idea_id)
+    version = _next_version(
+        session,
+        workspace_id=workspace_id,
+        project_id=project.id,
+        kind="video",
+        logical_name="composed-video",
+        video_task_id=video_task_id,
+    )
+    asset = Asset(
+        id=asset_id,
+        workspace_id=workspace_id,
+        project_id=project.id,
+        video_task_id=video_task_id,
+        task_execution_id=None,
+        kind="video",
+        logical_name="composed-video",
+        version=version,
+        storage_path=storage_path,
+        byte_size=byte_size,
+        format="mp4",
+        origin="ffmpeg",
+        status="active",
+        checksum_sha256=checksum_sha256,
+        duration_ms=duration_ms,
+        content_idea_id=content_idea_id,
+        shot_key=None,
+        mime_type="video/mp4",
+    )
+    session.add(asset)
+    _flush_asset(session)
+    return asset
+
+
 def require_reviewable_asset(session: Session, workspace_id: UUID, asset_id: UUID) -> Asset:
     from app.services.asset_files import AssetFileMissingError, resolve_asset_file
 

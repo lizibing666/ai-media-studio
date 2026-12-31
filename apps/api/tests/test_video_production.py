@@ -1,8 +1,10 @@
-"""Video production jobs, readiness checks, and cancel. No media rendering."""
+"""Video production jobs, readiness, cancel, and FFmpeg composition."""
 
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -15,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.models import VideoProductionJob, VideoTask
+from app.models import Asset, VideoProductionJob, VideoTask, VoiceGenerationTask
 from tests.workflow_factory import add_idea, add_project
 
 PNG = bytes.fromhex(
@@ -86,6 +88,7 @@ def storage_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr("app.services.assets.get_storage_root", lambda: root)
     monkeypatch.setattr("app.services.asset_files.get_storage_root", lambda: root)
     monkeypatch.setattr("app.api.v1.assets.get_storage_root", lambda: root)
+    monkeypatch.setattr("app.services.video_production.get_storage_root", lambda: root)
     return root
 
 
@@ -462,3 +465,146 @@ def test_empty_shot_breakdown_requires_shots(
     create_after_cancel = workflow_client.post(f"/api/v1/content-ideas/{idea.id}/video-productions", json={})
     assert create_after_cancel.status_code == 422
     assert create_after_cancel.json()["detail"]["code"] == "shot_breakdown_required"
+
+
+def _seed_voiceover(
+    workflow_pg,
+    storage_root: Path,
+    *,
+    workspace_id,
+    project_id,
+    idea_id,
+    job_id,
+    shot: dict,
+    frequency: int,
+) -> None:
+    asset_id = uuid4()
+    relative = f"audio/{workspace_id}/{project_id}/{asset_id}.mp3"
+    target = storage_root.joinpath(*relative.split("/"))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.check_call(
+        [
+            "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+            "-i", f"sine=frequency={frequency}:duration=1.5",
+            "-ac", "1", "-ar", "24000", "-b:a", "64k", str(target),
+        ]
+    )
+    payload = target.read_bytes()
+    with Session(workflow_pg.engine) as session:
+        session.add(
+            Asset(
+                id=asset_id,
+                workspace_id=workspace_id,
+                project_id=project_id,
+                kind="audio",
+                logical_name=f"voice-{shot['shot_key']}",
+                version=1,
+                storage_path=relative,
+                byte_size=len(payload),
+                format="mp3",
+                origin="generate",
+                status="active",
+                checksum_sha256=hashlib.sha256(payload).hexdigest(),
+                duration_ms=1500,
+                content_idea_id=idea_id,
+                shot_key=shot["shot_key"],
+                mime_type="audio/mpeg",
+            )
+        )
+        session.add(
+            VoiceGenerationTask(
+                workspace_id=workspace_id,
+                project_id=project_id,
+                content_idea_id=idea_id,
+                shot_id=shot["id"],
+                production_job_id=job_id,
+                status="succeeded",
+                narration=shot["narration"],
+                speaker="stub-speaker",
+                provider="local-stub",
+                model="stub-model",
+                asset_id=asset_id,
+                retry_count=0,
+                provider_call_count=1,
+            )
+        )
+        session.commit()
+
+
+def test_compose_requires_images_and_voiceovers_then_renders_mp4(
+    workflow_client: TestClient,
+    workflow_pg,
+    stub_server,
+    storage_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project, idea, _script, breakdown = _ready_breakdown(
+        workflow_client, workflow_pg, stub_server, monkeypatch, "合成项目"
+    )
+    created = workflow_client.post(
+        f"/api/v1/content-ideas/{idea.id}/video-productions", json={}
+    )
+    assert created.status_code == 201, created.text
+    job_id = created.json()["id"]
+
+    not_ready = workflow_client.post(
+        f"/api/v1/video-productions/{job_id}/compose", json={}
+    )
+    assert not_ready.status_code == 422, not_ready.text
+    assert not_ready.json()["detail"]["code"] == "composition_not_ready"
+    assert "shot_1_image_missing" in not_ready.json()["detail"]["blockers"]
+
+    for index, shot in enumerate(breakdown["shots"], start=1):
+        _accept_shot_image(
+            workflow_client, project.id, idea.id, shot["id"], f"compose-{index}"
+        )
+    still_missing_voice = workflow_client.post(
+        f"/api/v1/video-productions/{job_id}/compose", json={}
+    )
+    assert still_missing_voice.status_code == 422
+    assert "shot_1_voiceover_missing" in still_missing_voice.json()["detail"]["blockers"]
+
+    for index, shot in enumerate(breakdown["shots"], start=1):
+        _seed_voiceover(
+            workflow_pg,
+            storage_root,
+            workspace_id=workflow_pg.workspace_id,
+            project_id=project.id,
+            idea_id=idea.id,
+            job_id=job_id,
+            shot=shot,
+            frequency=300 + index * 60,
+        )
+
+    composed = workflow_client.post(
+        f"/api/v1/video-productions/{job_id}/compose", json={}
+    )
+    assert composed.status_code == 200, composed.text
+    body = composed.json()
+    assert body["status"] == "done"
+    assert body["composed_asset_id"]
+    assert body["composition_error"] is None
+    assert body["composed_duration_ms"] >= 3000
+
+    composition = workflow_client.get(f"/api/v1/video-productions/{job_id}/composition")
+    assert composition.status_code == 200, composition.text
+    assert composition.json()["status"] == "done"
+    assert composition.json()["composed_asset_id"] == body["composed_asset_id"]
+
+    with Session(workflow_pg.engine) as session:
+        asset = session.get(Asset, body["composed_asset_id"])
+        assert asset is not None
+        assert asset.kind == "video"
+        assert asset.origin == "ffmpeg"
+        assert asset.mime_type == "video/mp4"
+        rendered = storage_root.joinpath(*asset.storage_path.split("/"))
+        assert rendered.is_file() and rendered.stat().st_size > 10_000
+        probe = subprocess.check_output(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height", "-of", "csv=p=0",
+                str(rendered),
+            ],
+            text=True,
+        ).strip()
+        assert probe == "1080,1920"

@@ -10,6 +10,8 @@ from app.api.deps import get_local_workspace, reject_client_workspace_id
 from app.db.session import get_db
 from app.models import Workspace
 from app.schemas.video_production import (
+    VideoProductionComposeRequest,
+    VideoProductionCompositionResponse,
     VideoProductionCreate,
     VideoProductionJobListResponse,
     VideoProductionJobResponse,
@@ -17,6 +19,9 @@ from app.schemas.video_production import (
 )
 from app.services.projects import ProjectNotFoundError
 from app.services.video_production import (
+    CompositionBgmInvalidError,
+    CompositionInProgressError,
+    CompositionNotReadyError,
     ScriptNotAcceptedError,
     ShotBreakdownRequiredError,
     VideoProductionCancelledError,
@@ -24,7 +29,9 @@ from app.services.video_production import (
     VideoProductionNotFoundError,
     VideoProductionTitleInvalidError,
     cancel_production_job,
+    compose_production_job,
     create_production_job,
+    get_composition,
     get_production_job,
     inspect_readiness,
     list_production_jobs,
@@ -39,7 +46,7 @@ from app.services.workflow_locks import (
 )
 
 router = APIRouter(tags=["video-productions"])
-_STATUSES = frozenset({"blocked", "ready", "cancelled"})
+_STATUSES = frozenset({"blocked", "ready", "composing", "done", "failed", "cancelled"})
 
 
 def _detail(status_code: int, code: str, message: str) -> HTTPException:
@@ -47,6 +54,15 @@ def _detail(status_code: int, code: str, message: str) -> HTTPException:
 
 
 def _raise(exc: Exception) -> None:
+    if isinstance(exc, CompositionNotReadyError):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "composition_not_ready",
+                "message": "Shot images and voiceovers must be complete before composing.",
+                "blockers": exc.blockers,
+            },
+        ) from None
     mapping: dict[type[Exception], tuple[int, str, str]] = {
         WorkflowIdeaNotFoundError: (404, "content_idea_not_found", "Content idea was not found."),
         WorkflowProjectNotFoundError: (404, "project_not_found", "Project was not found."),
@@ -86,6 +102,16 @@ def _raise(exc: Exception) -> None:
             "Task cannot move from its current status to cancelled.",
         ),
         VideoProductionLockTimeoutError: (409, "lock_timeout", "The row lock timed out."),
+        CompositionInProgressError: (
+            409,
+            "composition_in_progress",
+            "This production job is already composing.",
+        ),
+        CompositionBgmInvalidError: (
+            422,
+            "composition_bgm_invalid",
+            "Background music asset is not an active audio asset in this project.",
+        ),
     }
     for error_type, (status, code, message) in mapping.items():
         if isinstance(exc, error_type):
@@ -229,6 +255,42 @@ def cancel_production_route(
 ) -> VideoProductionJobResponse:
     try:
         return cancel_production_job(session, workspace.id, job_id)
+    except Exception as exc:
+        _raise(exc)
+        raise
+
+
+@router.post(
+    "/video-productions/{job_id}/compose",
+    response_model=VideoProductionJobResponse,
+)
+def compose_production_route(
+    job_id: UUID,
+    payload: VideoProductionComposeRequest | None = None,
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+    _: None = Depends(reject_client_workspace_id),
+    __: None = Depends(reject_body_workspace_id),
+) -> VideoProductionJobResponse:
+    body = payload or VideoProductionComposeRequest()
+    try:
+        return compose_production_job(session, workspace.id, job_id, body)
+    except Exception as exc:
+        _raise(exc)
+        raise
+
+
+@router.get(
+    "/video-productions/{job_id}/composition",
+    response_model=VideoProductionCompositionResponse,
+)
+def read_composition_route(
+    job_id: UUID,
+    session: Session = Depends(get_db),
+    workspace: Workspace = Depends(get_local_workspace),
+) -> VideoProductionCompositionResponse:
+    try:
+        return get_composition(session, workspace.id, job_id)
     except Exception as exc:
         _raise(exc)
         raise

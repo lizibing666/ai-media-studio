@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from uuid import UUID
+import hashlib
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -18,15 +21,28 @@ from app.models import (
     ShotBreakdown,
     ShotMaterialRequirement,
     VideoProductionJob,
+    VoiceGenerationTask,
 )
 from app.schemas.video_production import (
+    VideoProductionComposeRequest,
+    VideoProductionCompositionResponse,
     VideoProductionCreate,
     VideoProductionJobResponse,
     VideoProductionReadinessResponse,
     VideoProductionShotResponse,
 )
 from app.schemas.video_task import VideoTaskCreate
-from app.services.assets import present_asset
+from app.services.asset_files import (
+    AssetFileMissingError,
+    relative_video_path,
+    resolve_asset_file,
+)
+from app.services.assets import create_composed_video_asset, get_storage_root, present_asset
+from app.services.video_composition import (
+    CompositionError,
+    CompositionShot,
+    compose_video,
+)
 from app.services.projects import get_project
 from app.services.video_tasks import archive_task, create_task
 from app.services.workflow_locks import (
@@ -37,7 +53,7 @@ from app.services.workflow_locks import (
     workflow_write,
 )
 
-_ACTIVE = frozenset({"blocked", "ready"})
+_ACTIVE = frozenset({"blocked", "ready", "composing"})
 _LOCK_TIMEOUT = "55P03"
 
 
@@ -63,6 +79,22 @@ class VideoProductionTitleInvalidError(Exception):
 
 class VideoProductionLockTimeoutError(Exception):
     code = "lock_timeout"
+
+
+class CompositionNotReadyError(Exception):
+    code = "composition_not_ready"
+
+    def __init__(self, blockers: list[str]) -> None:
+        super().__init__(", ".join(blockers))
+        self.blockers = blockers
+
+
+class CompositionInProgressError(Exception):
+    code = "composition_in_progress"
+
+
+class CompositionBgmInvalidError(Exception):
+    code = "composition_bgm_invalid"
 
 
 def _sqlstate(exc: BaseException) -> str | None:
@@ -226,6 +258,8 @@ def refresh_production_job(
         job = _lock_job(session, workspace_id, job_id)
         if job.status == "cancelled":
             raise VideoProductionCancelledError
+        if job.status in {"composing", "done"}:
+            return present_job(session, job)
         snapshot = _snapshot(session, workspace_id, idea, script_id=job.script_artifact_id)
         if snapshot.script_id is None:
             raise ScriptNotAcceptedError
@@ -249,6 +283,8 @@ def cancel_production_job(
         job = _lock_job(session, workspace_id, job_id)
         if job.status == "cancelled":
             return present_job(session, job)
+        if job.status == "composing":
+            raise CompositionInProgressError
         job.status = "cancelled"
         archive_task(session, workspace_id, job.video_task_id)
         session.flush()
@@ -278,7 +314,10 @@ def present_job(session: Session, job: VideoProductionJob) -> VideoProductionJob
     if idea is None:
         raise WorkflowIdeaNotFoundError
     snapshot = _snapshot(session, job.workspace_id, idea, script_id=job.script_artifact_id)
-    live_status = "ready" if snapshot.can_create and snapshot.missing_required == 0 else "blocked"
+    if job.status in {"composing", "done", "failed"}:
+        live_status = job.status
+    else:
+        live_status = "ready" if snapshot.can_create and snapshot.missing_required == 0 else "blocked"
     return _job_response(
         job,
         status=live_status,
@@ -288,6 +327,234 @@ def present_job(session: Session, job: VideoProductionJob) -> VideoProductionJob
         shots=snapshot.shots,
         breakdown_id=snapshot.breakdown_id or job.breakdown_id,
     )
+
+
+def get_composition(
+    session: Session,
+    workspace_id: UUID,
+    job_id: UUID,
+) -> VideoProductionCompositionResponse:
+    job = _require_job(session, workspace_id, job_id)
+    presented = present_job(session, job)
+    return VideoProductionCompositionResponse(
+        job_id=job.id,
+        status=presented.status,
+        composed_asset_id=job.composed_asset_id,
+        composition_error=job.composition_error,
+        composed_duration_ms=job.composed_duration_ms,
+        composed_at=job.composed_at,
+    )
+
+
+def compose_production_job(
+    session: Session,
+    workspace_id: UUID,
+    job_id: UUID,
+    payload: VideoProductionComposeRequest,
+) -> VideoProductionJobResponse:
+    """Synchronously render the final MP4 for a ready production job.
+
+    Rendering runs outside the database transaction: the job is first
+    marked ``composing`` and committed, FFmpeg runs unlocked, then the
+    result (or failure reason) is written back in a fresh transaction.
+    """
+    prepared: dict = {}
+
+    def _prepare() -> None:
+        current = _require_job(session, workspace_id, job_id)
+        _lock_writable_idea(session, workspace_id, current.content_idea_id)
+        job = _lock_job(session, workspace_id, job_id)
+        if job.status == "cancelled":
+            raise VideoProductionCancelledError
+        if job.status == "composing":
+            raise CompositionInProgressError
+        idea = _load_idea(session, workspace_id, job.content_idea_id)[0]
+        snapshot = _snapshot(session, workspace_id, idea, script_id=job.script_artifact_id)
+        blockers: list[str] = []
+        if snapshot.script_id is None:
+            blockers.append("script_not_accepted")
+        if snapshot.breakdown_id is None or snapshot.shot_count < 1:
+            blockers.append("shot_breakdown_required")
+        shots: list[CompositionShot] = []
+        if not blockers:
+            shots, shot_blockers = _composition_inputs(session, job, snapshot)
+            blockers.extend(shot_blockers)
+        bgm_path: Path | None = None
+        if payload.bgm_asset_id is not None:
+            bgm_path = _bgm_path(session, job, payload.bgm_asset_id)
+        if blockers:
+            raise CompositionNotReadyError(blockers)
+        asset_id = uuid4()
+        relative = relative_video_path(workspace_id, job.project_id, asset_id)
+        output_path = get_storage_root().joinpath(*relative.split("/"))
+        job.status = "composing"
+        job.composition_error = None
+        session.flush()
+        prepared.update(
+            shots=shots,
+            bgm_path=bgm_path,
+            asset_id=asset_id,
+            relative=relative,
+            output_path=output_path,
+            project_id=job.project_id,
+            content_idea_id=job.content_idea_id,
+            video_task_id=job.video_task_id,
+        )
+
+    _write(session, _prepare)
+    session.commit()
+
+    try:
+        result = compose_video(
+            prepared["shots"],
+            prepared["output_path"],
+            bgm_path=prepared["bgm_path"],
+        )
+        payload_bytes = prepared["output_path"].read_bytes()
+        digest = hashlib.sha256(payload_bytes).hexdigest()
+    except Exception as exc:  # noqa: BLE001 - failure must land on the job
+        message = str(exc)[:500] or exc.__class__.__name__
+        prepared["output_path"].unlink(missing_ok=True)
+
+        def _fail() -> VideoProductionJobResponse:
+            current = _require_job(session, workspace_id, job_id)
+            _lock_writable_idea(session, workspace_id, current.content_idea_id)
+            job = _lock_job(session, workspace_id, job_id)
+            job.status = "failed"
+            job.composition_error = message
+            session.flush()
+            return present_job(session, job)
+
+        response = _write(session, _fail)
+        session.commit()
+        return response
+
+    def _finish() -> VideoProductionJobResponse:
+        current = _require_job(session, workspace_id, job_id)
+        _lock_writable_idea(session, workspace_id, current.content_idea_id)
+        job = _lock_job(session, workspace_id, job_id)
+        asset = create_composed_video_asset(
+            session,
+            workspace_id,
+            job.project_id,
+            asset_id=prepared["asset_id"],
+            storage_path=prepared["relative"],
+            byte_size=len(payload_bytes),
+            checksum_sha256=digest,
+            duration_ms=int(round(result.duration_seconds * 1000)),
+            content_idea_id=job.content_idea_id,
+            video_task_id=job.video_task_id,
+        )
+        job.status = "done"
+        job.composed_asset_id = asset.id
+        job.composition_error = None
+        job.composed_duration_ms = asset.duration_ms
+        job.composed_at = datetime.now(timezone.utc)
+        session.flush()
+        return present_job(session, job)
+
+    try:
+        response = _write(session, _finish)
+    except Exception:
+        prepared["output_path"].unlink(missing_ok=True)
+        raise
+    session.commit()
+    return response
+
+
+def _composition_inputs(
+    session: Session,
+    job: VideoProductionJob,
+    snapshot: _Snapshot,
+) -> tuple[list[CompositionShot], list[str]]:
+    """Resolve accepted image + succeeded voiceover files for every shot."""
+    blockers: list[str] = []
+    shots: list[CompositionShot] = []
+    presented = {item.id: item for item in snapshot.shots}
+    rows = session.scalars(
+        select(ScriptShot)
+        .where(
+            ScriptShot.breakdown_id == job.breakdown_id,
+            ScriptShot.workspace_id == job.workspace_id,
+        )
+        .order_by(ScriptShot.sequence_no.asc(), ScriptShot.id.asc())
+    ).all()
+    for row in rows:
+        info = presented.get(row.id)
+        if info is None or info.accepted_asset_id is None:
+            blockers.append(f"shot_{row.sequence_no}_image_missing")
+            continue
+        image_asset = session.get(Asset, info.accepted_asset_id)
+        audio_asset = _succeeded_voice_asset(session, job, row)
+        if audio_asset is None:
+            blockers.append(f"shot_{row.sequence_no}_voiceover_missing")
+            continue
+        try:
+            image_path = resolve_asset_file(
+                image_asset.storage_path, job.workspace_id, job.project_id
+            )
+            audio_path = resolve_asset_file(
+                audio_asset.storage_path, job.workspace_id, job.project_id
+            )
+        except AssetFileMissingError:
+            blockers.append(f"shot_{row.sequence_no}_file_missing")
+            continue
+        shots.append(
+            CompositionShot(
+                image_path=image_path,
+                narration=row.narration,
+                audio_path=audio_path,
+                duration_seconds=float(row.duration_seconds),
+            )
+        )
+    return shots, blockers
+
+
+def _succeeded_voice_asset(
+    session: Session,
+    job: VideoProductionJob,
+    shot: ScriptShot,
+) -> Asset | None:
+    tasks = session.scalars(
+        select(VoiceGenerationTask)
+        .where(
+            VoiceGenerationTask.shot_id == shot.id,
+            VoiceGenerationTask.workspace_id == job.workspace_id,
+            VoiceGenerationTask.status == "succeeded",
+        )
+        .order_by(
+            VoiceGenerationTask.created_at.desc(), VoiceGenerationTask.id.desc()
+        )
+    ).all()
+    for task in tasks:
+        if task.narration.strip() != shot.narration.strip() or task.asset_id is None:
+            continue
+        asset = session.get(Asset, task.asset_id)
+        if (
+            asset is not None
+            and asset.status == "active"
+            and asset.kind == "audio"
+            and asset.workspace_id == job.workspace_id
+            and asset.project_id == job.project_id
+        ):
+            return asset
+    return None
+
+
+def _bgm_path(session: Session, job: VideoProductionJob, asset_id: UUID) -> Path:
+    asset = session.get(Asset, asset_id)
+    if (
+        asset is None
+        or asset.workspace_id != job.workspace_id
+        or asset.project_id != job.project_id
+        or asset.status != "active"
+        or asset.kind != "audio"
+    ):
+        raise CompositionBgmInvalidError
+    try:
+        return resolve_asset_file(asset.storage_path, job.workspace_id, job.project_id)
+    except AssetFileMissingError as exc:
+        raise CompositionBgmInvalidError from exc
 
 
 def _job_response(
@@ -314,6 +581,10 @@ def _job_response(
         required_shot_count=required_shot_count,
         accepted_shot_count=accepted_shot_count,
         shots=shots,
+        composed_asset_id=job.composed_asset_id,
+        composition_error=job.composition_error,
+        composed_duration_ms=job.composed_duration_ms,
+        composed_at=job.composed_at,
         created_at=job.created_at,
         updated_at=job.updated_at,
     )

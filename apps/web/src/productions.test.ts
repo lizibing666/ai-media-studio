@@ -101,7 +101,7 @@ afterEach(() => {
 })
 
 describe("video production jobs", () => {
-  it("shows readiness blockers and does not claim a finished film", async () => {
+  it("shows readiness blockers and composition entry", async () => {
     stub((url) => {
       if (url.includes("/video-production-readiness")) return json(blockedReadiness)
       if (url.includes("/video-productions")) return json({ items: [], total: 0, page: 1, page_size: 100 })
@@ -111,7 +111,7 @@ describe("video production jobs", () => {
     })
     const wrapper = await open()
     expect(wrapper.text()).toContain("视频生产")
-    expect(wrapper.text()).toContain("任务就绪或配音完成都不等于成片成功")
+    expect(wrapper.text()).toContain("FFmpeg 合成带字幕的竖屏成片")
     expect(wrapper.text()).toContain("真实 TTS 供应商尚未验收")
     expect(wrapper.text()).toContain("本地桩成功不代表真实云端配音成功")
     expect(wrapper.text()).toContain("仍有镜头缺少已通过图片")
