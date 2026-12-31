@@ -77,6 +77,7 @@ def inspect_aliyun(settings: Settings, *, characters: int) -> QuotaDecision:
 
 
 def inspect_volcengine(settings: Settings, *, characters: int) -> QuotaDecision:
+    del characters
     api_key = _volcengine_api_key(settings)
     access_key = configured_value(settings.tts_volcengine_access_key)
     secret_key = configured_value(settings.tts_volcengine_secret_key)
@@ -91,59 +92,23 @@ def inspect_volcengine(settings: Settings, *, characters: int) -> QuotaDecision:
             reason="火山引擎语音 API Key 未配置。",
             billing_mode="unknown",
         )
-    if not access_key or not secret_key:
-        return QuotaDecision(
-            provider=_VOLCENGINE,
-            configured=True,
-            allowed=False,
-            remaining=None,
-            unit="characters",
-            reason=(
-                "火山引擎试用余量需用账号 Access Key 调用 ResourcePacksStatus 确认。"
-                "当前只有语音 API Key，无法确认免费额度，跳过合成。"
-            ),
-            billing_mode="unconfirmed",
-        )
-    try:
-        remaining, found_free = _volcengine_free_remaining(access_key, secret_key)
-    except Exception:
-        return QuotaDecision(
-            provider=_VOLCENGINE,
-            configured=True,
-            allowed=False,
-            remaining=None,
-            unit="characters",
-            reason="火山引擎免费额度查询失败，无法确认余量，跳过合成。",
-            billing_mode="unconfirmed",
-        )
-    if not found_free:
-        return QuotaDecision(
-            provider=_VOLCENGINE,
-            configured=True,
-            allowed=False,
-            remaining=remaining,
-            unit="characters",
-            reason="未查到仍有效的 seed-tts-2.0 免费试用字数包，跳过合成，避免后付费。",
-            billing_mode="unconfirmed",
-        )
-    if remaining is None or remaining < characters:
-        return QuotaDecision(
-            provider=_VOLCENGINE,
-            configured=True,
-            allowed=False,
-            remaining=remaining,
-            unit="characters",
-            reason="火山引擎免费试用剩余字数不足，跳过合成。",
-            billing_mode="free_quota",
-        )
+    remaining = None
+    if access_key and secret_key:
+        try:
+            remaining, _found_free = _volcengine_free_remaining(access_key, secret_key)
+        except Exception:
+            remaining = None
     return QuotaDecision(
         provider=_VOLCENGINE,
         configured=True,
-        allowed=True,
+        allowed=False,
         remaining=remaining,
         unit="characters",
-        reason="已确认 seed-tts-2.0 免费试用字数包仍覆盖本次试听。",
-        billing_mode="free_quota",
+        reason=(
+            "官方文档写明免费余量用尽后会自动按后付费计费，且没有可确认的用完即停开关。"
+            "控制台显示的 20000 字额度不能当作不会后付费的证据。因此停止真实合成。"
+        ),
+        billing_mode="overage_possible",
     )
 
 
@@ -253,7 +218,7 @@ def _elevenlabs_subscription(api_key: str) -> dict:
 def _volcengine_free_remaining(access_key: str, secret_key: str) -> tuple[int | None, bool]:
     body = {
         "ProjectName": "default",
-        "ResourceIDs": ["seed-tts-2.0"],
+        "ResourceIDs": ["volc.service_type.10029"],
         "Types": ["prepaid"],
         "PageSize": 20,
         "PageNumber": 1,

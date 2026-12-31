@@ -21,6 +21,7 @@ export interface AuditionRecommendation {
   provider: string
   model: string
   speaker: string
+  speaker_name?: string
   speed: number
   reason: string
 }
@@ -37,6 +38,7 @@ export interface AuditionClip {
   provider: string
   model: string
   speaker: string
+  speaker_name?: string
   speed: number
   generated_at: string | null
   elapsed_ms: number | null

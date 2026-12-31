@@ -17,7 +17,7 @@ from app.services.voice_adapter import (
     VoiceResponseInvalidError,
     _parse_stream,
 )
-from app.services.voice_director import VoiceChoice
+from app.services.voice_director import VoiceChoice, is_volcengine_tts3_speaker
 from app.services.voice_placeholders import configured_value
 from app.services.voice_quota import _volcengine_api_key, safe_https_url
 
@@ -81,9 +81,15 @@ def resolve_elevenlabs_voice(settings: Settings) -> str:
 
 def _synthesize_volcengine(settings: Settings, choice: VoiceChoice, text: str) -> bytes:
     api_key = _volcengine_api_key(settings)
-    speaker = choice.speaker or configured_value(settings.tts_speaker)
+    speaker = (
+        choice.speaker
+        or configured_value(settings.tts_volcengine_voice)
+        or configured_value(settings.tts_speaker)
+    )
     if not api_key or not speaker:
         raise VoiceNotConfiguredError
+    if is_volcengine_tts3_speaker(speaker):
+        raise VoiceResponseInvalidError("tts 3.0 speaker cannot use seed-tts-2.0")
     speech_rate = max(-50, min(100, int(round((choice.speed - 1.0) * 100))))
     body = {
         "req_params": {

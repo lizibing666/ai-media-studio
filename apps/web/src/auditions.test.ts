@@ -62,9 +62,10 @@ const catalogPayload = {
     {
       provider: "volcengine",
       model: "seed-tts-2.0",
-      speaker: "zh_male_yuanboxiaoshu_uranus_bigtts",
+      speaker: "multi_male_taocheng_v3_uranus_bigtts",
+      speaker_name: "小天 3.0",
       speed: 1,
-      reason: "渊博小叔",
+      reason: "默认音色为官方文档确认的小天 3.0。",
     },
     {
       provider: "elevenlabs",
@@ -108,6 +109,9 @@ describe("voice auditions", () => {
     const wrapper = await open()
     expect(wrapper.text()).toContain("同一段 P-01 中文旁白")
     expect(wrapper.text()).toContain("阿里云 CosyVoice 未配置完整")
+    expect(wrapper.text()).toContain("供应商 火山引擎 seed-tts-2.0")
+    expect(wrapper.text()).toContain("模型 seed-tts-2.0")
+    expect(wrapper.text()).toContain("音色 小天 3.0（multi_male_taocheng_v3_uranus_bigtts）")
     expect(wrapper.text()).toContain("未试听")
     expect(wrapper.text()).toContain("同一段旁白对比试听")
     expect(wrapper.text()).not.toContain("测试音频已生成")
@@ -146,7 +150,8 @@ describe("voice auditions", () => {
         {
           provider: "volcengine",
           model: "seed-tts-2.0",
-          speaker: "zh_male_yuanboxiaoshu_uranus_bigtts",
+          speaker: "zh_male_taocheng_uranus_bigtts",
+          speaker_name: "小天 2.0",
           speed: 1,
           generated_at: "2026-12-31T00:00:00Z",
           elapsed_ms: 1200,
@@ -194,6 +199,8 @@ describe("voice auditions", () => {
     )
     const wrapper = await open()
     expect(wrapper.text()).toContain("真实音频")
+    expect(wrapper.text()).toContain("生成状态 已生成")
+    expect(wrapper.text()).toContain("音色 小天 2.0（zh_male_taocheng_uranus_bigtts）")
     expect(wrapper.findAll("audio")).toHaveLength(2)
     const switcher = wrapper.findAll("button").find((item) => item.text().includes("阿里云 CosyVoice"))
     expect(switcher).toBeTruthy()
@@ -219,7 +226,13 @@ describe("voice auditions", () => {
             content_kind: "documentary",
             recommendations: catalogPayload.recommendations.map((item) =>
               item.provider === "volcengine"
-                ? { ...item, speaker: "zh_male_ruyayichen_uranus_bigtts", speed: 0.95, reason: "儒雅逸辰" }
+                ? {
+                    ...item,
+                    speaker: "multi_male_taocheng_v3_uranus_bigtts",
+                    speaker_name: "小天 3.0",
+                    speed: 0.95,
+                    reason: "默认音色为官方文档确认的小天 3.0。",
+                  }
                 : item,
             ),
           })
@@ -238,8 +251,8 @@ describe("voice auditions", () => {
     await select!.setValue("documentary")
     await flushPromises()
     for (let i = 0; i < 8; i += 1) await flushPromises()
-    expect(wrapper.text()).toContain("儒雅逸辰")
+    expect(wrapper.text()).toContain("小天 3.0")
     const speakers = wrapper.findAll("input[type='text']").map((item) => (item.element as HTMLInputElement).value)
-    expect(speakers).toContain("zh_male_ruyayichen_uranus_bigtts")
+    expect(speakers).toContain("multi_male_taocheng_v3_uranus_bigtts")
   })
 })

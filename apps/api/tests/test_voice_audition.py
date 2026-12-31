@@ -11,7 +11,15 @@ from fastapi.testclient import TestClient
 
 from app.core.config import Settings
 from app.main import app
-from app.services.voice_director import P01_NARRATION, recommend_voices
+from app.services.voice_adapter import VoiceResponseInvalidError
+from app.services.voice_audition_synth import synthesize_audition_clip
+from app.services.voice_director import (
+    P01_NARRATION,
+    XIAOTIAN_V2_SPEAKER,
+    XIAOTIAN_V3_SPEAKER,
+    VoiceChoice,
+    recommend_voices,
+)
 from app.services.voice_quota import inspect_aliyun, inspect_elevenlabs, inspect_volcengine
 
 
@@ -28,6 +36,7 @@ def _settings(**overrides: str) -> Settings:
         "tts_elevenlabs_api_key": "replace-with-local-secret",
         "tts_elevenlabs_voice": "replace-with-speaker-id",
         "tts_elevenlabs_model": "eleven_v4",
+        "tts_volcengine_voice": "replace-with-speaker-id",
     }
     values.update(overrides)
     return Settings(**values)
@@ -60,14 +69,18 @@ def _mp3_bytes(tmp_path: Path) -> bytes:
 def test_p01_narration_is_shared_chinese_copy() -> None:
     assert "个人工作室做内容" in P01_NARRATION
     assert "流程清楚，工作室的产出才稳。" in P01_NARRATION
-    assert len(P01_NARRATION) > 80
+    assert len(P01_NARRATION) == 239
 
 
-def test_director_recommends_male_voices_by_kind() -> None:
+def test_director_defaults_volcengine_to_official_xiaotian_v3() -> None:
     knowledge = recommend_voices("knowledge")
     entertainment = recommend_voices("entertainment")
-    assert knowledge["volcengine"].speaker.startswith("zh_male_")
-    assert entertainment["volcengine"].speaker != knowledge["volcengine"].speaker
+    assert XIAOTIAN_V3_SPEAKER == "multi_male_taocheng_v3_uranus_bigtts"
+    assert XIAOTIAN_V2_SPEAKER == "zh_male_taocheng_uranus_bigtts"
+    assert knowledge["volcengine"].speaker == XIAOTIAN_V3_SPEAKER
+    assert entertainment["volcengine"].speaker == XIAOTIAN_V3_SPEAKER
+    assert knowledge["volcengine"].model == "seed-tts-2.0"
+    assert "小天 3.0" in knowledge["volcengine"].reason
     assert knowledge["aliyun-cosyvoice"].model == "cosyvoice-v3.5-flash"
     assert knowledge["elevenlabs"].model == "eleven_v4"
 
@@ -98,8 +111,44 @@ def test_volcengine_without_openapi_keys_is_skipped() -> None:
     decision = inspect_volcengine(settings, characters=len(P01_NARRATION))
     assert decision.configured is True
     assert decision.allowed is False
-    assert "无法确认免费额度" in decision.reason
+    assert "自动按后付费计费" in decision.reason
     assert "stub-volc-secret" not in decision.reason
+
+
+def test_volcengine_remaining_quota_still_cannot_allow_postpaid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = _settings(
+        tts_volcengine_api_key="stub-volc-secret",
+        tts_volcengine_access_key="stub-access",
+        tts_volcengine_secret_key="stub-secret",
+    )
+
+    def fake_remaining(_access: str, _secret: str) -> tuple[int, bool]:
+        return 20000, True
+
+    monkeypatch.setattr("app.services.voice_quota._volcengine_free_remaining", fake_remaining)
+    decision = inspect_volcengine(settings, characters=len(P01_NARRATION))
+    assert decision.configured is True
+    assert decision.allowed is False
+    assert decision.remaining == 20000
+    assert decision.billing_mode == "overage_possible"
+    assert "20000" in decision.reason
+    assert "stub-volc-secret" not in decision.reason
+    assert "stub-secret" not in json.dumps(decision.__dict__)
+
+
+def test_volcengine_tts3_speaker_is_not_sent_to_tts2() -> None:
+    settings = _settings(tts_volcengine_api_key="stub-volc-secret")
+    choice = VoiceChoice(
+        provider="volcengine",
+        model="seed-tts-2.0",
+        speaker=XIAOTIAN_V3_SPEAKER,
+        speed=1.0,
+        reason="小天 3.0",
+    )
+    with pytest.raises(VoiceResponseInvalidError):
+        synthesize_audition_clip(settings, choice, text=P01_NARRATION)
 
 
 def test_elevenlabs_paid_or_overage_is_blocked(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -168,6 +217,11 @@ def test_create_session_skips_without_mock_audio(
     payload = response.json()
     assert payload["text"] == P01_NARRATION
     assert len(payload["clips"]) == 3
+    clips = {item["provider"]: item for item in payload["clips"]}
+    assert clips["volcengine"]["speaker"] == XIAOTIAN_V3_SPEAKER
+    assert clips["volcengine"]["speaker_name"] == "小天 3.0"
+    assert clips["volcengine"]["model"] == "seed-tts-2.0"
+    assert "3.0" in clips["volcengine"]["skip_reason"]
     for clip in payload["clips"]:
         assert clip["status"] == "skipped"
         assert clip["real_provider_audio"] is False
@@ -179,6 +233,45 @@ def test_create_session_skips_without_mock_audio(
     assert latest.status_code == 200
     missing = client.get(f"/api/v1/voice-auditions/{payload['id']}/clips/volcengine")
     assert missing.status_code == 404
+
+
+def test_allowed_quota_still_blocks_xiaotian_v3_on_tts2(
+    storage_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    called = {"synth": False}
+
+    def fake_inspect(_settings: Settings, *, characters: int):
+        from app.services.voice_quota import QuotaDecision
+
+        del characters
+        return {
+            "aliyun-cosyvoice": QuotaDecision(
+                "aliyun-cosyvoice", False, False, None, "characters", "skip aliyun", "unknown"
+            ),
+            "volcengine": QuotaDecision(
+                "volcengine", True, True, 20000, "characters", "free remaining", "free_quota"
+            ),
+            "elevenlabs": QuotaDecision(
+                "elevenlabs", False, False, None, "characters", "skip eleven", "unknown"
+            ),
+        }
+
+    def fail_synth(*_args, **_kwargs):
+        called["synth"] = True
+        raise AssertionError("tts 3.0 speaker must not be synthesized on seed-tts-2.0")
+
+    monkeypatch.setattr("app.services.voice_audition.inspect_all", fake_inspect)
+    monkeypatch.setattr("app.services.voice_audition.synthesize_audition_clip", fail_synth)
+    monkeypatch.setattr("app.api.v1.voice_auditions.get_settings", lambda: _settings())
+    client = TestClient(app)
+    created = client.post("/api/v1/voice-auditions", json={"content_kind": "knowledge"})
+    assert created.status_code == 200
+    clip = next(item for item in created.json()["clips"] if item["provider"] == "volcengine")
+    assert clip["status"] == "skipped"
+    assert clip["real_provider_audio"] is False
+    assert "3.0" in clip["skip_reason"]
+    assert called["synth"] is False
+    assert list((storage_root / "auditions").rglob("*.mp3")) == []
 
 
 def test_generated_flag_without_real_audio_is_not_served(
@@ -246,12 +339,20 @@ def test_generated_clip_is_served_only_after_real_synth(
     )
     monkeypatch.setattr("app.api.v1.voice_auditions.get_settings", lambda: _settings())
     client = TestClient(app)
-    created = client.post("/api/v1/voice-auditions", json={"content_kind": "documentary"})
+    created = client.post(
+        "/api/v1/voice-auditions",
+        json={
+            "content_kind": "documentary",
+            "overrides": {"volcengine": {"speaker": XIAOTIAN_V2_SPEAKER}},
+        },
+    )
     assert created.status_code == 200
     payload = created.json()
     clips = {item["provider"]: item for item in payload["clips"]}
     assert clips["volcengine"]["status"] == "generated"
     assert clips["volcengine"]["real_provider_audio"] is True
+    assert clips["volcengine"]["speaker"] == XIAOTIAN_V2_SPEAKER
+    assert clips["volcengine"]["speaker_name"] == "小天 2.0"
     assert clips["aliyun-cosyvoice"]["status"] == "skipped"
     assert clips["elevenlabs"]["status"] == "skipped"
     file_response = client.get(clips["volcengine"]["audio_path"])
@@ -269,3 +370,9 @@ def test_generated_clip_is_served_only_after_real_synth(
     catalog = client.get("/api/v1/voice-auditions/catalog?content_kind=tech")
     assert catalog.status_code == 200
     assert catalog.json()["content_kind"] == "tech"
+    volcengine = next(
+        item for item in catalog.json()["recommendations"] if item["provider"] == "volcengine"
+    )
+    assert volcengine["speaker"] == XIAOTIAN_V3_SPEAKER
+    assert volcengine["speaker_name"] == "小天 3.0"
+    assert volcengine["model"] == "seed-tts-2.0"

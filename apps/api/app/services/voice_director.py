@@ -17,13 +17,47 @@ P01_NARRATION = (
     "流程清楚，工作室的产出才稳。"
 )
 
-_VOLCENGINE_MALE = {
-    "documentary": ("zh_male_ruyayichen_uranus_bigtts", 0.95, "儒雅逸辰，适合沉稳叙事"),
-    "tech": ("zh_male_gaolengchenwen_uranus_bigtts", 1.0, "高冷沉稳，适合清晰理性口播"),
-    "knowledge": ("zh_male_yuanboxiaoshu_uranus_bigtts", 1.0, "渊博小叔，适合知识讲解"),
-    "story": ("zh_male_cixingjieshuonan_uranus_bigtts", 0.98, "磁性解说男声，适合情绪故事"),
-    "entertainment": ("zh_male_huolixiaoge_uranus_bigtts", 1.08, "活力小哥，适合短视频节奏"),
+# Official IDs from 2026-12-31 Volcengine voice lists. Do not guess.
+XIAOTIAN_V2_SPEAKER = "zh_male_taocheng_uranus_bigtts"
+XIAOTIAN_V3_SPEAKER = "multi_male_taocheng_v3_uranus_bigtts"
+
+SPEAKER_NAMES = {
+    XIAOTIAN_V2_SPEAKER: "小天 2.0",
+    XIAOTIAN_V3_SPEAKER: "小天 3.0",
+    "zh_male_ruyayichen_uranus_bigtts": "儒雅逸辰 2.0",
+    "zh_male_gaolengchenwen_uranus_bigtts": "高冷沉稳 2.0",
+    "zh_male_yuanboxiaoshu_uranus_bigtts": "渊博小叔 2.0",
+    "zh_male_cixingjieshuonan_uranus_bigtts": "磁性解说男声 2.0",
+    "zh_male_huolixiaoge_uranus_bigtts": "活力小哥 2.0",
 }
+
+_VOLCENGINE_SPEED = {
+    "documentary": 0.95,
+    "tech": 1.0,
+    "knowledge": 1.0,
+    "story": 0.98,
+    "entertainment": 1.08,
+}
+
+
+def speaker_name(speaker: str | None) -> str:
+    value = (speaker or "").strip()
+    if not value:
+        return ""
+    return SPEAKER_NAMES.get(value, value)
+
+
+def is_volcengine_tts3_speaker(speaker: str | None) -> bool:
+    value = (speaker or "").strip()
+    if not value:
+        return False
+    return value == XIAOTIAN_V3_SPEAKER or "_v3_" in value
+
+
+VOLCENGINE_TTS3_ON_TTS2_REASON = (
+    "小天 3.0 的官方音色 ID 属于豆包语音合成 3.0；"
+    "当前试听使用 seed-tts-2.0，2.0 接口只支持 2.0 音色，不能把 3.0 ID 发到 2.0 接口。"
+)
 
 
 @dataclass(frozen=True)
@@ -44,28 +78,31 @@ def normalize_kind(kind: str | None) -> str:
 
 def recommend_voices(kind: str | None) -> dict[str, VoiceChoice]:
     content_kind = normalize_kind(kind)
-    speaker, speed, reason = _VOLCENGINE_MALE[content_kind]
+    speed = _VOLCENGINE_SPEED[content_kind]
     return {
         "aliyun-cosyvoice": VoiceChoice(
             provider="aliyun-cosyvoice",
             model="cosyvoice-v3.5-flash",
             speaker="",
             speed=speed,
-            reason="CosyVoice 3.5 Flash 需要本机配置的定制男声音色。" + reason,
+            reason="CosyVoice 3.5 Flash 需要本机配置的定制男声音色。",
         ),
         "volcengine": VoiceChoice(
             provider="volcengine",
             model="seed-tts-2.0",
-            speaker=speaker,
+            speaker=XIAOTIAN_V3_SPEAKER,
             speed=speed,
-            reason=reason,
+            reason=(
+                "默认音色为官方文档确认的小天 3.0。"
+                + VOLCENGINE_TTS3_ON_TTS2_REASON
+            ),
         ),
         "elevenlabs": VoiceChoice(
             provider="elevenlabs",
             model="eleven_v4",
             speaker="",
             speed=speed,
-            reason="ElevenLabs 使用本机配置或账号内可用男声。" + reason,
+            reason="ElevenLabs 使用本机配置或账号内可用男声。",
         ),
     }
 

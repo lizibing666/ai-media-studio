@@ -50,6 +50,20 @@ function clipIsReal(clip: AuditionClip | null | undefined) {
   return Boolean(clip && clip.status === "generated" && clip.real_provider_audio && clip.audio_path)
 }
 
+function speakerLabel(speaker: string, name?: string) {
+  const display = (name || "").trim()
+  const id = (speaker || "").trim()
+  if (display && id && display !== id) return `${display}（${id}）`
+  return display || id || "未指定"
+}
+
+function generationStatus(clip: AuditionClip) {
+  if (clipIsReal(clip)) return "已生成"
+  if (clip.status === "failed") return "生成失败"
+  if (clip.status === "generated") return "未试听"
+  return clip.status === "skipped" ? "已跳过" : clip.status || "未试听"
+}
+
 const compareClip = computed(() => {
   const clips = session.value?.clips || []
   return clips.find((clip) => clip.provider === activeProvider.value) || clips[0] || null
@@ -161,7 +175,7 @@ onMounted(() => {
     <ErrorState v-else-if="error" :message="error" @retry="load" />
     <template v-else>
       <p class="fine-print">
-        三家使用同一段 P-01 中文旁白。先检查账户和免费额度，无法确认免费额度时跳过该供应商。
+        三家使用同一段 P-01 中文旁白。先检查账户和免费额度；无法确认免费额度，或无法确认额度耗尽后不会自动后付费时，跳过该供应商。
         不会用测试音频冒充真实供应商结果，也不会覆盖现有成片。ElevenLabs Free 仅用于内部非商业试听。
       </p>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
@@ -186,6 +200,9 @@ onMounted(() => {
         <div class="metrics">
           <article v-for="item in catalog?.recommendations || []" :key="item.provider" class="panel">
             <h3>{{ providerLabel[item.provider] || item.provider }}</h3>
+            <p>供应商 {{ providerLabel[item.provider] || item.provider }}</p>
+            <p>模型 {{ item.model }}</p>
+            <p>音色 {{ speakerLabel(item.speaker, item.speaker_name) }}</p>
             <p class="fine-print">{{ item.reason }}</p>
             <label>
               音色
@@ -237,7 +254,10 @@ onMounted(() => {
                 :label="clipIsReal(compareClip) ? '真实音频' : '未试听'"
               />
             </p>
-            <p>模型 {{ compareClip.model }} · 音色 {{ compareClip.speaker || "未指定" }} · 语速 {{ compareClip.speed }}</p>
+            <p>供应商 {{ providerLabel[compareClip.provider] || compareClip.provider }}</p>
+            <p>模型 {{ compareClip.model }}</p>
+            <p>音色 {{ speakerLabel(compareClip.speaker, compareClip.speaker_name) }}</p>
+            <p>生成状态 {{ generationStatus(compareClip) }} · 语速 {{ compareClip.speed }}</p>
             <p v-if="clipIsReal(compareClip) && compareClip.audio_path">
               <audio :key="compareClip.provider" controls :src="auditionClipUrl(compareClip.audio_path)" />
             </p>
@@ -268,7 +288,10 @@ onMounted(() => {
                 :label="clipIsReal(clip) ? '真实音频' : '未试听'"
               />
             </p>
-            <p>模型 {{ clip.model }} · 音色 {{ clip.speaker || "未指定" }} · 语速 {{ clip.speed }}</p>
+            <p>供应商 {{ providerLabel[clip.provider] || clip.provider }}</p>
+            <p>模型 {{ clip.model }}</p>
+            <p>音色 {{ speakerLabel(clip.speaker, clip.speaker_name) }}</p>
+            <p>生成状态 {{ generationStatus(clip) }} · 语速 {{ clip.speed }}</p>
             <p v-if="clipIsReal(clip) && clip.audio_path">
               <audio controls :src="auditionClipUrl(clip.audio_path)" />
             </p>

@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     tts_volcengine_api_key: str = ""
     tts_volcengine_access_key: str = ""
     tts_volcengine_secret_key: str = ""
+    tts_volcengine_voice: str = ""
     tts_elevenlabs_api_key: str = ""
     tts_elevenlabs_voice: str = ""
     tts_elevenlabs_model: str = "eleven_v4"

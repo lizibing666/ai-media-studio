@@ -33,10 +33,13 @@ ElevenLabs 不是国内云端模型。本批仅作为产品负责人指定的试
 
 ### 火山引擎豆包 seed-tts-2.0
 
-- 文档沿用 `docs/architecture/P-03_VOICEOVER_PLAN.md`，并对照 [单向流式 HTTP](https://docs.volcengine.com/docs/doubao-voice/unidirectional-streaming-text-to-speech-http?lang=zh)、[计费概述](https://docs.volcengine.com/docs/doubao-voice/billing-overview?lang=zh)、[音色列表](https://docs.volcengine.com/docs/doubao-voice/tone-list-3?lang=zh)
+- 文档沿用 `docs/architecture/P-03_VOICEOVER_PLAN.md`，并对照 [单向流式 HTTP](https://docs.volcengine.com/docs/doubao-voice/unidirectional-streaming-text-to-speech-http?lang=zh)、[计费概述](https://docs.volcengine.com/docs/doubao-voice/billing-overview?lang=zh)、[新版控制台快速入门](https://docs.volcengine.com/docs/doubao-voice/quick-start-new-console?lang=zh)、[2.0 音色列表](https://docs.volcengine.com/docs/doubao-voice/tone-list-3?lang=zh)、[3.0 音色列表](https://docs.volcengine.com/docs/doubao-voice/voice-list-3-0-1?lang=zh)、[3.0 概述](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-intro?lang=zh)、[ResourcePacksStatus](https://docs.volcengine.com/docs/doubao-voice/resource-packs-status-effect-package-status-information?lang=zh)
+- 试听当前适配层：`POST https://openspeech.bytedance.com/api/v3/tts/unidirectional`，请求头 `X-Api-Key` 与 `X-Api-Resource-Id: seed-tts-2.0`。官方说明该资源只支持豆包语音合成模型 2.0 音色
 - 试听可额外发送 `audio_params.speech_rate`，范围 `[-50, 100]`，`0` 为默认语速
-- 试用额度 20000 字符、半年，须在控制台领取。额度用尽、到期或开通正式版后失效，随后按预付费资源包、再按后付费扣费
-- 剩余试用字数可通过 OpenAPI `ResourcePacksStatus` 查询，但该接口使用账号 Access Key 签名，不能只用语音 `X-Api-Key`
+- 用户认可的默认音色是「小天 3.0」。2026-12-31 官方 3.0 音色列表给出的 `voice_type` 为 `multi_male_taocheng_v3_uranus_bigtts`。同名 2.0 音色是「小天 2.0」，`voice_type` 为 `zh_male_taocheng_uranus_bigtts`。不得把 3.0 ID 发到 2.0 接口，也不得用 2.0 ID 冒充 3.0
+- 3.0 接口是 `POST https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming`，模型 `doubao-seed-tts-3.0`。用户本批要求使用语音合成 2.0，因此不切换到 3.0 接口
+- 试用额度 20000 字符、半年。新版控制台写明：免费余量使用完毕后自动按后付费计费；预付费资源包超出后也会计入后付费。控制台显示的 20000 字额度不能当作不会后付费的证据。没有可确认的用完即停开关时，停止真实合成
+- 剩余试用字数可通过 OpenAPI `ResourcePacksStatus` 查询。官方示例 `ResourceIDs` 为 `volc.service_type.10029`，该接口使用账号 Access Key 签名，不能只用语音 `X-Api-Key`。额度查询本身不合成音频，也不能解除后付费闸门
 
 ### ElevenLabs Eleven v3 / v4
 
@@ -58,6 +61,7 @@ ElevenLabs 不是国内云端模型。本批仅作为产品负责人指定的试
 - `TTS_VOLCENGINE_API_KEY`（可空；空则回退已配置的成片 `TTS_API_KEY`，且仅当 `TTS_PROVIDER=volcengine`）
 - `TTS_VOLCENGINE_ACCESS_KEY`
 - `TTS_VOLCENGINE_SECRET_KEY`
+- `TTS_VOLCENGINE_VOICE`（可空；空则使用官方确认的小天 3.0 ID `multi_male_taocheng_v3_uranus_bigtts`）
 - `TTS_ELEVENLABS_API_KEY`
 - `TTS_ELEVENLABS_VOICE`
 - `TTS_ELEVENLABS_MODEL`：默认 `eleven_v4`
@@ -78,7 +82,7 @@ ElevenLabs 不是国内云端模型。本批仅作为产品负责人指定的试
 具体判定：
 
 - 阿里云：API Key 无法查询剩余免费额度，也无法确认「用完即停」已开启。本批跳过合成。
-- 火山引擎：缺少 Access Key / Secret Key，或 `ResourcePacksStatus` 未返回仍有效的免费试用字数包，或剩余字数不足，跳过合成。
+- 火山引擎：官方文档写明免费余量用尽后自动后付费，且没有可确认的用完即停开关。即使控制台显示 20000 字额度，或 `ResourcePacksStatus` 返回剩余字数，也跳过合成。默认音色小天 3.0 还不能发到 `seed-tts-2.0`。
 - ElevenLabs：订阅查询失败、`tier` 不是 `free`、剩余字符不足、或 `max_credit_limit_extension` 不是 `0`（仍可能超额），跳过合成。
 - 额度查询本身不合成音频。查询失败视为无法确认。
 
@@ -92,11 +96,11 @@ P-01 八段旁白按镜头顺序拼接，三家使用同一文本。试听文件
 
 | 类型 | 要求 | 默认建议 |
 | --- | --- | --- |
-| documentary | 沉稳、自然、叙事感 | 火山 `zh_male_ruyayichen_uranus_bigtts`，语速 0.95 |
-| tech | 清晰、理性、有力量 | 火山 `zh_male_gaolengchenwen_uranus_bigtts`，语速 1.0 |
-| knowledge | 亲切、清楚、可信赖 | 火山 `zh_male_yuanboxiaoshu_uranus_bigtts`，语速 1.0 |
-| story | 情绪起伏和感染力 | 火山 `zh_male_cixingjieshuonan_uranus_bigtts`，语速 0.98 |
-| entertainment | 活泼、有节奏 | 火山 `zh_male_huolixiaoge_uranus_bigtts`，语速 1.08 |
+| documentary | 沉稳、自然、叙事感 | 火山默认小天 3.0 `multi_male_taocheng_v3_uranus_bigtts`，语速 0.95 |
+| tech | 清晰、理性、有力量 | 火山默认小天 3.0，语速 1.0 |
+| knowledge | 亲切、清楚、可信赖 | 火山默认小天 3.0，语速 1.0 |
+| story | 情绪起伏和感染力 | 火山默认小天 3.0，语速 0.98 |
+| entertainment | 活泼、有节奏 | 火山默认小天 3.0，语速 1.08 |
 
 阿里云使用本机配置的 3.5 Flash 自定义音色。ElevenLabs 使用本机配置或账号内可用男声。未配置时仍给出建议，但不合成。
 
@@ -115,7 +119,7 @@ P-01 验收旁白默认按 `knowledge` 选音。
 - `GET /api/v1/voice-auditions/{session_id}/clips/{provider}`
 - `POST /api/v1/voice-auditions/{session_id}/scores`
 
-页面入口 `/voice-auditions`。页面支持播放、切换供应商，并用同一段中文旁白并排对比。只有 `real_provider_audio` 为真的结果标记为真实音频并提供播放器；未确认免费额度或未生成的供应商标记为未试听。响应不含密钥和供应商基址。
+页面入口 `/voice-auditions`。页面支持播放、切换供应商，并用同一段中文旁白并排对比。页面明确展示供应商、模型、音色和生成状态。只有 `real_provider_audio` 为真的结果标记为真实音频并提供播放器；未确认免费额度或未生成的供应商标记为未试听。响应不含密钥和供应商基址。
 
 ## 9. 不做
 

@@ -20,10 +20,13 @@ from app.services.voice_adapter import (
 from app.services.voice_audition_synth import resolve_elevenlabs_voice, synthesize_audition_clip
 from app.services.voice_director import (
     P01_NARRATION,
+    VOLCENGINE_TTS3_ON_TTS2_REASON,
     VoiceChoice,
     apply_override,
+    is_volcengine_tts3_speaker,
     normalize_kind,
     recommend_voices,
+    speaker_name,
 )
 from app.services.voice_placeholders import configured_value
 from app.services.voice_quota import inspect_all
@@ -48,12 +51,15 @@ def catalog(settings: Settings, *, kind: str | None = None) -> dict:
     content_kind = normalize_kind(kind)
     recommendations = recommend_voices(content_kind)
     aliyun_voice = configured_value(settings.tts_aliyun_voice)
+    volcengine_voice = configured_value(settings.tts_volcengine_voice)
     eleven_voice = configured_value(settings.tts_elevenlabs_voice)
     items = []
     for provider, choice in recommendations.items():
         speaker = choice.speaker
         if provider == "aliyun-cosyvoice":
             speaker = aliyun_voice
+        elif provider == "volcengine":
+            speaker = volcengine_voice or choice.speaker
         elif provider == "elevenlabs":
             speaker = eleven_voice
         items.append(
@@ -61,6 +67,7 @@ def catalog(settings: Settings, *, kind: str | None = None) -> dict:
                 "provider": provider,
                 "model": choice.model,
                 "speaker": speaker,
+                "speaker_name": speaker_name(speaker),
                 "speed": choice.speed,
                 "reason": choice.reason,
             }
@@ -197,6 +204,7 @@ def public_manifest(manifest: dict) -> dict:
     clips = []
     for clip in manifest.get("clips", []):
         item = dict(clip)
+        item["speaker_name"] = item.get("speaker_name") or speaker_name(item.get("speaker"))
         if item.get("status") == "generated":
             item["audio_path"] = (
                 f"/api/v1/voice-auditions/{manifest['id']}/clips/{item['provider']}"
@@ -232,6 +240,8 @@ def _choice_for(
             speaker = configured_value(settings.tts_aliyun_voice)
         elif provider == "elevenlabs":
             speaker = configured_value(settings.tts_elevenlabs_voice)
+        elif provider == "volcengine":
+            speaker = configured_value(settings.tts_volcengine_voice) or base.speaker
         else:
             speaker = base.speaker
     model = payload.get("model") or base.model
@@ -256,6 +266,7 @@ def _render_clip(
         "provider": provider,
         "model": choice.model,
         "speaker": choice.speaker,
+        "speaker_name": speaker_name(choice.speaker),
         "speed": choice.speed,
         "generated_at": None,
         "elapsed_ms": None,
@@ -269,12 +280,19 @@ def _render_clip(
         "skip_reason": decision.reason,
         "real_provider_audio": False,
     }
+    if provider == "volcengine" and (
+        choice.model == "seed-tts-2.0" and is_volcengine_tts3_speaker(choice.speaker)
+    ):
+        extra = VOLCENGINE_TTS3_ON_TTS2_REASON
+        base["skip_reason"] = f"{decision.reason} {extra}".strip()
+        return base
     if not decision.allowed:
         return base
     if provider == "elevenlabs" and not choice.speaker:
         resolved = resolve_elevenlabs_voice(settings)
         choice = apply_override(choice, speaker=resolved, speed=choice.speed, model=choice.model)
         base["speaker"] = choice.speaker
+        base["speaker_name"] = speaker_name(choice.speaker)
     try:
         audio = synthesize_audition_clip(settings, choice, text=text)
         mime, extension, _digest = validate_audio_bytes(audio)
