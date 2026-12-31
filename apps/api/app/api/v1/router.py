@@ -11,6 +11,7 @@ from app.api.v1.projects import router as projects_router
 from app.api.v1.prompt_files import router as prompt_files_router
 from app.api.v1.shots import router as shots_router
 from app.api.v1.tasks import router as tasks_router
+from app.api.v1.film_productions import router as film_productions_router
 from app.api.v1.video_productions import router as video_productions_router
 from app.api.v1.voice_generations import router as voice_generations_router
 from app.api.v1.workflow_definitions import router as workflow_definitions_router
@@ -35,6 +36,7 @@ router.include_router(shots_router)
 router.include_router(image_generations_router)
 router.include_router(video_productions_router)
 router.include_router(voice_generations_router)
+router.include_router(film_productions_router)
 
 
 @router.get("/health", response_model=HealthResponse)

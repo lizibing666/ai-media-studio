@@ -1,6 +1,6 @@
 # 数据设计
 
-状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。P-02 第二批迁移 `d4a91c70e2b8` 增加镜头拆分、镜头、素材需求和镜头素材关联表。P-02 第三批迁移 `e7c2b19a4f31` 增加图片生成任务表，并为素材来源增加 `generate`。P-03 第一批迁移 `f3a81c6d2e90` 增加视频生产任务表。P-03 第二批迁移 `b9d2e4a71c08` 增加配音任务表，并为素材 MIME 增加音频类型。
+状态：设计已通过验收。SQLAlchemy 模型位于 `apps/api/app/models/`。初始迁移 `a2b4954af564` 已在本机数据库执行。五张业务表已创建。`e6b14c9f2a73` 为 `assets` 增加 `status`。P-02 迁移 `c8f2a91d4e70` 为素材增加选题、镜头和 MIME 字段，并为成果类型增加 `shot_image`。P-02 第二批迁移 `d4a91c70e2b8` 增加镜头拆分、镜头、素材需求和镜头素材关联表。P-02 第三批迁移 `e7c2b19a4f31` 增加图片生成任务表，并为素材来源增加 `generate`。P-03 第一批迁移 `f3a81c6d2e90` 增加视频生产任务表。P-03 第二批迁移 `b9d2e4a71c08` 增加配音任务表，并为素材 MIME 增加音频类型。P-03 字幕与成片迁移 `c4a8e21d90b3` 增加字幕轨和成片合成表，并为素材 MIME 增加 `application/x-subrip` 和 `video/mp4`。
 
 本文档是表结构的依据。技术选型仍以 `docs/TECHNICAL_ARCHITECTURE.md` 为准。
 
@@ -321,7 +321,7 @@ P-03 第一批增加 `video_production_jobs`。迁移 `f3a81c6d2e90` 可回滚�
 | status | `blocked`、`ready`、`cancelled` |
 | shot_count / required_shot_count / accepted_shot_count | 创建或刷新时的镜头图片快照 |
 
-`ready` 只表示必填镜头图片已审核通过。配音完成也不等于成片成功。字幕和成片文件仍未接入。
+`ready` 只表示必填镜头图片已审核通过。配音完成也不等于成片成功。字幕和成片另表登记。
 
 ## 配音任务
 
@@ -340,6 +340,34 @@ P-03 第二批增加 `voice_generation_tasks`。迁移 `b9d2e4a71c08` 可回滚�
 | provider_call_count | 实际调用供应商次数 |
 
 密钥、基址和音频字节不入库。供应商音频在落盘完成前暂存在 `storage/`。只有校验通过的 hold 才能只保存重试；无效 hold 删除后可以重新合成。落库为 `queued` 的任务必须能被再次拉起。未配置时不写静音文件。已取消的生产任务不能继续生成或重试配音。取消后新建的生产任务使用自己的配音任务，不复用旧任务的失败、排队或取消状态。同一镜头若已有可用成功音频，且旁白仍与当前镜头一致，新任务只复用该音频，不二次调用供应商。旁白变更后旧音频不再视为当前成功配音。未绑定 `production_job_id` 的历史任务仍按原取消规则处理：该拆镜头下生产任务全部取消时拒绝继续生成。
+
+## 字幕轨
+
+P-03 字幕批次增加 `subtitle_tracks`。迁移 `c4a8e21d90b3` 可回滚。每个生产任务最多一条字幕轨。字幕正文来自镜头旁白，不调用额外付费接口。
+
+| 字段 | 说明 |
+| --- | --- |
+| production_job_id | 所属生产任务 |
+| asset_id | 落盘后的 SRT 素材 |
+| status | `ready`、`failed` |
+| language | 当前固定 `zh-CN` |
+| cue_count | 字幕条数 |
+| body | SRT 正文 |
+
+## 成片合成
+
+同一迁移增加 `video_compose_jobs`。每个生产任务最多一条合成记录。本地质量检查通过不等于产品验收。
+
+| 字段 | 说明 |
+| --- | --- |
+| production_job_id | 所属生产任务 |
+| visual_style | `documentary_motion`、`tech_3d`、`character_2d3d` |
+| status | `queued`、`running`、`succeeded`、`failed` |
+| qc_status | `pending`、`passed`、`failed` |
+| qc_report | 本地 ffprobe 检查结果，不含密钥 |
+| subtitle_track_id | 使用的字幕轨 |
+| output_asset_id | 成片 MP4 素材 |
+| duration_ms | 成片时长 |
 
 ## 状态机
 

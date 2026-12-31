@@ -958,6 +958,7 @@ def test_upgrade_downgrade_preserves_existing_business_tables(
         "e7c2b19a4f31",
         "f3a81c6d2e90",
         "b9d2e4a71c08",
+        "c4a8e21d90b3",
     }
     temporary = TemporaryDatabase(monkeypatch)
     temporary.create()

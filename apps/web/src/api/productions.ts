@@ -126,3 +126,49 @@ export function retryVoiceGeneration(taskId: string, confirmUnknown = false) {
     confirm_unknown_result: confirmUnknown,
   })
 }
+
+export interface SubtitleTrack {
+  id: string
+  production_job_id: string
+  status: string
+  language: string
+  cue_count: number
+  asset_id: string | null
+  body: string
+}
+
+export interface VideoComposeJob {
+  id: string
+  production_job_id: string
+  status: string
+  visual_style: string
+  qc_status: string
+  qc_report: string
+  subtitle_track_id: string | null
+  output_asset_id: string | null
+  duration_ms: number | null
+  error_code: string | null
+  error_message: string | null
+}
+
+export interface FilmAssemble {
+  production_job_id: string
+  subtitles: SubtitleTrack
+  compose: VideoComposeJob
+}
+
+export function readProductionSubtitles(jobId: string) {
+  return apiGet<SubtitleTrack>(`/api/v1/video-productions/${jobId}/subtitles`)
+}
+
+export function generateProductionSubtitles(jobId: string) {
+  return apiSend<SubtitleTrack>(`/api/v1/video-productions/${jobId}/subtitles`, "POST", {})
+}
+
+export function readProductionCompose(jobId: string) {
+  return apiGet<VideoComposeJob>(`/api/v1/video-productions/${jobId}/compose`)
+}
+
+export function assembleProductionFilm(jobId: string) {
+  return apiSend<FilmAssemble>(`/api/v1/video-productions/${jobId}/assemble`, "POST", {})
+}

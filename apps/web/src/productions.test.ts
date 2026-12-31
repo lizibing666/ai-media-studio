@@ -90,7 +90,25 @@ async function open(path = "/productions") {
 }
 
 function stub(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => handler(String(input), init)))
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = (init?.method || "GET").toUpperCase()
+      const response = await handler(url, init)
+      if (method === "GET" && (url.includes("/subtitles") || url.includes("/compose")) && response.ok) {
+        try {
+          const body = (await response.clone().json()) as { id?: unknown }
+          if (!body || typeof body !== "object" || typeof body.id !== "string") {
+            return json({ detail: { code: "not_found", message: "missing" } }, 404)
+          }
+        } catch {
+          return json({ detail: { code: "not_found", message: "missing" } }, 404)
+        }
+      }
+      return response
+    }),
+  )
 }
 
 afterEach(() => {
@@ -516,5 +534,115 @@ describe("video production jobs", () => {
     expect(wrapper.text()).toContain("已配音")
     expect(wrapper.text()).not.toContain("已取消的任务不能继续制作")
     expect(wrapper.text()).not.toContain("生产任务已取消，未调用供应商")
+  })
+
+  it("assembles a local film and does not treat ready as finished", async () => {
+    const readyJob = { ...blockedJob, status: "ready", accepted_shot_count: 1 }
+    const readyReadiness = { ...blockedReadiness, status: "ready", can_create: false, accepted_shot_count: 1 }
+    let assembled = false
+    const assembleCalls: string[] = []
+    stub((url, init) => {
+      const method = init?.method || "GET"
+      if (url.includes("/video-productions/job-1/assemble") && method === "POST") {
+        assembleCalls.push(url)
+        assembled = true
+        return json({
+          production_job_id: "job-1",
+          subtitles: {
+            id: "sub-1",
+            production_job_id: "job-1",
+            status: "ready",
+            language: "zh-CN",
+            cue_count: 1,
+            asset_id: "srt-1",
+            body: "1\n00:00:00,000 --> 00:00:01,000\n雾还没有散。\n",
+          },
+          compose: {
+            id: "compose-1",
+            production_job_id: "job-1",
+            status: "succeeded",
+            visual_style: "documentary_motion",
+            qc_status: "passed",
+            qc_report: "{\"passed\":true}",
+            subtitle_track_id: "sub-1",
+            output_asset_id: "film-1",
+            duration_ms: 1000,
+            error_code: null,
+            error_message: null,
+          },
+        })
+      }
+      if (url.includes("/video-production-readiness")) return json(readyReadiness)
+      if (url.includes("/projects/project-1/video-productions")) {
+        return json({ items: [readyJob], total: 1, page: 1, page_size: 100 })
+      }
+      if (url.includes("/video-productions/job-1/voiceovers")) {
+        return json({
+          job_id: "job-1",
+          configured: true,
+          shot_count: 1,
+          ready_count: 1,
+          shots: [
+            {
+              shot_id: "shot-1",
+              sequence_no: 1,
+              shot_key: "shot-01",
+              narration: "雾还没有散。",
+              status: "succeeded",
+              asset_id: "audio-1",
+              task_id: "task-1",
+              error_code: null,
+              error_message: null,
+              can_retry: false,
+              retry_requires_confirmation: false,
+            },
+          ],
+        })
+      }
+      if (assembled && url.includes("/video-productions/job-1/subtitles")) {
+        return json({
+          id: "sub-1",
+          production_job_id: "job-1",
+          status: "ready",
+          language: "zh-CN",
+          cue_count: 1,
+          asset_id: "srt-1",
+          body: "1",
+        })
+      }
+      if (assembled && url.includes("/video-productions/job-1/compose")) {
+        return json({
+          id: "compose-1",
+          production_job_id: "job-1",
+          status: "succeeded",
+          visual_style: "documentary_motion",
+          qc_status: "passed",
+          qc_report: "{\"passed\":true}",
+          subtitle_track_id: "sub-1",
+          output_asset_id: "film-1",
+          duration_ms: 1000,
+          error_code: null,
+          error_message: null,
+        })
+      }
+      if (url.includes("/content-ideas")) return json({ items: [idea], total: 1, page: 1, page_size: 100 })
+      if (url.includes("/projects")) return json({ items: [project], total: 1, page: 1, page_size: 100 })
+      return json({ items: [], total: 0, page: 1, page_size: 20 })
+    })
+    const wrapper = await open()
+    expect(wrapper.text()).toContain("任务就绪或配音完成都不等于成片成功")
+    expect(wrapper.text()).not.toContain("成片文件已导出")
+    const assemble = wrapper.findAll("button").find((item) => item.text() === "生成字幕并合成成片")
+    expect(assemble).toBeTruthy()
+    expect((assemble!.element as HTMLButtonElement).disabled).toBe(false)
+    await assemble!.trigger("click")
+    await flushPromises()
+    for (let i = 0; i < 16; i += 1) await flushPromises()
+    expect(assembleCalls).toHaveLength(1)
+    expect(wrapper.text()).toContain("已生成字幕 1 条")
+    expect(wrapper.text()).toContain("质量检查 passed")
+    expect(wrapper.text()).toContain("本地质量检查通过不等于产品验收")
+    expect(wrapper.text()).toContain("成片文件已导出")
+    expect(wrapper.find("video").attributes("src")).toContain("/api/v1/assets/film-1/file")
   })
 })
