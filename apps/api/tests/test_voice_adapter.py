@@ -102,6 +102,9 @@ def _settings(stub_server=None, **overrides: str) -> Settings:
         "tts_api_key": "replace-with-local-secret",
         "tts_model": "replace-with-model-name",
         "tts_speaker": "replace-with-speaker-id",
+        "tts_speech_rate": None,
+        "tts_emotion": "",
+        "tts_emotion_scale": None,
     }
     if stub_server is not None:
         host, port = stub_server.server_address
