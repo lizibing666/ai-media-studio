@@ -55,7 +55,7 @@ n8n --> 调用本机 API 或接收工作流结果
 | 职责目录 | `agents/research`、`planner`、`writer`、`reviewer` | 存放对应职责的说明和提示，不引入编排框架 |
 | 工作流 | `workflows/n8n` | 可版本化的 n8n 流程定义 |
 | 提示词 | `prompts` | 可审查的提示词模板 |
-| 媒体存储 | `storage/` | 本地项目与音视频产物。P-02 图片文件写入 `storage/assets/`，经鉴权接口读取，不把该目录挂成公开静态树 |
+| 媒体存储 | `storage/` | 本地项目与音视频产物。P-02 图片文件写入 `storage/assets/`，经鉴权接口读取，不把该目录挂成公开静态树。配音试听写入 `storage/auditions/`，不进 Git |
 | 容器定义 | 根目录 `docker-compose.yml` | PostgreSQL 与 n8n |
 | 镜像定义 | `infrastructure/docker` | 以后的 Dockerfile，当前为空 |
 | 研发配置 | `.cursor/`、`AGENTS.md`、`scripts/rnd/`、`docs/rnd/` | 项目 Rules、研发 Agent、检查脚本和台账。`scripts/rnd/lib/` 是研发脚本共用的 Python 3.12 标准库实现，`scripts/rnd/tests/` 是研发脚本回归测试。`scripts/rnd/dispatch-plan.sh` 只输出总控派发计划，不创建 Cloud Agent。`scripts/rnd/agent-handoff.sh` 登记 Agent 生命周期、回收结果并给出下一步，同样不创建 Cloud Agent。`scripts/rnd/inspect.sh` 输出独立只读巡检报告，不执行 boot、bootstrap 或调度写入。不引入新的业务服务、依赖或 Agent 框架。合同见 `docs/architecture/AI_RND_SYSTEM.md` |
@@ -120,6 +120,8 @@ P-03 第一批在已通过脚本和拆镜头之后建立最小生产任务。新
 - `TTS_SPEAKER`
 
 `GET /api/v1/ai/voice-status` 只报告是否已配置、提供方、模型名和音色，不返回密钥和基址。系统设置页只读展示该状态，不提供密钥填写。P-03 第二批通过独立语音适配层调用火山引擎 `POST {TTS_API_BASE_URL}/api/v3/tts/unidirectional`。本机零付费路径使用 `TTS_PROVIDER=macos-say`：在 macOS 上调用系统 `say` 生成真实语音，再用本机 FFmpeg 转成 MP3。该路径不需要密钥，不调用云端接口，也不引入本地大模型。`local-stub` 仍只用于测试。成功后把 MP3 写入 `storage/audio/`，并登记 `kind=audio` 的素材。未配置时返回 503，不用静音文件、提示音或测试桩冒充配音。本批没有后台工人，落库为 `queued` 的任务必须能被再次 start 或 retry 拉起。只有校验通过的 hold 才能只保存重试；无效音频删除 hold 后可以重新合成。已取消的生产任务不能再通过生成或重试调用供应商。取消后新建的生产任务按自己的 `production_job_id` 重新配音，不复用旧任务的失败、排队或取消记录；已有可用成功音频且旁白仍与当前镜头一致时只复用、不二次调用供应商。镜头旁白变更后，旧旁白音频不再视为当前成功配音，未确认不得重新调用供应商，确认后才生成新旁白音频。历史任务和素材保留。云端付费配音验收仍需产品负责人单独授权。本机系统语音成片不等于云端 TTS 验收，配音完成不等于成片成功。合同见 `docs/architecture/P-03_VOICEOVER_PLAN.md`。
+
+多供应商试听与导演选音是独立能力，不改成片 `TTS_*` 配音路径。试听配置使用 `TTS_ALIYUN_*`、`TTS_VOLCENGINE_*`、`TTS_ELEVENLABS_*`。合成前必须确认免费额度且超额不会后付费；无法确认则跳过该供应商。火山引擎试听默认展示官方确认的小天 3.0 音色，但当前适配层使用 `seed-tts-2.0`，且官方文档写明免费余量用尽后自动后付费，因此本批停止真实合成。试听文件写入 `storage/auditions/`，不覆盖 `storage/audio/` 和成片。ElevenLabs 仅用于本批内部非商业试听对比，仍走统一适配层，不引入 SDK。合同见 `docs/architecture/P-03_TTS_AUDITION_PLAN.md`。页面入口 `/voice-auditions`。
 
 ## 字幕与 FFmpeg 成片
 

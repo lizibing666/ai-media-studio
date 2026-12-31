@@ -35,11 +35,13 @@ storage/audio/*
 storage/videos/*
 storage/covers/*
 storage/assets/*
+storage/auditions/*
 !storage/projects/.gitkeep
 !storage/audio/.gitkeep
 !storage/videos/.gitkeep
 !storage/covers/.gitkeep
 !storage/assets/.gitkeep
+!storage/auditions/.gitkeep
 
 # Media that must not be committed from any path
 *.mp4

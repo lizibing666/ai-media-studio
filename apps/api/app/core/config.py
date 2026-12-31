@@ -45,6 +45,16 @@ class Settings(BaseSettings):
     tts_api_key: str = ""
     tts_model: str = ""
     tts_speaker: str = ""
+    tts_aliyun_api_key: str = ""
+    tts_aliyun_workspace_id: str = ""
+    tts_aliyun_voice: str = ""
+    tts_volcengine_api_key: str = ""
+    tts_volcengine_access_key: str = ""
+    tts_volcengine_secret_key: str = ""
+    tts_volcengine_voice: str = ""
+    tts_elevenlabs_api_key: str = ""
+    tts_elevenlabs_voice: str = ""
+    tts_elevenlabs_model: str = "eleven_v4"
     asset_upload_max_bytes: int = 8 * 1024 * 1024
 
     model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore")
