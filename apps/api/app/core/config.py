@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_ENV = Path(__file__).resolve().parents[4] / ".env"
@@ -39,17 +39,20 @@ class Settings(BaseSettings):
     image_api_base_url: str = ""
     image_api_key: str = ""
     image_model: str = ""
-    tts_provider: str = ""
-    tts_api_base_url: str = ""
-    tts_api_key: str = ""
-    tts_model: str = ""
-    tts_speaker: str = ""
+    tts_provider: str = "volcengine"
+    tts_api_base_url: str = "https://openspeech.bytedance.com"
+    tts_api_key: str = Field(
+        default="",
+        validation_alias=AliasChoices("TTS_API_KEY", "TTS_VOLCENGINE_API_KEY"),
+    )
+    tts_model: str = "seed-tts-2.0"
+    tts_speaker: str = "zh_female_vv_uranus_bigtts"
     # Optional Doubao TTS delivery controls.  None keeps the provider
     # default and the exact legacy request shape.
-    tts_speech_rate: int | None = None
+    tts_speech_rate: int | None = 10
     tts_loudness_rate: int | None = None
-    tts_emotion: str = ""
-    tts_emotion_scale: int | None = None
+    tts_emotion: str = "happy"
+    tts_emotion_scale: int | None = 4
     asset_upload_max_bytes: int = 8 * 1024 * 1024
 
     model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore")
