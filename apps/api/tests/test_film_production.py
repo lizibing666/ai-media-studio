@@ -406,3 +406,93 @@ def test_cancelled_job_cannot_assemble(
     assert blocked_compose.json()["detail"]["code"] == "video_production_cancelled"
     missing = workflow_client.get(f"/api/v1/video-productions/{job['id']}/subtitles")
     assert missing.status_code == 404
+
+
+def test_archived_idea_or_project_cannot_assemble(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    job = _ready_film_job(
+        workflow_client,
+        workflow_pg,
+        chat_server,
+        voice_server,
+        monkeypatch,
+        tmp_path,
+        "归档选题不能成片",
+    )
+    archived_idea = workflow_client.post(f"/api/v1/content-ideas/{job['content_idea_id']}/archive")
+    assert archived_idea.status_code == 200, archived_idea.text
+    for path in ("assemble", "subtitles", "compose"):
+        blocked = workflow_client.post(f"/api/v1/video-productions/{job['id']}/{path}", json={})
+        assert blocked.status_code == 422, blocked.text
+        assert blocked.json()["detail"]["code"] == "content_idea_archived"
+
+    project_job = _ready_film_job(
+        workflow_client,
+        workflow_pg,
+        chat_server,
+        voice_server,
+        monkeypatch,
+        tmp_path,
+        "归档项目不能成片",
+    )
+    archived_project = workflow_client.post(f"/api/v1/projects/{project_job['project_id']}/archive")
+    assert archived_project.status_code == 200, archived_project.text
+    for path in ("assemble", "subtitles", "compose"):
+        blocked = workflow_client.post(f"/api/v1/video-productions/{project_job['id']}/{path}", json={})
+        assert blocked.status_code == 422, blocked.text
+        assert blocked.json()["detail"]["code"] == "project_archived"
+
+
+def test_film_writes_use_workflow_lock_order(
+    workflow_client: TestClient,
+    workflow_pg,
+    chat_server,
+    voice_server,
+    storage_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    del storage_root
+    import app.services.film_production as film
+
+    job = _ready_film_job(
+        workflow_client,
+        workflow_pg,
+        chat_server,
+        voice_server,
+        monkeypatch,
+        tmp_path,
+        "成片锁顺序",
+        with_voice=True,
+    )
+    calls: list[str] = []
+    real_write = film.workflow_write
+    real_project = film.lock_project
+    real_idea = film.lock_content_idea
+
+    def spy_write(session):
+        calls.append("workflow_write")
+        return real_write(session)
+
+    def spy_project(*args, **kwargs):
+        calls.append("project")
+        return real_project(*args, **kwargs)
+
+    def spy_idea(*args, **kwargs):
+        calls.append("content_idea")
+        return real_idea(*args, **kwargs)
+
+    monkeypatch.setattr(film, "workflow_write", spy_write)
+    monkeypatch.setattr(film, "lock_project", spy_project)
+    monkeypatch.setattr(film, "lock_content_idea", spy_idea)
+    assembled = workflow_client.post(f"/api/v1/video-productions/{job['id']}/assemble", json={})
+    assert assembled.status_code == 200, assembled.text
+    assert calls[:3] == ["workflow_write", "project", "content_idea"]
