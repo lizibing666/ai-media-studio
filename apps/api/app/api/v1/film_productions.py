@@ -13,6 +13,7 @@ from app.models import Workspace
 from app.schemas.film_production import FilmAssembleResponse, SubtitleTrackResponse, VideoComposeResponse
 from app.services.film_production import (
     FilmComposeFailedError,
+    FilmLockTimeoutError,
     FilmMaterialsIncompleteError,
     FilmQcFailedError,
     FilmVoiceIncompleteError,
@@ -53,6 +54,7 @@ def _raise(exc: Exception) -> None:
         WorkflowProjectNotFoundError: (404, "project_not_found", "Project was not found."),
         WorkflowIdeaArchivedError: (422, "content_idea_archived", "Archived ideas cannot be edited."),
         WorkflowProjectArchivedError: (422, "project_archived", "Archived projects cannot be edited."),
+        FilmLockTimeoutError: (409, "lock_timeout", "The row lock timed out."),
     }
     for error_type, (status, code, message) in mapping.items():
         if isinstance(exc, error_type):

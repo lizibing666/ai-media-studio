@@ -11,6 +11,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.models import Asset, ScriptShot, SubtitleTrack, VideoComposeJob, VideoProductionJob
@@ -27,9 +28,10 @@ from app.services.video_production import (
     present_job,
 )
 from app.services.voice_generation import list_job_voiceovers
-from app.services.workflow_locks import workflow_write
+from app.services.workflow_locks import lock_content_idea, lock_project, workflow_write
 from app.core.config import Settings
 
+_LOCK_TIMEOUT = "55P03"
 _STYLE_KEYWORDS = (
     ("tech_3d", ("科技", "数据", "三维", "3d", "芯片", "电路", "界面")),
     ("character_2d3d", ("角色", "人物", "动画", "卡通", "二次元")),
@@ -64,6 +66,39 @@ class VideoComposeNotFoundError(Exception):
     code = "video_compose_not_found"
 
 
+class FilmLockTimeoutError(Exception):
+    code = "lock_timeout"
+
+
+def _sqlstate(exc: BaseException) -> str | None:
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        origin = getattr(current, "orig", None)
+        if isinstance(origin, BaseException):
+            state = getattr(origin, "sqlstate", None)
+            if isinstance(state, str):
+                return state
+            current = origin
+            continue
+        state = getattr(current, "sqlstate", None)
+        if isinstance(state, str):
+            return state
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _write(session: Session, action):
+    try:
+        with workflow_write(session):
+            return action()
+    except OperationalError as exc:
+        if _sqlstate(exc) == _LOCK_TIMEOUT:
+            raise FilmLockTimeoutError from exc
+        raise
+
+
 def _require_job(
     session: Session,
     workspace_id: UUID,
@@ -81,6 +116,23 @@ def _require_job(
         raise VideoProductionNotFoundError
     if writable and job.status == "cancelled":
         raise VideoProductionCancelledError
+    return job
+
+
+def _lock_writable_job(
+    session: Session,
+    workspace_id: UUID,
+    job_id: UUID,
+) -> VideoProductionJob:
+    job = _require_job(session, workspace_id, job_id)
+    lock_project(session, workspace_id, job.project_id)
+    lock_content_idea(session, workspace_id, job.project_id, job.content_idea_id)
+    return _require_job(session, workspace_id, job_id)
+
+
+def _guard_writable_job(session: Session, workspace_id: UUID, job_id: UUID) -> VideoProductionJob:
+    job = _write(session, lambda: _lock_writable_job(session, workspace_id, job_id))
+    session.commit()
     return job
 
 
@@ -229,7 +281,7 @@ def generate_subtitles(
     *,
     settings: Settings,
 ) -> SubtitleTrackResponse:
-    job = _require_job(session, workspace_id, job_id)
+    job = _guard_writable_job(session, workspace_id, job_id)
     existing = session.scalar(
         select(SubtitleTrack).where(SubtitleTrack.production_job_id == job.id)
     )
@@ -257,6 +309,7 @@ def generate_subtitles(
     write_image_file(get_storage_root(), relative, job.workspace_id, job.project_id, payload)
 
     def _action() -> SubtitleTrack:
+        locked = _lock_writable_job(session, workspace_id, job.id)
         create_rendered_asset(
             session,
             workspace_id,
@@ -272,13 +325,13 @@ def generate_subtitles(
             checksum_sha256=hashlib.sha256(payload).hexdigest(),
             duration_ms=cursor,
             content_idea_id=job.content_idea_id,
-            video_task_id=job.video_task_id,
+            video_task_id=locked.video_task_id,
         )
         track = existing or SubtitleTrack(
-            workspace_id=job.workspace_id,
-            project_id=job.project_id,
-            content_idea_id=job.content_idea_id,
-            production_job_id=job.id,
+            workspace_id=locked.workspace_id,
+            project_id=locked.project_id,
+            content_idea_id=locked.content_idea_id,
+            production_job_id=locked.id,
             language="zh-CN",
             cue_count=len(cues),
             body=body,
@@ -293,8 +346,7 @@ def generate_subtitles(
         session.flush()
         return track
 
-    with workflow_write(session):
-        track = _action()
+    track = _write(session, _action)
     session.commit()
     session.refresh(track)
     return _present_subtitles(track)
@@ -352,7 +404,7 @@ def compose_film(
     *,
     settings: Settings,
 ) -> VideoComposeResponse:
-    job = _require_job(session, workspace_id, job_id)
+    job = _guard_writable_job(session, workspace_id, job_id)
     existing = session.scalar(
         select(VideoComposeJob).where(VideoComposeJob.production_job_id == job.id)
     )
@@ -501,10 +553,11 @@ def compose_film(
     write_image_file(get_storage_root(), relative, job.workspace_id, job.project_id, payload)
 
     def _action() -> VideoComposeJob:
+        locked = _lock_writable_job(session, workspace_id, job.id)
         create_rendered_asset(
             session,
             workspace_id,
-            job.project_id,
+            locked.project_id,
             asset_id=asset_id,
             kind="video",
             origin="ffmpeg",
@@ -515,14 +568,14 @@ def compose_film(
             mime_type="video/mp4",
             checksum_sha256=hashlib.sha256(payload).hexdigest(),
             duration_ms=duration_ms,
-            content_idea_id=job.content_idea_id,
-            video_task_id=job.video_task_id,
+            content_idea_id=locked.content_idea_id,
+            video_task_id=locked.video_task_id,
         )
         compose = existing or VideoComposeJob(
-            workspace_id=job.workspace_id,
-            project_id=job.project_id,
-            content_idea_id=job.content_idea_id,
-            production_job_id=job.id,
+            workspace_id=locked.workspace_id,
+            project_id=locked.project_id,
+            content_idea_id=locked.content_idea_id,
+            production_job_id=locked.id,
             visual_style=style,
             status="succeeded",
             qc_status="passed",
@@ -541,8 +594,7 @@ def compose_film(
         session.flush()
         return compose
 
-    with workflow_write(session):
-        compose = _action()
+    compose = _write(session, _action)
     session.commit()
     session.refresh(compose)
     return _present_compose(compose)
