@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     app_name: str = "AI Media Studio"
     service_name: str = "ai-media-studio-api"
     api_prefix: str = "/api/v1"
+    auto_migrate: bool = True
     database_url: str = ""
     cors_origins: list[str] = [
         "http://127.0.0.1:5173",
