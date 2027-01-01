@@ -48,6 +48,10 @@ class Scanner(RepoCase):
         self.assertEqual(r.scan_line(line), [])
         leaked = f'"TTS_API_KEY", "{secret_value()}"'
         self.assertTrue(r.scan_line(leaked))
+        for value in ("mysecret", "supersecret", "MYSECRET"):
+            with self.subTest(value=value):
+                self.assertTrue(r.scan_line(f'"TTS_API_KEY", "{value}"'))
+                self.assertTrue(r.scan_line(f'AliasChoices("TTS_API_KEY", "{value}")'))
 
     def test_repository_has_no_false_positives(self):
         hits = []
