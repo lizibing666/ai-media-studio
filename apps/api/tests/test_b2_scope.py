@@ -19,6 +19,7 @@ _MIGRATIONS = {
     "e7c2b19a4f31_add_image_generation_tasks.py",
     "f3a81c6d2e90_add_video_production_jobs.py",
     "b9d2e4a71c08_add_voice_generation_tasks.py",
+    "g4b91d2c7a10_add_video_composition.py",
 }
 
 

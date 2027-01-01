@@ -233,7 +233,7 @@ def test_unconfigured_voice_does_not_call_provider_or_write_silence(
     storage_root: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "未配置配音")
+    project, _idea, shot = _ready_shot(workflow_client, workflow_pg, chat_server, monkeypatch, "未配置配音")
     monkeypatch.setattr(
         "app.api.v1.voice_generations.get_settings",
         lambda: Settings(
@@ -251,8 +251,16 @@ def test_unconfigured_voice_does_not_call_provider_or_write_silence(
     leftovers = [path for path in storage_root.rglob("*") if path.is_file()]
     assert leftovers == []
     with Session(workflow_pg.engine) as session:
-        assets = session.scalar(select(func.count()).select_from(Asset).where(Asset.kind == "audio"))
-        tasks = session.scalar(select(func.count()).select_from(VoiceGenerationTask))
+        assets = session.scalar(
+            select(func.count())
+            .select_from(Asset)
+            .where(Asset.kind == "audio", Asset.project_id == project.id)
+        )
+        tasks = session.scalar(
+            select(func.count())
+            .select_from(VoiceGenerationTask)
+            .where(VoiceGenerationTask.shot_id == UUID(shot["id"]))
+        )
     assert int(assets or 0) == 0
     assert int(tasks or 0) == 0
 

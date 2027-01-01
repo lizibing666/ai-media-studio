@@ -102,6 +102,7 @@ def test_alembic_version_is_asset_status_head(db_session: Session) -> None:
         "e7c2b19a4f31",
         "f3a81c6d2e90",
         "b9d2e4a71c08",
+        "g4b91d2c7a10",
     }
 
 
@@ -320,6 +321,7 @@ def test_existing_asset_becomes_active_when_migration_runs(monkeypatch: pytest.M
         "e7c2b19a4f31",
         "f3a81c6d2e90",
         "b9d2e4a71c08",
+        "g4b91d2c7a10",
     }
 
     database_name = f"migtest_{uuid4().hex[:16]}"

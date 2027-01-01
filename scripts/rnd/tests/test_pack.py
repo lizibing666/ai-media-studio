@@ -43,6 +43,12 @@ class Scanner(RepoCase):
         text = f"AI_API_KEY=replace-with-local-secret\nIMAGE_API_KEY={secret_value()}\n"
         self.assertEqual([n for n, _ in r.scan_text(text)], [2])
 
+    def test_env_alias_pair_is_not_a_secret(self):
+        line = 'validation_alias=AliasChoices("TTS_API_KEY", "TTS_VOLCENGINE_API_KEY"),'
+        self.assertEqual(r.scan_line(line), [])
+        leaked = f'"TTS_API_KEY", "{secret_value()}"'
+        self.assertTrue(r.scan_line(leaked))
+
     def test_repository_has_no_false_positives(self):
         hits = []
         for rel in r.worktree_files(ROOT):
