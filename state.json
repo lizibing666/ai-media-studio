@@ -58,8 +58,8 @@
     "notes": "Cursor independent review of RND-LOOP-SMOKE. Not DeepSeek Codex. Not acceptance. Do not merge, resume, or enable automation from this conclusion.",
     "recorded_at": "2026-12-30 11:26:02 Asia/Shanghai",
     "branch": "cursor/rnd-loop-smoke-87b9",
-    "imported_at": "2026-12-31 09:03:26 Asia/Shanghai",
-    "imported_sha256": "a0773c4609fa52cbae2ae52b710292d02f55dd42a0b1cd1804cf11cd43b75c00",
+    "imported_at": "2027-01-01 09:02:09 Asia/Shanghai",
+    "imported_sha256": "b6272f2997998f617487b31ba44e971449c221c2133f4e7a805cac9e73871122",
     "identity": "self-reported",
     "disclaimer": "身份由调用方自报，脚本无法做密码学证明；这只是流程闸门。"
   },
