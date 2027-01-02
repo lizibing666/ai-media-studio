@@ -3,13 +3,9 @@ import { RouterLink, useRoute } from "vue-router"
 
 const route = useRoute()
 
-// 主人日常只管选题审批+发布确认，双平台数据并入驾驶舱（调研方案）。
-// 左菜单只留三项，高级页面路由保留直达、功能不删，只是不在菜单显示。
-const primary = [
-  { to: "/ops", label: "运营驾驶舱", exact: true },
-  { to: "/ideas", label: "选题" },
-  { to: "/productions", label: "发布" },
-]
+// 主人在首页驾驶舱里完成选题审批+发布确认，双平台数据也在驾驶舱。
+// 左菜单只留运营驾驶舱一项；选题/发布等页面路由保留直达、功能不删，只是不在菜单显示。
+const primary = [{ to: "/ops", label: "运营驾驶舱", exact: true }]
 
 function active(item: { to: string; exact?: boolean }) {
   const [path, hash] = item.to.split("#")
