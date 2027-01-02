@@ -57,7 +57,8 @@ class Settings(BaseSettings):
     tts_emotion: str = "happy"
     tts_emotion_scale: int | None = 4
     asset_upload_max_bytes: int = 8 * 1024 * 1024
-    trend_dailyhot_base_url: str = ""
+    # 默认指向本机 docker-compose 的 dailyhot 服务（127.0.0.1:6688）。
+    trend_dailyhot_base_url: str = "http://127.0.0.1:6688"
     # API 单价（人民币，估算，可在 .env 覆盖）：DeepSeek-flash 高峰价
     # 输入 2 元/百万 token、输出 8 元/百万 token；Seedream-5.0-flash
     # 0.12 元/张；seed-tts-2.0 按量 3 元/万字符。

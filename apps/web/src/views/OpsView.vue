@@ -18,7 +18,7 @@ const busyId = ref("")
 const error = ref("")
 const notice = ref("")
 const loading = ref(true)
-const trendSource = ref("sample")
+const trendSource = ref("dailyhot")
 const csvText = ref("platform,metric_date,content_title,views,likes,comments,shares,followers_gained\ndouyin,2027-01-02,示例,0,0,0,0,0")
 const metricForm = ref({ platform: "douyin", metric_date: new Date().toISOString().slice(0, 10),
   content_title: "", views: 0, likes: 0, comments: 0, shares: 0, followers_gained: 0 })
@@ -467,9 +467,9 @@ onMounted(async () => {
         <div class="panel-head"><h2>热点雷达</h2><span>雷达扫描 · 你审批</span></div>
         <div class="row">
           <select v-model="trendSource">
-            <option value="sample">示例数据源（离线验证）</option>
+            <option value="dailyhot">DailyHotApi（抖音/小红书/微博）</option>
             <option value="weibo">微博公开热搜</option>
-            <option value="dailyhot">DailyHotApi（需配置地址）</option>
+            <option value="sample">示例数据源（离线验证）</option>
           </select>
           <button class="primary" @click="runFetchTrends">扫描热点</button>
         </div>

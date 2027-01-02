@@ -1,7 +1,8 @@
 # AI Media Studio 本地基础结构。
-# 本文件只声明 PostgreSQL 与 n8n。启动时只读取项目根目录的 .env。
+# 本文件声明 PostgreSQL、n8n 与 DailyHotApi（热点聚合，MIT 开源，
+# 官方镜像 imsyy/dailyhot-api）。启动时只读取项目根目录的 .env。
 # 不要执行 docker compose down -v，以免删除数据卷。
-# Docker Desktop 虚拟机内存上限为 4GB。两个服务限额合计 1536MB。
+# Docker Desktop 虚拟机内存上限为 4GB。三个服务限额合计 1792MB。
 
 name: ai-media-studio
 
@@ -50,6 +51,17 @@ services:
       timeout: 5s
       retries: 8
       start_period: 20s
+
+  dailyhot:
+    # DailyHotApi（github.com/imsyy/DailyHotApi，MIT 许可证）官方镜像，
+    # 聚合抖音/微博等公开热榜，只绑本机回环地址。
+    image: imsyy/dailyhot-api:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6688:6688"
+    environment:
+      PORT: "6688"
+    mem_limit: 256m
 
 volumes:
   postgres_data:

@@ -173,6 +173,8 @@ if ! docker info >/dev/null 2>&1; then
   done
 fi
 docker compose up -d postgres || fail "数据库容器启动失败"
+echo "启动热点服务 DailyHotApi（首次需拉取镜像）..."
+docker compose up -d dailyhot || echo "DailyHotApi 启动失败，热点扫描可先用微博源"
 echo "等待数据库就绪..."
 for i in $(seq 1 30); do
   if docker compose exec -T postgres pg_isready -U postgres >/dev/null 2>&1; then
