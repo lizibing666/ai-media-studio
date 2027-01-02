@@ -19,6 +19,11 @@ from alembic.config import Config
 
 API_ROOT = Path(__file__).resolve().parents[2]
 logger = logging.getLogger(__name__)
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
 
 
 def run_migrations(retries: int = 5) -> None:
@@ -33,7 +38,7 @@ def run_migrations(retries: int = 5) -> None:
             return
         except Exception as exc:  # lock timeout etc. — retry, then surface
             last_error = exc
-            logger.warning("Migration attempt %s failed: %s", attempt, exc)
+            logger.warning("Migration attempt %s failed: %r", attempt, exc)
             if attempt < retries:
                 time.sleep(3)
     raise RuntimeError(f"Database migration failed after {retries} attempts") from last_error
