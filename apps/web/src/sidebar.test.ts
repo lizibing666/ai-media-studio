@@ -14,30 +14,18 @@ async function open(path: string) {
 }
 
 describe("sidebar", () => {
-  it("shows only the three daily entries by default", async () => {
+  it("shows only the three daily entries, no advanced menu", async () => {
     const wrapper = await open("/ops")
     const labels = wrapper.findAll(".nav-link").map((l) => l.text().replace(/\s+/g, ""))
-    expect(labels).toEqual([
-      "运营驾驶舱",
-      "选题",
-      "发布",
-      "高级/更多▸",
-    ])
+    expect(labels).toEqual(["运营驾驶舱", "选题", "发布"])
+    expect(wrapper.text()).not.toContain("高级")
     expect(wrapper.text()).not.toContain("审核中心")
   })
 
-  it("expands advanced entries on toggle, routes kept", async () => {
-    const wrapper = await open("/ops")
-    await wrapper.find(".nav-toggle").trigger("click")
-    const hrefs = wrapper.findAll("a.nav-link").map((l) => l.attributes("href"))
+  it("advanced routes still exist for direct access", () => {
+    const paths = routes.map((r) => r.path)
     for (const to of ["/dashboard", "/artifacts", "/shots", "/workflows", "/reviews", "/assets", "/settings"]) {
-      expect(hrefs).toContain(to)
+      expect(paths).toContain(to)
     }
-  })
-
-  it("auto-expands when already on an advanced page", async () => {
-    const wrapper = await open("/reviews")
-    expect(wrapper.text()).toContain("审核中心")
-    expect(wrapper.find(".nav-toggle").attributes("aria-expanded")).toBe("true")
   })
 })

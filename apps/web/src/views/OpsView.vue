@@ -80,6 +80,12 @@ const inbox = computed<InboxItem[]>(() => [
   })),
 ].sort((a, b) => a.urgency - b.urgency))
 
+/* 发布确认按平台分开：抖音版 / 小红书版分别展示 */
+const publishByPlatform = computed(() => [
+  { platform: "douyin", label: "抖音版", items: pending.value.publish.filter((x) => x.platform !== "xiaohongshu") },
+  { platform: "xiaohongshu", label: "小红书版", items: pending.value.publish.filter((x) => x.platform === "xiaohongshu") },
+])
+
 /* 发布前置校验：小红书标题 ≤20 字 + AI 声明（学 FanPost，不过不给生成/下载） */
 const xhsTitleOk = (title: string) => [...title].length <= 20
 const xhsTitleLen = (title: string) => [...title].length
@@ -259,6 +265,7 @@ onMounted(async () => {
               <template v-if="item.score !== null"> · 分数 {{ item.score }}</template>
             </small>
             <small v-else>
+              {{ item.platform === "xiaohongshu" ? "小红书版" : "抖音版" }} ·
               {{ item.hasPackage
                 ? `发布包 ${Math.round(item.byteSize / 1024)} KB · 下载后去平台确认`
                 : "已成片 · 还没生成发布包" }}
@@ -286,6 +293,29 @@ onMounted(async () => {
         <li v-if="inbox.length === 0" class="empty-li">
           收件箱清空了。雷达扫描到新热点、成片完成后会出现在这里。</li>
       </ul>
+      <div v-if="pending.publish.length" class="publish-split">
+        <div v-for="group in publishByPlatform" :key="group.platform"
+          class="publish-col" :class="group.platform">
+          <h3>{{ group.label }} <span>{{ group.items.length }} 条待确认</span></h3>
+          <ul class="list">
+            <li v-for="item in group.items" :key="item.id">
+              <span class="grow"><span class="title">{{ item.title }}</span>
+                <small>{{ item.has_package ? "发布包已生成，下载后去平台确认" : "已成片，待生成发布包" }}
+                  <template v-if="group.platform === 'xiaohongshu'"> · 标题 {{ xhsTitleLen(item.title) }}/20 {{ xhsTitleOk(item.title) ? "✓" : "✗ 超限" }}</template>
+                  · AI 声明：发布时勾选 ✓</small></span>
+              <button v-if="!item.has_package" class="primary"
+                :disabled="busyId === item.job_id || (group.platform === 'xiaohongshu' && !xhsTitleOk(item.title))"
+                @click="makePackage(item.job_id, item.title)">生成发布包</button>
+              <template v-else>
+                <a class="dl" :href="packageDownloadUrl(item.id)">下载</a>
+                <button class="primary" :disabled="busyId === item.id"
+                  @click="confirmPublished(item.id)">已发布</button>
+              </template>
+            </li>
+            <li v-if="group.items.length === 0" class="empty-li">暂无{{ group.label }}待发布</li>
+          </ul>
+        </div>
+      </div>
       <div class="week" aria-label="本周发布日历">
         <div v-for="day in weekDays" :key="day.key" class="week-day"
           :class="{ today: day.isToday, past: day.past && !day.published }">
@@ -710,4 +740,13 @@ input[type="number"] { width: 92px; }
 .spark-label { color: var(--dim); font-size: 11.5px; margin: 2px 0 0; }
 button:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
 @media (max-width: 720px) { .ops { padding: 18px 14px; } .hero-side { align-items: flex-start; } }
+.publish-split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.publish-col { border: 1px solid rgba(148,163,184,.25); border-radius: 14px; padding: 12px 14px; background: rgba(15,23,42,.45); }
+.publish-col.douyin { box-shadow: inset 0 0 26px rgba(34,211,238,.08), 0 0 16px rgba(34,211,238,.12); }
+.publish-col.xiaohongshu { box-shadow: inset 0 0 26px rgba(244,63,94,.09), 0 0 16px rgba(244,63,94,.14); }
+.publish-col h3 { margin: 0 0 8px; font-size: 15px; }
+.publish-col.douyin h3 { color: #a5f3fc; }
+.publish-col.xiaohongshu h3 { color: #fecdd3; }
+.publish-col h3 span { font-size: 12px; opacity: .7; font-weight: 400; }
+@media (max-width: 900px) { .publish-split { grid-template-columns: 1fr; } }
 </style>
