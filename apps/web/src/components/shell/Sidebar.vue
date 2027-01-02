@@ -4,13 +4,12 @@ import { RouterLink, useRoute } from "vue-router"
 
 const route = useRoute()
 
-// 主人日常只管三件事：选题审批、发布确认、看双平台数据。其余全自动化，
-// 详细管理页收进底部「高级/更多」折叠组，路由保留、功能不删。
+// 主人日常只管选题审批+发布确认，双平台数据并入驾驶舱（调研方案）。
+// 左菜单只留三项，其余收进底部「高级/更多」折叠组，路由保留、功能不删。
 const primary = [
   { to: "/ops", label: "运营驾驶舱", exact: true },
-  { to: "/ideas", label: "选题中心" },
-  { to: "/productions", label: "视频生产（发布）" },
-  { to: "/ops#platform-data", label: "数据（双平台）" },
+  { to: "/ideas", label: "选题" },
+  { to: "/productions", label: "发布" },
 ]
 
 const advanced = [

@@ -221,6 +221,12 @@ def build_publish_package(
         ).order_by(Asset.created_at.desc())
     )
     title = job.title
+    # 发布前置校验（学 FanPost）：含小红书时标题 ≤20 字，不过不生成发布包。
+    if platform in ("both", "xiaohongshu") and len(title) > 20:
+        raise PublishPackageError(
+            f"xiaohongshu_title_too_long:{len(title)}")
+    if not AI_DECLARATION.strip():
+        raise PublishPackageError("ai_declaration_missing")
     caption = caption or (idea.brief if idea and idea.brief else title)
     topics = topics or "#AI工具 #自媒体运营 #AI员工"
     cover_text = cover_text or title[:20]

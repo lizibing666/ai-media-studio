@@ -14,14 +14,13 @@ async function open(path: string) {
 }
 
 describe("sidebar", () => {
-  it("shows only the four daily entries by default", async () => {
+  it("shows only the three daily entries by default", async () => {
     const wrapper = await open("/ops")
     const labels = wrapper.findAll(".nav-link").map((l) => l.text().replace(/\s+/g, ""))
     expect(labels).toEqual([
       "运营驾驶舱",
-      "选题中心",
-      "视频生产（发布）",
-      "数据（双平台）",
+      "选题",
+      "发布",
       "高级/更多▸",
     ])
     expect(wrapper.text()).not.toContain("审核中心")
