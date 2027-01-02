@@ -20,6 +20,7 @@ from app.models.workflow_instance import WorkflowInstance
 from app.models.workflow_step import WorkflowStep
 from app.models.workflow_step_run import WorkflowStepRun
 from app.models.workflow_step_run_lease_event import WorkflowStepRunLeaseEvent
+from app.models.ops import PlatformMetric, PublishPackage, TrendCandidate
 from app.models.workspace import Workspace
 
 __all__ = [
@@ -44,4 +45,7 @@ __all__ = [
     "WorkflowStepRun",
     "WorkflowStepRunLeaseEvent",
     "Workspace",
+    "PlatformMetric",
+    "PublishPackage",
+    "TrendCandidate",
 ]

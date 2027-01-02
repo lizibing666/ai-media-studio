@@ -9,6 +9,7 @@ import ProductionsView from "../views/ProductionsView.vue"
 import ShotsView from "../views/ShotsView.vue"
 import WorkflowConsoleView from "../views/WorkflowConsoleView.vue"
 import WorkflowListView from "../views/WorkflowListView.vue"
+import OpsView from "../views/OpsView.vue"
 
 export const routes = [
   { path: "/", name: "home", component: DashboardView, meta: { title: "工作台", section: "工作台" } },
@@ -25,6 +26,7 @@ export const routes = [
   { path: "/productions", name: "productions", component: ProductionsView, meta: { title: "视频生产", section: "视频生产" } },
   { path: "/reviews", name: "reviews", component: ReviewsView, meta: { title: "审核中心", section: "审核中心" } },
   { path: "/assets", name: "assets", component: AssetsView, meta: { title: "素材管理", section: "素材管理" } },
+  { path: "/ops", name: "ops", component: OpsView, meta: { title: "运营驾驶舱", section: "运营" } },
   { path: "/settings", name: "settings", component: SettingsView, meta: { title: "系统设置", section: "系统设置" } },
 ]
 
