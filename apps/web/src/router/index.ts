@@ -34,4 +34,10 @@ export const routes = [
 export const router = createRouter({
   history: createWebHistory(),
   routes,
+  scrollBehavior(to, _from, savedPosition) {
+    if (savedPosition) return savedPosition
+    // 数据（双平台）菜单跳到驾驶舱的双平台数据区；数据区异步加载，稍等再滚。
+    if (to.hash) return { el: to.hash, top: 80, behavior: "smooth" }
+    return { top: 0 }
+  },
 })

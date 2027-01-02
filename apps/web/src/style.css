@@ -259,6 +259,20 @@ textarea { resize: vertical; min-height: 72px; }
   flex-shrink: 0;
 }
 .nav-link.active .nav-dot { background: var(--accent); }
+.nav-toggle {
+  width: 100%;
+  margin-top: var(--space-3);
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.nav-toggle .nav-caret {
+  margin-left: auto;
+  transition: transform 0.15s ease;
+}
+.nav-toggle .nav-caret.open { transform: rotate(90deg); }
+.nav-link-sub { padding-left: 28px; font-size: var(--fs-sm); }
 .rail-foot {
   margin-top: auto;
   padding-top: var(--space-4);

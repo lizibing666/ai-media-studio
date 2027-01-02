@@ -37,7 +37,7 @@ const EMP_META: Record<string, { c1: string; c2: string; hair: string; to: strin
   "挑刺": { c1: "#f87171", c2: "#dc2626", hair: "#450a0a", to: "/reviews", task: "质检合规" },
   "阿衡": { c1: "#60a5fa", c2: "#2563eb", hair: "#172554", to: "/workflows", task: "调度流水线" },
   "小发": { c1: "#e879f9", c2: "#c026d3", hair: "#4a044e", to: "/productions", task: "发布互动" },
-  "数数": { c1: "#2dd4bf", c2: "#0d9488", hair: "#042f2e", to: "/ops", task: "数据复盘" },
+  "数数": { c1: "#2dd4bf", c2: "#0d9488", hair: "#042f2e", to: "/ops#platform-data", task: "数据复盘" },
 }
 const meta = (emp: Employee) =>
   EMP_META[emp.name] ?? { c1: "#22d3ee", c2: "#f472b6", hair: "#1e293b", to: "/dashboard", task: emp.role }
@@ -45,7 +45,7 @@ const meta = (emp: Employee) =>
 const NODE_TO: Record<string, string> = {
   trends: "/ideas", ideas: "/ideas", script: "/artifacts", production: "/productions",
   compose: "/productions", review: "/reviews", package: "/productions",
-  publish: "/productions", metrics: "/ops",
+  publish: "/productions", metrics: "/ops#platform-data",
 }
 
 const workingCount = computed(() =>
@@ -129,7 +129,13 @@ async function submitImport() {
   } catch (e) { error.value = e instanceof Error ? e.message : "导入失败" }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  // 从「数据（双平台）」菜单进来时，数据区异步渲染完再滚过去。
+  if (location.hash === "#platform-data") {
+    document.getElementById("platform-data")?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }
+})
 </script>
 
 <template>
@@ -212,7 +218,7 @@ onMounted(load)
       </RouterLink>
     </section>
 
-    <section v-if="overview" class="panel glass">
+    <section v-if="overview" id="platform-data" class="panel glass">
       <div class="panel-head">
         <h2>双平台数据</h2>
         <span>抖音 / 小红书拆分 · 无数据不编造</span>
