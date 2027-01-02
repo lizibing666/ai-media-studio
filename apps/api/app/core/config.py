@@ -70,6 +70,13 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore")
 
     @model_validator(mode="after")
+    def _dailyhot_default(self) -> "Settings":
+        """Blank TREND_DAILYHOT_BASE_URL in .env falls back to local service."""
+        if not self.trend_dailyhot_base_url.strip():
+            self.trend_dailyhot_base_url = "http://127.0.0.1:6688"
+        return self
+
+    @model_validator(mode="after")
     def _deepseek_defaults(self) -> "Settings":
         """A lone DEEPSEEK_API_KEY is enough: fill provider/base/model blanks."""
         if self.ai_api_key.strip() and not self.ai_provider.strip():
