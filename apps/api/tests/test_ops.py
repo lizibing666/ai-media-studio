@@ -88,3 +88,35 @@ def test_metrics_upsert_and_csv_import(session, workspace):
     assert platforms["xiaohongshu"]["likes"] == 40
     assert len(overview["employees"]) == 10
     assert len(overview["pipeline"]) == 9
+
+
+def test_pending_for_owner_and_decisions(session, workspace):
+    from app.models import ContentIdea, Project
+    from app.services.ops import decide_idea, mark_published, pending_for_owner
+    from app.models.ops import PublishPackage, TrendCandidate
+    from datetime import datetime, timezone
+
+    project = Project(id=uuid4(), workspace_id=workspace.id, slug="p1",
+                      title="P", status="active")
+    session.add(project)
+    session.flush()
+    idea = ContentIdea(id=uuid4(), workspace_id=workspace.id,
+                       project_id=project.id, title="草稿选题", brief="简介",
+                       status="draft")
+    trend = TrendCandidate(id=uuid4(), workspace_id=workspace.id, source="sample",
+                           title="热点选题", heat=100, matched_keywords="AI工具",
+                           score=88, status="pending",
+                           fetched_at=datetime.now(timezone.utc))
+    session.add_all([idea, trend])
+    session.commit()
+
+    pending = pending_for_owner(session, workspace.id)
+    kinds = {(t["kind"], t["title"]) for t in pending["topics"]}
+    assert ("idea", "草稿选题") in kinds
+    assert ("trend", "热点选题") in kinds
+
+    decided = decide_idea(session, workspace.id, idea.id, True)
+    assert decided.status == "active"
+    pending = pending_for_owner(session, workspace.id)
+    assert all(t["title"] != "草稿选题" for t in pending["topics"])
+    assert mark_published(session, workspace.id, uuid4()) is None

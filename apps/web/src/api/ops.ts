@@ -26,7 +26,7 @@ export interface PlatformMetric {
 export interface PublishPackage {
   id: string; video_production_job_id: string; platform: string; title: string
   caption: string; topics: string; cover_text: string; ai_declaration: string
-  byte_size: number; created_at: string
+  byte_size: number; published_at: string | null; created_at: string
 }
 
 export const getOpsOverview = () => apiGet<OpsOverview>("/api/v1/ops/overview")
@@ -49,3 +49,12 @@ export const createPackage = (jobId: string, body: Record<string, unknown> = {})
   apiSend<PublishPackage>(`/api/v1/ops/video-productions/${jobId}/publish-package`, "POST", body)
 export const packageDownloadUrl = (id: string) =>
   apiFileUrl(`/api/v1/ops/publish-packages/${id}/download`)
+
+export interface PendingTopic { kind: "trend" | "idea"; id: string; title: string; detail: string; score: number | null }
+export interface PendingPublish { kind: "package" | "job"; id: string; job_id: string; title: string; platform: string; has_package: boolean; byte_size: number }
+export interface PendingForOwner { topics: PendingTopic[]; publish: PendingPublish[] }
+export const getPending = () => apiGet<PendingForOwner>("/api/v1/ops/pending")
+export const approveIdea = (id: string) => apiSend(`/api/v1/ops/ideas/${id}/approve`, "POST")
+export const rejectIdea = (id: string) => apiSend(`/api/v1/ops/ideas/${id}/reject`, "POST")
+export const markPublished = (id: string) =>
+  apiSend<PublishPackage>(`/api/v1/ops/publish-packages/${id}/mark-published`, "POST")

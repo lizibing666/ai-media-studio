@@ -131,3 +131,6 @@ class PublishPackage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     ai_declaration: Mapped[str] = mapped_column(Text, nullable=False, default="")
     storage_path: Mapped[str] = mapped_column(Text, nullable=False)
     byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )

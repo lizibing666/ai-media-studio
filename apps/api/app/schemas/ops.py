@@ -80,4 +80,5 @@ class PublishPackageResponse(BaseModel):
     cover_text: str
     ai_declaration: str
     byte_size: int
+    published_at: datetime | None = None
     created_at: datetime

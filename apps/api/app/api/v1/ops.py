@@ -26,8 +26,11 @@ from app.services.ops import (
     build_publish_package,
     import_metrics_csv,
     list_metrics,
+    decide_idea,
     list_packages,
+    mark_published,
     ops_overview,
+    pending_for_owner,
     package_file,
     upsert_metric,
 )
@@ -154,3 +157,41 @@ def download_package(package_id: UUID, session: Session = Depends(get_db),
     package, path = found
     return FileResponse(path, media_type="application/zip",
                         filename=f"{package.title}-发布包.zip")
+
+
+@router.get("/ops/pending")
+def pending(session: Session = Depends(get_db),
+            workspace: Workspace = Depends(get_local_workspace)) -> dict:
+    return pending_for_owner(session, workspace.id)
+
+
+@router.post("/ops/ideas/{idea_id}/approve")
+def approve_idea(idea_id: UUID, session: Session = Depends(get_db),
+                 workspace: Workspace = Depends(get_local_workspace)) -> dict:
+    row = decide_idea(session, workspace.id, idea_id, True)
+    if row is None:
+        raise HTTPException(status_code=404, detail={
+            "code": "idea_not_found", "message": "Idea not found."})
+    return {"id": str(row.id), "status": row.status}
+
+
+@router.post("/ops/ideas/{idea_id}/reject")
+def reject_idea(idea_id: UUID, session: Session = Depends(get_db),
+                workspace: Workspace = Depends(get_local_workspace)) -> dict:
+    row = decide_idea(session, workspace.id, idea_id, False)
+    if row is None:
+        raise HTTPException(status_code=404, detail={
+            "code": "idea_not_found", "message": "Idea not found."})
+    return {"id": str(row.id), "status": row.status}
+
+
+@router.post("/ops/publish-packages/{package_id}/mark-published",
+             response_model=PublishPackageResponse)
+def mark_package_published(package_id: UUID,
+                           session: Session = Depends(get_db),
+                           workspace: Workspace = Depends(get_local_workspace)):
+    row = mark_published(session, workspace.id, package_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={
+            "code": "package_not_found", "message": "Publish package not found."})
+    return row
