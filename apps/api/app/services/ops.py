@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Asset, ContentIdea, Project, VideoProductionJob
-from app.models.ops import PlatformMetric, PublishPackage, TrendCandidate
+from app.models.ops import AutoPipelineRun, PlatformMetric, PublishPackage, TrendCandidate
 from app.services.assets import get_storage_root
 
 EMPLOYEES = [
@@ -95,12 +95,20 @@ def ops_overview(session: Session, workspace_id: UUID) -> dict:
         "packages": _count(session, PublishPackage, workspace_id),
         "assets": _count(session, Asset, workspace_id, status="active"),
     }
+    run_stage = {}
+    for stage, n in session.execute(
+        select(AutoPipelineRun.stage, func.count()).where(
+            AutoPipelineRun.workspace_id == workspace_id,
+            AutoPipelineRun.status.in_(("queued", "running")),
+        ).group_by(AutoPipelineRun.stage)
+    ):
+        run_stage[stage] = int(n)
     stage_counts = {
         "trends": counts["trends_pending"],
         "ideas": counts["ideas_pending"],
-        "script": counts["ideas_active"],
-        "production": counts["productions_active"],
-        "compose": counts["productions_active"],
+        "script": run_stage.get("script", 0) + run_stage.get("queued", 0),
+        "production": run_stage.get("image", 0) + run_stage.get("voice", 0),
+        "compose": run_stage.get("compose", 0) + run_stage.get("package", 0),
         "review": counts["ideas_pending"],
         "package": counts["packages"],
         "publish": counts["packages"],
@@ -115,8 +123,12 @@ def ops_overview(session: Session, workspace_id: UUID) -> dict:
         busy = stage_counts.get(emp["stage"], 0) > 0
         employees.append({**emp, "status": "working" if busy else "idle",
                           "queue": stage_counts.get(emp["stage"], 0)})
+    from app.services.auto_pipeline import list_runs, month_cost_cny
+
     return {
         "counts": counts,
+        "month_cost_cny": month_cost_cny(session, workspace_id),
+        "pipeline_runs": list_runs(session, workspace_id, limit=5),
         "employees": employees,
         "pipeline": [{**node, "count": stage_counts.get(node["key"], 0)}
                      for node in PIPELINE],
@@ -324,7 +336,13 @@ def pending_for_owner(session: Session, workspace_id: UUID) -> dict:
         ).order_by(PublishPackage.created_at.desc()).limit(20)
     ))
     packaged = {str(p.video_production_job_id) for p in packages}
+    from app.services.auto_pipeline import list_runs
+
+    runs = list_runs(session, workspace_id, limit=10)
+    cost_by_job = {r["job_id"]: r["cost"] for r in runs if r["job_id"]}
     return {
+        "runs": runs,
+        "failures": [r for r in runs if r["status"] == "failed"],
         "topics": [
             {"kind": "trend", "id": str(t.id), "title": t.title,
              "detail": f"{t.source} · 热度 {t.heat} · {t.matched_keywords}",
@@ -338,7 +356,8 @@ def pending_for_owner(session: Session, workspace_id: UUID) -> dict:
         "publish": [
             {"kind": "package", "id": str(p.id), "job_id": str(p.video_production_job_id),
              "title": p.title, "platform": p.platform, "has_package": True,
-             "byte_size": p.byte_size}
+             "byte_size": p.byte_size,
+             "cost": cost_by_job.get(str(p.video_production_job_id))}
             for p in packages
         ] + [
             {"kind": "job", "id": str(j.id), "job_id": str(j.id),

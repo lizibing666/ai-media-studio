@@ -1,4 +1,4 @@
-"""Operations tables: trend candidates, platform metrics, publish packages."""
+"""Operations tables: trends, metrics, publish packages, auto pipeline runs."""
 
 from datetime import date, datetime
 from uuid import UUID
@@ -134,3 +134,52 @@ class PublishPackage(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     published_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class AutoPipelineRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """One fully automatic production run triggered by topic approval."""
+
+    __tablename__ = "auto_pipeline_runs"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id"], ["workspaces.id"],
+            name="fk_auto_pipeline_runs_workspace", ondelete="RESTRICT",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'succeeded', 'failed')",
+            name="ck_auto_pipeline_runs_status",
+        ),
+        CheckConstraint(
+            "stage IN ('queued', 'script', 'image', 'voice', 'compose', 'package', 'done', 'failed')",
+            name="ck_auto_pipeline_runs_stage",
+        ),
+        CheckConstraint(
+            "progress >= 0 AND progress <= 100",
+            name="ck_auto_pipeline_runs_progress",
+        ),
+        Index(
+            "ix_auto_pipeline_runs_workspace_status_created",
+            "workspace_id", "status", desc("created_at"),
+        ),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    content_idea_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
+    stage: Mapped[str] = mapped_column(Text, nullable=False, default="queued")
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    video_production_job_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), nullable=True
+    )
+    ai_input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    ai_output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    image_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tts_chars: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    cost_ai_cny: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    cost_image_cny: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    cost_tts_cny: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    cost_total_cny: Mapped[float] = mapped_column(Float, nullable=False, default=0)

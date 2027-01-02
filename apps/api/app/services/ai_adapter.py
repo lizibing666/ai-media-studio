@@ -62,7 +62,18 @@ def describe_ai(settings: Settings) -> AiRuntime:
     )
 
 
+@dataclass(frozen=True)
+class ChatResult:
+    text: str
+    input_tokens: int
+    output_tokens: int
+
+
 def complete_chat(settings: Settings, *, system: str, user: str) -> str:
+    return complete_chat_with_usage(settings, system=system, user=user).text
+
+
+def complete_chat_with_usage(settings: Settings, *, system: str, user: str) -> ChatResult:
     config = _require_config(settings)
     body: dict[str, object] = {
         "model": config.model,
@@ -101,7 +112,16 @@ def complete_chat(settings: Settings, *, system: str, user: str) -> str:
     text = _message_text(document)
     if not text:
         raise AiResponseInvalidError("provider returned an empty script")
-    return text
+    usage = document.get("usage") if isinstance(document, dict) else None
+    input_tokens = output_tokens = 0
+    if isinstance(usage, dict):
+        input_tokens = int(usage.get("prompt_tokens") or 0)
+        output_tokens = int(usage.get("completion_tokens") or 0)
+    if not input_tokens and not output_tokens:
+        # 供应商没回 usage 时按字符数粗估，成本展示标注为估算。
+        input_tokens = len(system) + len(user)
+        output_tokens = len(text)
+    return ChatResult(text=text, input_tokens=input_tokens, output_tokens=output_tokens)
 
 
 @dataclass(frozen=True)

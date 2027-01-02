@@ -4,7 +4,7 @@ import { RouterLink } from "vue-router"
 import {
   approveIdea, approveTrend, createMetric, createPackage, fetchTrends,
   getOpsOverview, getPending, importMetrics, listMetrics, listPackages,
-  listTrends, markPublished, packageDownloadUrl, rejectIdea, rejectTrend,
+  listTrends, markPublished, packageDownloadUrl, rejectIdea, rejectTrend, retryPipelineRun,
   type Employee, type OpsOverview, type PendingForOwner, type PlatformMetric,
   type PublishPackage, type TrendCandidate,
 } from "../api/ops"
@@ -25,6 +25,8 @@ const metricForm = ref({ platform: "douyin", metric_date: new Date().toISOString
 
 const platformLabel = (p: string) => (p === "douyin" ? "抖音" : "小红书")
 const fmt = (n: number) => n.toLocaleString("zh-CN")
+const costText = (c?: { total_cny: number; ai_cny: number; image_cny: number; tts_cny: number; image_count: number; tts_chars: number; ai_input_tokens: number; ai_output_tokens: number } | null) =>
+  c ? `API 花费约 ¥${c.total_cny.toFixed(2)}（文案 ¥${c.ai_cny.toFixed(3)}/${c.ai_input_tokens + c.ai_output_tokens} token · 生图 ¥${c.image_cny.toFixed(2)}/${c.image_count} 张 · 配音 ¥${c.tts_cny.toFixed(3)}/${c.tts_chars} 字，估算）` : ""
 
 /* 每名员工的配色与跳转目标；头像为代码绘制 SVG，不用图片素材 */
 const EMP_META: Record<string, { c1: string; c2: string; hair: string; to: string; task: string }> = {
@@ -62,6 +64,8 @@ const statCards = computed(() => {
     { label: "待发布", value: pending.value.publish.length, to: "/productions", hue: "#22d3ee", sub: "成片等你确认" },
     { label: "今日播放", value: todayViews, to: "/ops#platform-data", hue: "#34d399",
       sub: metrics.value.length ? "双平台合计" : "暂无数据" },
+    { label: "本月 API 花费", value: `¥${(overview.value?.month_cost_cny ?? 0).toFixed(2)}`,
+      to: "/ops", hue: "#facc15", sub: "估算 · 文案+生图+配音" },
   ]
 })
 
@@ -217,8 +221,18 @@ async function submitImport() {
   } catch (e) { error.value = e instanceof Error ? e.message : "导入失败" }
 }
 
+async function retryRun(id: string) {
+  busyId.value = id
+  try { await retryPipelineRun(id); notice.value = "已重新开始生产"; await load() }
+  catch (e) { error.value = e instanceof Error ? e.message : "重试失败" }
+  finally { busyId.value = "" }
+}
+
 onMounted(async () => {
   await load()
+  setInterval(() => {
+    if ((pending.value.runs ?? []).some((r) => r.status === "running" || r.status === "queued")) load()
+  }, 5000)
   // 从「数据（双平台）」菜单进来时，数据区异步渲染完再滚过去。
   if (location.hash === "#platform-data") {
     document.getElementById("platform-data")?.scrollIntoView({ behavior: "smooth", block: "start" })
@@ -252,6 +266,20 @@ onMounted(async () => {
         <h2>待我处理</h2>
         <span>收件箱按紧急排序 · 卡内直接操作，不跳页 · 其余员工自动跑</span>
       </div>
+      <ul v-if="(pending.failures?.length || pending.runs?.some(r => r.status === 'running' || r.status === 'queued'))" class="list inbox">
+        <li v-for="run in pending.failures ?? []" :key="'f' + run.id" class="urgent">
+          <span class="badge publish">生产失败</span>
+          <span class="grow"><span class="title">{{ run.title }}</span>
+            <small>{{ run.error }} · {{ costText(run.cost) }}</small></span>
+          <button class="primary" :disabled="busyId === run.id" @click="retryRun(run.id)">重试</button>
+        </li>
+        <li v-for="run in (pending.runs ?? []).filter(r => r.status === 'running' || r.status === 'queued')" :key="'r' + run.id">
+          <span class="badge topic">生产中 {{ run.progress }}%</span>
+          <span class="grow"><span class="title">{{ run.title }}</span>
+            <small>{{ run.detail }} · {{ costText(run.cost) }}</small>
+            <span class="run-bar"><span :style="{ width: run.progress + '%' }" /></span></span>
+        </li>
+      </ul>
       <ul class="list inbox">
         <li v-for="item in inbox" :key="item.kind + item.id"
           :class="{ urgent: item.urgency < 1 }">
@@ -272,6 +300,7 @@ onMounted(async () => {
               · 小红书标题 {{ xhsTitleLen(item.title) }}/20
               {{ xhsTitleOk(item.title) ? "✓" : "✗ 超限" }}
               · AI 声明：发布时勾选 ✓
+              <template v-if="pending.publish.find(p => p.id === item.id)?.cost"><br />{{ costText(pending.publish.find(p => p.id === item.id)?.cost) }}</template>
             </small>
           </span>
           <template v-if="item.kind === 'topic'">
@@ -302,7 +331,7 @@ onMounted(async () => {
               <span class="grow"><span class="title">{{ item.title }}</span>
                 <small>{{ item.has_package ? "发布包已生成，下载后去平台确认" : "已成片，待生成发布包" }}
                   <template v-if="group.platform === 'xiaohongshu'"> · 标题 {{ xhsTitleLen(item.title) }}/20 {{ xhsTitleOk(item.title) ? "✓" : "✗ 超限" }}</template>
-                  · AI 声明：发布时勾选 ✓</small></span>
+                  · AI 声明：发布时勾选 ✓<template v-if="item.cost"><br />{{ costText(item.cost) }}</template></small></span>
               <button v-if="!item.has_package" class="primary"
                 :disabled="busyId === item.job_id || (group.platform === 'xiaohongshu' && !xhsTitleOk(item.title))"
                 @click="makePackage(item.job_id, item.title)">生成发布包</button>
@@ -332,7 +361,7 @@ onMounted(async () => {
       <RouterLink v-for="card in statCards" :key="card.label" :to="card.to"
         class="stat glass" :style="{ '--hue': card.hue }">
         <span class="stat-label">{{ card.label }}</span>
-        <strong>{{ fmt(card.value) }}</strong>
+        <strong>{{ typeof card.value === 'number' ? fmt(card.value) : card.value }}</strong>
         <small>{{ card.sub }} →</small>
       </RouterLink>
     </section>
@@ -731,6 +760,8 @@ input[type="number"] { width: 92px; }
 .week-day.today { border-color: var(--cyan); color: #a5f3fc;
   box-shadow: 0 0 18px rgba(34, 211, 238, 0.4); }
 .week-day.past { opacity: 0.55; }
+.run-bar { display: block; height: 6px; margin-top: 6px; border-radius: 3px; background: rgba(148,163,184,.25); overflow: hidden; }
+.run-bar span { display: block; height: 100%; background: linear-gradient(90deg, #22d3ee, #f472b6); transition: width .6s; }
 .week-pending { color: var(--pink); font-weight: 700; }
 .spark { width: 100%; height: 54px; margin-top: 14px; }
 .platform.douyin .spark polyline { stroke: #22d3ee;

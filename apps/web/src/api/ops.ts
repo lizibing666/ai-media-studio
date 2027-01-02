@@ -7,8 +7,19 @@ export interface PlatformTotals {
   shares: number; followers_gained: number; records: number
   latest_date: string | null; data_source: string
 }
+export interface RunCost {
+  ai_input_tokens: number; ai_output_tokens: number; image_count: number
+  tts_chars: number; ai_cny: number; image_cny: number; tts_cny: number
+  total_cny: number; estimated: boolean
+}
+export interface PipelineRun {
+  id: string; title: string; status: string; stage: string; progress: number
+  detail: string; error: string | null; job_id: string | null; cost: RunCost
+}
 export interface OpsOverview {
   counts: Record<string, number>
+  month_cost_cny?: number
+  pipeline_runs?: PipelineRun[]
   employees: Employee[]
   pipeline: PipelineNode[]
   platforms: PlatformTotals[]
@@ -51,8 +62,10 @@ export const packageDownloadUrl = (id: string) =>
   apiFileUrl(`/api/v1/ops/publish-packages/${id}/download`)
 
 export interface PendingTopic { kind: "trend" | "idea"; id: string; title: string; detail: string; score: number | null }
-export interface PendingPublish { kind: "package" | "job"; id: string; job_id: string; title: string; platform: string; has_package: boolean; byte_size: number }
-export interface PendingForOwner { topics: PendingTopic[]; publish: PendingPublish[] }
+export interface PendingPublish { kind: "package" | "job"; id: string; job_id: string; title: string; platform: string; has_package: boolean; byte_size: number; cost?: RunCost | null }
+export interface PendingForOwner { topics: PendingTopic[]; publish: PendingPublish[]; runs?: PipelineRun[]; failures?: PipelineRun[] }
+export const retryPipelineRun = (id: string) =>
+  apiSend(`/api/v1/ops/pipeline-runs/${id}/retry`, "POST")
 export const getPending = () => apiGet<PendingForOwner>("/api/v1/ops/pending")
 export const approveIdea = (id: string) => apiSend(`/api/v1/ops/ideas/${id}/approve`, "POST")
 export const rejectIdea = (id: string) => apiSend(`/api/v1/ops/ideas/${id}/reject`, "POST")
