@@ -12,7 +12,8 @@ import WorkflowListView from "../views/WorkflowListView.vue"
 import OpsView from "../views/OpsView.vue"
 
 export const routes = [
-  { path: "/", name: "home", component: DashboardView, meta: { title: "工作台", section: "工作台" } },
+  { path: "/", redirect: "/ops" },
+  { path: "/dashboard", name: "home", component: DashboardView, meta: { title: "工作台", section: "工作台" } },
   { path: "/ideas", name: "ideas", component: IdeasView, meta: { title: "选题中心", section: "选题中心" } },
   { path: "/workflows", name: "workflows", component: WorkflowListView, meta: { title: "工作流中心", section: "工作流中心" } },
   {

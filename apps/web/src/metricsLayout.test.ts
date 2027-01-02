@@ -82,7 +82,7 @@ describe("metrics layout", () => {
       if (url.includes("/assets")) return json({ items: [], total: 0, page: 1, page_size: 1 })
       return json({ items: [], total: 0, page: 1, page_size: 20 })
     }))
-    const dashboard = await open("/")
+    const dashboard = await open("/dashboard")
     expect(dashboard.findAll(".metrics .metric")).toHaveLength(4)
     dashboard.unmount()
 

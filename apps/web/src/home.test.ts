@@ -57,7 +57,7 @@ describe("studio console", () => {
       if (url.includes("/content-ideas")) return json({ items: [], total: 0, page: 1, page_size: 20 })
       return json({ items: [], total: 0, page: 1, page_size: 100 })
     }))
-    const wrapper = await open("/")
+    const wrapper = await open("/dashboard")
     expect(wrapper.text()).toContain("真实项目")
     expect(wrapper.text()).toContain("4")
     expect(wrapper.text()).toContain("未接入")
