@@ -14,17 +14,17 @@ async function open(path: string) {
 }
 
 describe("sidebar", () => {
-  it("shows only the three daily entries, no advanced menu", async () => {
+  it("shows only the cockpit entry, no topic/publish or advanced menu", async () => {
     const wrapper = await open("/ops")
     const labels = wrapper.findAll(".nav-link").map((l) => l.text().replace(/\s+/g, ""))
-    expect(labels).toEqual(["运营驾驶舱", "选题", "发布"])
+    expect(labels).toEqual(["运营驾驶舱"])
     expect(wrapper.text()).not.toContain("高级")
     expect(wrapper.text()).not.toContain("审核中心")
   })
 
   it("advanced routes still exist for direct access", () => {
     const paths = routes.map((r) => r.path)
-    for (const to of ["/dashboard", "/artifacts", "/shots", "/workflows", "/reviews", "/assets", "/settings"]) {
+    for (const to of ["/ideas", "/productions", "/dashboard", "/artifacts", "/shots", "/workflows", "/reviews", "/assets", "/settings"]) {
       expect(paths).toContain(to)
     }
   })
