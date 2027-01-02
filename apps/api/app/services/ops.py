@@ -285,3 +285,99 @@ def package_file(session: Session, workspace_id: UUID,
     if not path.is_file():
         return None
     return package, path
+
+
+def pending_for_owner(session: Session, workspace_id: UUID) -> dict:
+    """Only two things need the owner: topic approval and publish confirmation."""
+    trends = list(session.scalars(
+        select(TrendCandidate).where(
+            TrendCandidate.workspace_id == workspace_id,
+            TrendCandidate.status == "pending",
+        ).order_by(TrendCandidate.score.desc()).limit(20)
+    ))
+    ideas = list(session.scalars(
+        select(ContentIdea).where(
+            ContentIdea.workspace_id == workspace_id,
+            ContentIdea.status == "draft",
+        ).order_by(ContentIdea.created_at.desc()).limit(20)
+    ))
+    packaged_job_ids = select(PublishPackage.video_production_job_id).where(
+        PublishPackage.workspace_id == workspace_id,
+        PublishPackage.published_at.is_(None),
+    )
+    done_jobs = list(session.scalars(
+        select(VideoProductionJob).where(
+            VideoProductionJob.workspace_id == workspace_id,
+            VideoProductionJob.status == "done",
+        ).order_by(VideoProductionJob.created_at.desc()).limit(20)
+    ))
+    packages = list(session.scalars(
+        select(PublishPackage).where(
+            PublishPackage.workspace_id == workspace_id,
+            PublishPackage.published_at.is_(None),
+        ).order_by(PublishPackage.created_at.desc()).limit(20)
+    ))
+    packaged = {str(p.video_production_job_id) for p in packages}
+    return {
+        "topics": [
+            {"kind": "trend", "id": str(t.id), "title": t.title,
+             "detail": f"{t.source} · 热度 {t.heat} · {t.matched_keywords}",
+             "score": t.score}
+            for t in trends
+        ] + [
+            {"kind": "idea", "id": str(i.id), "title": i.title,
+             "detail": (i.brief or "草稿选题")[:120], "score": None}
+            for i in ideas
+        ],
+        "publish": [
+            {"kind": "package", "id": str(p.id), "job_id": str(p.video_production_job_id),
+             "title": p.title, "platform": p.platform, "has_package": True,
+             "byte_size": p.byte_size}
+            for p in packages
+        ] + [
+            {"kind": "job", "id": str(j.id), "job_id": str(j.id),
+             "title": j.title, "platform": "both", "has_package": False,
+             "byte_size": 0}
+            for j in done_jobs if str(j.id) not in packaged
+            and not session.scalar(
+                select(func.count()).select_from(PublishPackage).where(
+                    PublishPackage.video_production_job_id == j.id,
+                    PublishPackage.published_at.is_not(None),
+                )
+            )
+        ],
+    }
+
+
+def decide_idea(session: Session, workspace_id: UUID, idea_id: UUID,
+                approve: bool) -> ContentIdea | None:
+    idea = session.scalar(
+        select(ContentIdea).where(
+            ContentIdea.id == idea_id,
+            ContentIdea.workspace_id == workspace_id,
+        )
+    )
+    if idea is None:
+        return None
+    idea.status = "active" if approve else "archived"
+    session.commit()
+    session.refresh(idea)
+    return idea
+
+
+def mark_published(session: Session, workspace_id: UUID,
+                   package_id: UUID) -> PublishPackage | None:
+    from datetime import datetime, timezone
+
+    package = session.scalar(
+        select(PublishPackage).where(
+            PublishPackage.id == package_id,
+            PublishPackage.workspace_id == workspace_id,
+        )
+    )
+    if package is None:
+        return None
+    package.published_at = datetime.now(timezone.utc)
+    session.commit()
+    session.refresh(package)
+    return package

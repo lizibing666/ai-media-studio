@@ -2,16 +2,19 @@
 import { computed, onMounted, ref } from "vue"
 import { RouterLink } from "vue-router"
 import {
-  approveTrend, createMetric, fetchTrends, getOpsOverview, importMetrics,
-  listMetrics, listPackages, listTrends, packageDownloadUrl, rejectTrend,
-  type Employee, type OpsOverview, type PlatformMetric, type PublishPackage,
-  type TrendCandidate,
+  approveIdea, approveTrend, createMetric, createPackage, fetchTrends,
+  getOpsOverview, getPending, importMetrics, listMetrics, listPackages,
+  listTrends, markPublished, packageDownloadUrl, rejectIdea, rejectTrend,
+  type Employee, type OpsOverview, type PendingForOwner, type PlatformMetric,
+  type PublishPackage, type TrendCandidate,
 } from "../api/ops"
 
 const overview = ref<OpsOverview | null>(null)
 const trends = ref<TrendCandidate[]>([])
 const metrics = ref<PlatformMetric[]>([])
 const packages = ref<PublishPackage[]>([])
+const pending = ref<PendingForOwner>({ topics: [], publish: [] })
+const busyId = ref("")
 const error = ref("")
 const notice = ref("")
 const loading = ref(true)
@@ -67,6 +70,7 @@ async function load() {
     trends.value = await listTrends()
     metrics.value = await listMetrics()
     packages.value = await listPackages()
+    pending.value = await getPending()
   } catch (e) {
     error.value = e instanceof Error ? e.message : "加载失败，后端是否已启动？"
   } finally { loading.value = false }
@@ -83,6 +87,34 @@ async function runFetchTrends() {
 async function decide(id: string, ok: boolean) {
   try { ok ? await approveTrend(id) : await rejectTrend(id); await load() }
   catch (e) { error.value = e instanceof Error ? e.message : "操作失败" }
+}
+
+async function decideTopic(kind: string, id: string, ok: boolean) {
+  busyId.value = id
+  try {
+    if (kind === "trend") ok ? await approveTrend(id) : await rejectTrend(id)
+    else ok ? await approveIdea(id) : await rejectIdea(id)
+    notice.value = ok ? "选题已通过，员工开始生产" : "选题已驳回"
+    await load()
+  } catch (e) { error.value = e instanceof Error ? e.message : "操作失败" }
+  finally { busyId.value = "" }
+}
+
+async function makePackage(jobId: string) {
+  busyId.value = jobId
+  try {
+    await createPackage(jobId)
+    notice.value = "发布包已生成，下载后去平台确认发布，记得勾 AI 声明"
+    await load()
+  } catch (e) { error.value = e instanceof Error ? e.message : "生成发布包失败" }
+  finally { busyId.value = "" }
+}
+
+async function confirmPublished(id: string) {
+  busyId.value = id
+  try { await markPublished(id); notice.value = "已标记发布，数数会跟进数据"; await load() }
+  catch (e) { error.value = e instanceof Error ? e.message : "操作失败" }
+  finally { busyId.value = "" }
 }
 
 async function submitMetric() {
@@ -120,6 +152,57 @@ onMounted(load)
     <p v-if="notice" class="banner ok">{{ notice }}</p>
     <p v-if="loading && !overview" class="banner">加载中…</p>
 
+
+    <section class="todo glass">
+      <div class="panel-head">
+        <h2>待我处理</h2>
+        <span>你只需要管两件事：选题审批 · 发布确认，其余员工自动跑</span>
+      </div>
+      <div class="todo-grid">
+        <div class="todo-col">
+          <h3>① 选题审批 <em>{{ pending.topics.length }}</em></h3>
+          <ul class="list">
+            <li v-for="t in pending.topics" :key="t.kind + t.id">
+              <span v-if="t.score !== null" class="score">{{ t.score }}</span>
+              <span class="grow">
+                <span class="title">{{ t.title }}</span>
+                <small>{{ t.kind === "trend" ? "热点候选" : "草稿选题" }} · {{ t.detail }}</small>
+              </span>
+              <button class="primary" :disabled="busyId === t.id"
+                @click="decideTopic(t.kind, t.id, true)">通过</button>
+              <button class="ghost" :disabled="busyId === t.id"
+                @click="decideTopic(t.kind, t.id, false)">驳回</button>
+            </li>
+            <li v-if="pending.topics.length === 0" class="empty-li">
+              没有待审批选题，雷达扫描到新热点会出现在这里。</li>
+          </ul>
+        </div>
+        <div class="todo-col">
+          <h3>② 发布确认 <em>{{ pending.publish.length }}</em></h3>
+          <ul class="list">
+            <li v-for="item in pending.publish" :key="item.kind + item.id">
+              <span class="grow">
+                <span class="title">{{ item.title }}</span>
+                <small>{{ item.has_package
+                  ? `${platformLabel(item.platform === "both" ? "douyin" : item.platform)}等平台 · 发布包 ${Math.round(item.byte_size / 1024)} KB`
+                  : "已成片 · 还没生成发布包" }}</small>
+              </span>
+              <button v-if="!item.has_package" class="primary"
+                :disabled="busyId === item.job_id" @click="makePackage(item.job_id)">
+                生成发布包</button>
+              <template v-else>
+                <a class="dl" :href="packageDownloadUrl(item.id)">下载发布包</a>
+                <button class="primary" :disabled="busyId === item.id"
+                  @click="confirmPublished(item.id)">已发布</button>
+              </template>
+            </li>
+            <li v-if="pending.publish.length === 0" class="empty-li">
+              没有待发布成片，成片完成后会出现在这里。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
     <section v-if="overview" class="cards">
       <RouterLink v-for="card in statCards" :key="card.label" :to="card.to"
         class="stat glass" :style="{ '--hue': card.hue }">
@@ -127,6 +210,31 @@ onMounted(load)
         <strong>{{ fmt(card.value) }}</strong>
         <small>{{ card.sub }} →</small>
       </RouterLink>
+    </section>
+
+    <section v-if="overview" class="panel glass">
+      <div class="panel-head">
+        <h2>双平台数据</h2>
+        <span>抖音 / 小红书拆分 · 无数据不编造</span>
+      </div>
+      <div class="platforms">
+        <article v-for="p in overview.platforms" :key="p.platform" class="platform"
+          :class="p.platform">
+          <header>
+            <h3>{{ platformLabel(p.platform) }}</h3>
+            <span>{{ p.records ? `${p.records} 条记录 · 最新 ${p.latest_date}` : "未接入" }}</span>
+          </header>
+          <p v-if="p.records === 0" class="empty">暂无数据<br><small>在页面底部「数据录入」折叠区录入或 CSV 导入后显示</small></p>
+          <div v-else class="metric-grid">
+            <div><span>播放</span><strong>{{ fmt(p.views) }}</strong></div>
+            <div><span>点赞</span><strong>{{ fmt(p.likes) }}</strong></div>
+            <div><span>评论</span><strong>{{ fmt(p.comments) }}</strong></div>
+            <div><span>分享</span><strong>{{ fmt(p.shares) }}</strong></div>
+            <div><span>涨粉</span><strong>{{ fmt(p.followers_gained) }}</strong></div>
+            <div><span>来源</span><strong class="src">{{ p.data_source }}</strong></div>
+          </div>
+        </article>
+      </div>
     </section>
 
     <section v-if="overview" class="panel glass">
@@ -187,31 +295,9 @@ onMounted(load)
       </div>
     </section>
 
-    <section v-if="overview" class="panel glass">
-      <div class="panel-head">
-        <h2>双平台数据</h2>
-        <span>抖音 / 小红书拆分 · 无数据不编造</span>
-      </div>
-      <div class="platforms">
-        <article v-for="p in overview.platforms" :key="p.platform" class="platform"
-          :class="p.platform">
-          <header>
-            <h3>{{ platformLabel(p.platform) }}</h3>
-            <span>{{ p.records ? `${p.records} 条记录 · 最新 ${p.latest_date}` : "未接入" }}</span>
-          </header>
-          <p v-if="p.records === 0" class="empty">暂无数据<br><small>在下方手动录入或 CSV 导入后显示</small></p>
-          <div v-else class="metric-grid">
-            <div><span>播放</span><strong>{{ fmt(p.views) }}</strong></div>
-            <div><span>点赞</span><strong>{{ fmt(p.likes) }}</strong></div>
-            <div><span>评论</span><strong>{{ fmt(p.comments) }}</strong></div>
-            <div><span>分享</span><strong>{{ fmt(p.shares) }}</strong></div>
-            <div><span>涨粉</span><strong>{{ fmt(p.followers_gained) }}</strong></div>
-            <div><span>来源</span><strong class="src">{{ p.data_source }}</strong></div>
-          </div>
-        </article>
-      </div>
-    </section>
 
+    <details class="fold glass">
+      <summary>热点扫描与发布包（一般不用管，点开查看）</summary>
     <div class="duo">
       <section class="panel glass">
         <div class="panel-head"><h2>热点雷达</h2><span>雷达扫描 · 你审批</span></div>
@@ -252,8 +338,11 @@ onMounted(load)
       </section>
     </div>
 
+    </details>
+
+    <details class="fold glass">
+      <summary>数据录入：手动录入 / CSV 导入（平台数据自动同步接入前用）</summary>
     <section class="panel glass">
-      <div class="panel-head"><h2>数据复盘录入</h2><span>手动录入 / CSV 导入</span></div>
       <div class="row wrap">
         <select v-model="metricForm.platform">
           <option value="douyin">抖音</option><option value="xiaohongshu">小红书</option>
@@ -278,6 +367,7 @@ onMounted(load)
         </li>
       </ul>
     </section>
+    </details>
   </div>
 </template>
 
@@ -407,6 +497,21 @@ onMounted(load)
 .metric-grid strong { font-size: 21px; }
 .metric-grid .src { font-size: 14px; padding-top: 4px; }
 
+.todo { position: relative; padding: 20px 22px; margin-bottom: 18px;
+  border-color: rgba(244, 114, 182, 0.45);
+  box-shadow: 0 18px 44px rgba(0,0,0,.45), 0 0 30px rgba(244,114,182,.22),
+    inset 0 1px 0 rgba(255,255,255,.09); }
+.todo-grid { display: grid; gap: 22px;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+.todo-col h3 { margin: 0 0 8px; font-size: 16px; color: #fdf4ff; }
+.todo-col h3 em { font-style: normal; color: var(--pink);
+  text-shadow: 0 0 12px rgba(244,114,182,.7); margin-left: 4px; }
+.fold { position: relative; padding: 14px 20px; margin-bottom: 18px; }
+.fold summary { cursor: pointer; color: var(--dim); font-size: 14px;
+  padding: 4px 0; list-style: none; }
+.fold summary::before { content: "▸ "; color: var(--cyan); }
+.fold[open] summary::before { content: "▾ "; }
+.fold .duo, .fold .panel { margin-top: 14px; }
 .duo { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
 .row { display: flex; gap: 10px; margin-bottom: 12px; }
 .wrap { flex-wrap: wrap; }
