@@ -51,17 +51,74 @@ const NODE_TO: Record<string, string> = {
 const workingCount = computed(() =>
   overview.value?.employees.filter((e) => e.status === "working").length ?? 0)
 
+/* 统计卡只留 3 张：待审批、待发布、今日数据（调研建议，其余数字并入收件箱/数据卡） */
 const statCards = computed(() => {
-  const c = overview.value?.counts ?? {}
+  const today = new Date().toISOString().slice(0, 10)
+  const todayViews = metrics.value
+    .filter((m) => m.metric_date === today)
+    .reduce((s, m) => s + m.views, 0)
   return [
-    { label: "待审热点", value: c.trends_pending ?? 0, to: "/ideas", hue: "#22d3ee", sub: "雷达候选" },
-    { label: "待审选题", value: c.ideas_pending ?? 0, to: "/ideas", hue: "#f472b6", sub: "等你审批" },
-    { label: "生产中", value: c.productions_active ?? 0, to: "/productions", hue: "#a78bfa", sub: "画面/合成" },
-    { label: "已成片", value: c.productions_done ?? 0, to: "/productions", hue: "#34d399", sub: "可打包发布" },
-    { label: "发布包", value: c.packages ?? 0, to: "/productions", hue: "#facc15", sub: "待平台确认" },
-    { label: "素材", value: c.assets ?? 0, to: "/assets", hue: "#fb923c", sub: "素材库" },
+    { label: "待审批", value: pending.value.topics.length, to: "/ideas", hue: "#f472b6", sub: "选题等你点头" },
+    { label: "待发布", value: pending.value.publish.length, to: "/productions", hue: "#22d3ee", sub: "成片等你确认" },
+    { label: "今日播放", value: todayViews, to: "/ops#platform-data", hue: "#34d399",
+      sub: metrics.value.length ? "双平台合计" : "暂无数据" },
   ]
 })
+
+/* 待我处理收件箱：发布确认最紧急，其次待打包，最后选题按分数降序（学 FanPost） */
+type InboxItem =
+  | { urgency: number; kind: "topic"; id: string; topicKind: string; title: string; detail: string; score: number | null }
+  | { urgency: number; kind: "publish"; id: string; jobId: string; title: string; platform: string; hasPackage: boolean; byteSize: number }
+const inbox = computed<InboxItem[]>(() => [
+  ...pending.value.publish.map((p): InboxItem => ({
+    urgency: p.has_package ? 0 : 1, kind: "publish", id: p.id, jobId: p.job_id,
+    title: p.title, platform: p.platform, hasPackage: p.has_package, byteSize: p.byte_size,
+  })),
+  ...pending.value.topics.map((t): InboxItem => ({
+    urgency: 2 - Math.min(t.score ?? 0, 100) / 1000, kind: "topic", id: t.id,
+    topicKind: t.kind, title: t.title, detail: t.detail, score: t.score,
+  })),
+].sort((a, b) => a.urgency - b.urgency))
+
+/* 发布前置校验：小红书标题 ≤20 字 + AI 声明（学 FanPost，不过不给生成/下载） */
+const xhsTitleOk = (title: string) => [...title].length <= 20
+const xhsTitleLen = (title: string) => [...title].length
+
+/* 本周发布日历条（学 Postiz）：已发按 published_at，待发落今天 */
+const weekDays = computed(() => {
+  const now = new Date()
+  const monday = new Date(now)
+  monday.setDate(now.getDate() - ((now.getDay() + 6) % 7))
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(monday)
+    d.setDate(monday.getDate() + i)
+    const key = d.toISOString().slice(0, 10)
+    const published = packages.value.filter(
+      (p) => p.published_at?.slice(0, 10) === key).length
+    const isToday = key === now.toISOString().slice(0, 10)
+    return {
+      key, label: "一二三四五六日"[i], date: d.getDate(), isToday, published,
+      pending: isToday ? pending.value.publish.length : 0,
+      past: key < now.toISOString().slice(0, 10),
+    }
+  })
+})
+
+/* 双平台 7 天迷你曲线：只画真实录入的播放数据，无数据不造假 */
+function sparkline(platform: string): string {
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date()
+    d.setDate(d.getDate() - (6 - i))
+    return d.toISOString().slice(0, 10)
+  })
+  const values = days.map((day) => metrics.value
+    .filter((m) => m.platform === platform && m.metric_date === day)
+    .reduce((s, m) => s + m.views, 0))
+  const max = Math.max(...values, 1)
+  return values.map((v, i) => `${(i / 6) * 100},${34 - (v / max) * 30}`).join(" ")
+}
+const hasSpark = (platform: string) =>
+  metrics.value.some((m) => m.platform === platform)
 
 async function load() {
   error.value = ""
@@ -121,7 +178,11 @@ async function decideTopic(kind: string, id: string, ok: boolean) {
   finally { busyId.value = "" }
 }
 
-async function makePackage(jobId: string) {
+async function makePackage(jobId: string, title = "") {
+  if (title && !xhsTitleOk(title)) {
+    error.value = `小红书标题超限：当前 ${xhsTitleLen(title)} 字，需 ≤20 字。先改标题再生成发布包。`
+    return
+  }
   busyId.value = jobId
   try {
     await createPackage(jobId)
@@ -183,49 +244,56 @@ onMounted(async () => {
     <section class="todo glass">
       <div class="panel-head">
         <h2>待我处理</h2>
-        <span>你只需要管两件事：选题审批 · 发布确认，其余员工自动跑</span>
+        <span>收件箱按紧急排序 · 卡内直接操作，不跳页 · 其余员工自动跑</span>
       </div>
-      <div class="todo-grid">
-        <div class="todo-col">
-          <h3>① 选题审批 <em>{{ pending.topics.length }}</em></h3>
-          <ul class="list">
-            <li v-for="t in pending.topics" :key="t.kind + t.id">
-              <span v-if="t.score !== null" class="score">{{ t.score }}</span>
-              <span class="grow">
-                <span class="title">{{ t.title }}</span>
-                <small>{{ t.kind === "trend" ? "热点候选" : "草稿选题" }} · {{ t.detail }}</small>
-              </span>
-              <button class="primary" :disabled="busyId === t.id"
-                @click="decideTopic(t.kind, t.id, true)">通过</button>
-              <button class="ghost" :disabled="busyId === t.id"
-                @click="decideTopic(t.kind, t.id, false)">驳回</button>
-            </li>
-            <li v-if="pending.topics.length === 0" class="empty-li">
-              没有待审批选题，雷达扫描到新热点会出现在这里。</li>
-          </ul>
-        </div>
-        <div class="todo-col">
-          <h3>② 发布确认 <em>{{ pending.publish.length }}</em></h3>
-          <ul class="list">
-            <li v-for="item in pending.publish" :key="item.kind + item.id">
-              <span class="grow">
-                <span class="title">{{ item.title }}</span>
-                <small>{{ item.has_package
-                  ? `${platformLabel(item.platform === "both" ? "douyin" : item.platform)}等平台 · 发布包 ${Math.round(item.byte_size / 1024)} KB`
-                  : "已成片 · 还没生成发布包" }}</small>
-              </span>
-              <button v-if="!item.has_package" class="primary"
-                :disabled="busyId === item.job_id" @click="makePackage(item.job_id)">
-                生成发布包</button>
-              <template v-else>
-                <a class="dl" :href="packageDownloadUrl(item.id)">下载发布包</a>
-                <button class="primary" :disabled="busyId === item.id"
-                  @click="confirmPublished(item.id)">已发布</button>
-              </template>
-            </li>
-            <li v-if="pending.publish.length === 0" class="empty-li">
-              没有待发布成片，成片完成后会出现在这里。</li>
-          </ul>
+      <ul class="list inbox">
+        <li v-for="item in inbox" :key="item.kind + item.id"
+          :class="{ urgent: item.urgency < 1 }">
+          <span class="badge" :class="item.kind">
+            {{ item.kind === "publish" ? (item.hasPackage ? "待发布" : "待打包") : "选题" }}
+          </span>
+          <span class="grow">
+            <span class="title">{{ item.title }}</span>
+            <small v-if="item.kind === 'topic'">
+              {{ item.topicKind === "trend" ? "热点候选" : "草稿选题" }} · {{ item.detail }}
+              <template v-if="item.score !== null"> · 分数 {{ item.score }}</template>
+            </small>
+            <small v-else>
+              {{ item.hasPackage
+                ? `发布包 ${Math.round(item.byteSize / 1024)} KB · 下载后去平台确认`
+                : "已成片 · 还没生成发布包" }}
+              · 小红书标题 {{ xhsTitleLen(item.title) }}/20
+              {{ xhsTitleOk(item.title) ? "✓" : "✗ 超限" }}
+              · AI 声明：发布时勾选 ✓
+            </small>
+          </span>
+          <template v-if="item.kind === 'topic'">
+            <button class="primary" :disabled="busyId === item.id"
+              @click="decideTopic(item.topicKind, item.id, true)">通过</button>
+            <button class="ghost" :disabled="busyId === item.id"
+              @click="decideTopic(item.topicKind, item.id, false)">驳回</button>
+          </template>
+          <template v-else-if="!item.hasPackage">
+            <button class="primary" :disabled="busyId === item.jobId || !xhsTitleOk(item.title)"
+              @click="makePackage(item.jobId, item.title)">生成发布包</button>
+          </template>
+          <template v-else>
+            <a class="dl" :href="packageDownloadUrl(item.id)">下载发布包</a>
+            <button class="primary" :disabled="busyId === item.id"
+              @click="confirmPublished(item.id)">已发布</button>
+          </template>
+        </li>
+        <li v-if="inbox.length === 0" class="empty-li">
+          收件箱清空了。雷达扫描到新热点、成片完成后会出现在这里。</li>
+      </ul>
+      <div class="week" aria-label="本周发布日历">
+        <div v-for="day in weekDays" :key="day.key" class="week-day"
+          :class="{ today: day.isToday, past: day.past && !day.published }">
+          <span>周{{ day.label }}</span>
+          <strong>{{ day.date }}</strong>
+          <small v-if="day.published">已发 {{ day.published }}</small>
+          <small v-else-if="day.pending" class="week-pending">待发 {{ day.pending }}</small>
+          <small v-else>{{ day.past ? "断更" : "—" }}</small>
         </div>
       </div>
     </section>
@@ -252,7 +320,14 @@ onMounted(async () => {
             <span>{{ p.records ? `${p.records} 条记录 · 最新 ${p.latest_date}` : "未接入" }}</span>
           </header>
           <p v-if="p.records === 0" class="empty">暂无数据<br><small>在页面底部「数据录入」折叠区录入或 CSV 导入后显示</small></p>
-          <div v-else class="metric-grid">
+          <template v-else>
+          <svg v-if="hasSpark(p.platform)" class="spark" viewBox="0 0 100 38"
+            preserveAspectRatio="none" role="img" aria-label="近7天播放曲线">
+            <polyline :points="sparkline(p.platform)" fill="none" stroke-width="2"
+              stroke-linejoin="round" stroke-linecap="round" />
+          </svg>
+          <p class="spark-label">近 7 天播放（真实录入数据）</p>
+          <div class="metric-grid">
             <div><span>播放</span><strong>{{ fmt(p.views) }}</strong></div>
             <div><span>点赞</span><strong>{{ fmt(p.likes) }}</strong></div>
             <div><span>评论</span><strong>{{ fmt(p.comments) }}</strong></div>
@@ -260,16 +335,17 @@ onMounted(async () => {
             <div><span>涨粉</span><strong>{{ fmt(p.followers_gained) }}</strong></div>
             <div><span>来源</span><strong class="src">{{ p.data_source }}</strong></div>
           </div>
+          </template>
         </article>
       </div>
     </section>
 
     <section v-if="overview" class="panel glass">
       <div class="panel-head">
-        <h2>员工状态墙</h2>
-        <span>10 名 AI 员工 · 点卡片进对应工作区</span>
+        <h2>员工状态带</h2>
+        <span>10 名 AI 员工 · 横向滑动 · 点头像进对应工作区</span>
       </div>
-      <div class="wall">
+      <div class="band">
         <RouterLink v-for="emp in overview.employees" :key="emp.name" :to="meta(emp).to"
           class="emp" :class="{ busy: emp.status === 'working' }"
           :style="{ '--c1': meta(emp).c1, '--c2': meta(emp).c2 }">
@@ -294,7 +370,6 @@ onMounted(async () => {
             <text x="40" y="69.5" text-anchor="middle" font-size="7" fill="#fff">{{ emp.name[0] }}</text>
           </svg>
           <strong>{{ emp.name }}</strong>
-          <small class="role">{{ emp.role }}</small>
           <span class="status">
             <i :class="emp.status" />
             {{ emp.status === "working" ? `${meta(emp).task} · 队列 ${emp.queue}` : "待命" }}
@@ -306,7 +381,7 @@ onMounted(async () => {
     <section v-if="overview" class="panel glass">
       <div class="panel-head">
         <h2>生产流水线</h2>
-        <span>9 个节点 · 发光 = 有任务在跑 · 点节点跳转</span>
+        <span>9 个节点 · 光点流动 = 任务在跑，越快越忙 · 点节点跳转</span>
       </div>
       <div class="pipe">
         <template v-for="(node, i) in overview.pipeline" :key="node.key">
@@ -317,7 +392,10 @@ onMounted(async () => {
             <span class="node-count">{{ node.count }}</span>
           </RouterLink>
           <div v-if="i < overview.pipeline.length - 1" class="link"
-            :class="{ lit: node.count > 0 }" aria-hidden="true" />
+            :class="{ lit: node.count > 0 }" aria-hidden="true"
+            :style="{ '--flow-dur': `${Math.max(0.55, 2.2 - node.count * 0.35)}s` }">
+            <span class="flow-dot" /><span class="flow-dot d2" /><span class="flow-dot d3" />
+          </div>
         </template>
       </div>
     </section>
@@ -461,9 +539,10 @@ onMounted(async () => {
   text-shadow: 0 0 16px rgba(244, 114, 182, 0.55); }
 .panel-head span { color: var(--dim); font-size: 12.5px; }
 
-.wall { display: grid; gap: 13px; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
-.emp { position: relative; text-decoration: none; color: var(--text); text-align: center;
-  border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 16px; padding: 16px 8px 13px;
+.band { display: flex; gap: 11px; overflow-x: auto; padding: 4px 2px 10px;
+  scrollbar-width: thin; }
+.emp { flex: 0 0 104px; position: relative; text-decoration: none; color: var(--text); text-align: center;
+  border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 16px; padding: 14px 6px 11px;
   background: linear-gradient(165deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.015));
   display: flex; flex-direction: column; align-items: center; gap: 3px;
   transition: transform 0.18s, box-shadow 0.18s, border-color 0.18s; }
@@ -474,7 +553,7 @@ onMounted(async () => {
 .floor { position: absolute; top: 8px; left: 10px; font-size: 10.5px; letter-spacing: 0.08em;
   color: var(--c1); border: 1px solid color-mix(in srgb, var(--c1) 55%, transparent);
   border-radius: 99px; padding: 1px 7px; }
-.avatar { width: 74px; height: 74px; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.5)); }
+.avatar { width: 52px; height: 52px; filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.5)); }
 .emp strong { font-size: 16px; }
 .role { color: var(--dim); }
 .status { margin-top: 7px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px;
@@ -495,14 +574,53 @@ onMounted(async () => {
 .node-count { font-size: 20px; font-weight: 700; }
 .node.lit { color: #ecfeff; border-color: var(--cyan);
   background: linear-gradient(165deg, rgba(34, 211, 238, 0.22), rgba(244, 114, 182, 0.12));
-  box-shadow: 0 0 22px rgba(34, 211, 238, 0.45), inset 0 0 18px rgba(34, 211, 238, 0.15); }
+  animation: node-breathe 2.2s ease-in-out infinite; }
+@keyframes node-breathe {
+  0%, 100% { box-shadow: 0 0 14px rgba(34, 211, 238, 0.35), inset 0 0 12px rgba(34, 211, 238, 0.1); }
+  50% { box-shadow: 0 0 30px rgba(34, 211, 238, 0.65), inset 0 0 22px rgba(34, 211, 238, 0.22); }
+}
 .node.lit .node-idx { background: var(--cyan); color: #082f3a; border-color: var(--cyan);
-  box-shadow: 0 0 14px var(--cyan); }
+  box-shadow: 0 0 14px var(--cyan); animation: pulse 1.6s ease-in-out infinite; }
 .node.lit .node-count { color: var(--cyan); text-shadow: 0 0 14px rgba(34, 211, 238, 0.8); }
-.link { flex: 0 0 26px; align-self: center; height: 3px; border-radius: 99px;
-  background: rgba(100, 116, 139, 0.45); }
-.link.lit { background: linear-gradient(90deg, var(--cyan), var(--pink));
-  box-shadow: 0 0 12px rgba(34, 211, 238, 0.75); }
+
+/* 发光流水线连接线：渐变扫光 + 光点沿线流动，有任务更快更亮 */
+.link { --flow-dur: 2.2s; flex: 0 0 34px; align-self: center; height: 4px;
+  border-radius: 99px; position: relative; overflow: visible;
+  background: rgba(100, 116, 139, 0.35); }
+.link::before { content: ""; position: absolute; inset: 0; border-radius: 99px;
+  background: linear-gradient(90deg, transparent, rgba(103, 232, 249, 0.85),
+    rgba(244, 114, 182, 0.85), transparent);
+  background-size: 200% 100%; opacity: 0.35;
+  animation: flow-sweep 3.2s linear infinite; }
+.link.lit { background: linear-gradient(90deg, rgba(34, 211, 238, 0.55), rgba(244, 114, 182, 0.55));
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.8), 0 0 26px rgba(244, 114, 182, 0.35); }
+.link.lit::before { opacity: 1; animation-duration: var(--flow-dur); }
+@keyframes flow-sweep {
+  from { background-position: 200% 0; }
+  to { background-position: -100% 0; }
+}
+.flow-dot { position: absolute; top: 50%; left: 0; width: 7px; height: 7px;
+  border-radius: 50%; transform: translate(-50%, -50%);
+  background: #a5f3fc; opacity: 0.25;
+  box-shadow: 0 0 8px rgba(34, 211, 238, 0.7);
+  animation: flow-dot 3.2s linear infinite; }
+.flow-dot.d2 { animation-delay: -1.07s; background: #fbcfe8;
+  box-shadow: 0 0 8px rgba(244, 114, 182, 0.7); }
+.flow-dot.d3 { animation-delay: -2.13s; }
+.link.lit .flow-dot { opacity: 1; width: 9px; height: 9px;
+  animation-duration: var(--flow-dur);
+  box-shadow: 0 0 12px #22d3ee, 0 0 22px rgba(244, 114, 182, 0.65); }
+.link.lit .flow-dot.d2 { animation-delay: calc(var(--flow-dur) / -3); }
+.link.lit .flow-dot.d3 { animation-delay: calc(var(--flow-dur) * -2 / 3); }
+@keyframes flow-dot {
+  0% { left: 0; opacity: 0; }
+  12% { opacity: 1; }
+  88% { opacity: 1; }
+  100% { left: 100%; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .link::before, .flow-dot, .node.lit, .node.lit .node-idx { animation: none; }
+}
 
 .platforms { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 .platform { border-radius: 16px; padding: 18px; border: 1px solid rgba(255, 255, 255, 0.1);
@@ -566,5 +684,30 @@ input, select, textarea { background: rgba(2, 6, 23, 0.65); color: var(--text);
   border: 1px solid rgba(103, 232, 249, 0.25); border-radius: 9px; padding: 7px 11px; }
 input[type="number"] { width: 92px; }
 .csv { width: 100%; margin: 4px 0 12px; font-family: ui-monospace, monospace; }
+.inbox li { border-radius: 12px; padding: 11px 12px; }
+.inbox li.urgent { background: rgba(244, 114, 182, 0.09);
+  box-shadow: inset 0 0 0 1px rgba(244, 114, 182, 0.4), 0 0 18px rgba(244, 114, 182, 0.18); }
+.badge { flex: 0 0 auto; font-size: 11.5px; font-weight: 700; border-radius: 99px;
+  padding: 3px 10px; border: 1px solid; }
+.badge.publish { color: #fbcfe8; border-color: rgba(244, 114, 182, 0.65);
+  background: rgba(244, 114, 182, 0.14); box-shadow: 0 0 12px rgba(244, 114, 182, 0.35); }
+.badge.topic { color: #a5f3fc; border-color: rgba(34, 211, 238, 0.55);
+  background: rgba(34, 211, 238, 0.1); }
+.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 9px; margin-top: 16px; }
+.week-day { text-align: center; border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 13px; padding: 9px 4px; display: flex; flex-direction: column; gap: 1px;
+  background: rgba(2, 6, 23, 0.45); color: var(--dim); font-size: 12px; }
+.week-day strong { font-size: 17px; color: var(--text); }
+.week-day.today { border-color: var(--cyan); color: #a5f3fc;
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.4); }
+.week-day.past { opacity: 0.55; }
+.week-pending { color: var(--pink); font-weight: 700; }
+.spark { width: 100%; height: 54px; margin-top: 14px; }
+.platform.douyin .spark polyline { stroke: #22d3ee;
+  filter: drop-shadow(0 0 6px rgba(34, 211, 238, 0.8)); }
+.platform.xiaohongshu .spark polyline { stroke: #fb7185;
+  filter: drop-shadow(0 0 6px rgba(244, 63, 94, 0.8)); }
+.spark-label { color: var(--dim); font-size: 11.5px; margin: 2px 0 0; }
+button:disabled { opacity: 0.45; cursor: not-allowed; box-shadow: none; }
 @media (max-width: 720px) { .ops { padding: 18px 14px; } .hero-side { align-items: flex-start; } }
 </style>

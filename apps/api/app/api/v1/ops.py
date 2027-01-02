@@ -137,8 +137,14 @@ def create_package(job_id: UUID, payload: PublishPackageCreate,
     except PublishPackageError as exc:
         code = str(exc)
         status = 404 if code == "production_not_found" else 409
+        if code.startswith("xiaohongshu_title_too_long"):
+            message = f"小红书标题超限（当前 {code.rsplit(':', 1)[-1]} 字，需 ≤20 字），先改标题。"
+        elif code == "ai_declaration_missing":
+            message = "AI 声明缺失，不能生成发布包。"
+        else:
+            message = "Publish package cannot be built yet."
         raise HTTPException(status_code=status, detail={
-            "code": code, "message": "Publish package cannot be built yet."}) from None
+            "code": code, "message": message}) from None
 
 
 @router.get("/ops/publish-packages", response_model=list[PublishPackageResponse])
