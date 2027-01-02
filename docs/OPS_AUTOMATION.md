@@ -9,8 +9,10 @@
 - 接口：`POST /api/v1/ops/trends/fetch`，数据源可插拔：
   - `sample`：离线示例数据，验证流水线用，界面明确标注。
   - `weibo`：微博公开热搜 JSON，无需登录。
-  - `dailyhot`：DailyHotApi 兼容接口，地址由环境变量 `TREND_DAILYHOT_BASE_URL` 配置
-    （可自建 DailyHotApi 后填本机/服务器地址，覆盖微博/抖音/B站/知乎等公开热榜）。
+  - `dailyhot`（默认源）：DailyHotApi（github.com/imsyy/DailyHotApi，MIT，
+    官方镜像 `imsyy/dailyhot-api`）已随 docker-compose 在本机 6688 端口运行，
+    `TREND_DAILYHOT_BASE_URL` 默认 `http://127.0.0.1:6688`，聚合抖音/微博热榜；
+    小红书路由上游暂无，已预留、失败自动跳过。
 - 赛道关键词默认：AI工具、ChatGPT、DeepSeek、即梦、可灵、剪映、抖音运营、
   小红书运营、涨粉、爆款、提示词、智能体、工作流、自动化等，可在请求里覆盖。
 - 命中关键词才入库为选题候选（`trend_candidates`），按热度+命中数打分；

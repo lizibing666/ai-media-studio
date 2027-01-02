@@ -56,7 +56,9 @@ class DailyHotSource:
 
     def __init__(self, base_url: str, platforms: list[str] | None = None):
         self.base_url = base_url.rstrip("/")
-        self.platforms = platforms or ["weibo", "douyin", "bilibili", "zhihu"]
+        # 聚合抖音/小红书/微博。注：上游 DailyHotApi 目前无小红书路由，
+        # 该平台请求失败会被容忍跳过，上游新增后自动生效。
+        self.platforms = platforms or ["douyin", "xiaohongshu", "weibo"]
 
     def fetch(self) -> list[TrendItem]:
         items: list[TrendItem] = []
