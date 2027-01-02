@@ -21,7 +21,7 @@ class TrendCandidateResponse(BaseModel):
 class TrendFetchRequest(BaseModel):
     source: Literal["sample", "weibo", "dailyhot"] = "dailyhot"
     keywords: list[str] | None = None
-    only_matched: bool = True
+    only_matched: bool = False
 
 
 class TrendFetchResponse(BaseModel):

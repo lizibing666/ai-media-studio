@@ -46,19 +46,33 @@ def test_keyword_matching_and_score():
     matched = match_keywords("AI工具和抖音运营干货", ["AI工具", "抖音运营", "美食"])
     assert matched == ["AI工具", "抖音运营"]
     assert score_item(TrendItem("s", "t", heat=10000), matched) > 20
-    assert score_item(TrendItem("s", "t"), []) == 0
+    # 未命中给热度小分，明显低于命中项
+    assert 0 < score_item(TrendItem("s", "t", heat=10000), []) < 1
 
 
-def test_ingest_sample_filters_unmatched(session, workspace):
+def test_ingest_sample_keeps_unmatched_low_score(session, workspace):
     result = ingest_trends(session, workspace.id, SampleSource().fetch())
-    assert result["created"] == 3
-    assert result["skipped"] == 1
+    assert result["created"] == 4
+    assert result["skipped"] == 0
     rows = list_candidates(session, workspace.id)
-    assert len(rows) == 3
+    assert len(rows) == 4
     assert all(r.status == "pending" for r in rows)
+    # 未命中的排最后且分数低
+    assert rows[-1].matched_keywords == ""
+    assert rows[-1].score < rows[0].score
     # re-ingest updates instead of duplicating
     again = ingest_trends(session, workspace.id, SampleSource().fetch())
-    assert again["created"] == 0 and again["updated"] == 3
+    assert again["created"] == 0 and again["updated"] == 4
+
+
+def test_ingest_keeps_top_unmatched_only(session, workspace):
+    items = [TrendItem("s", f"天气预报{i}", None, 1000 + i) for i in range(50)]
+    result = ingest_trends(session, workspace.id, items)
+    # 50 条全未命中也保留热度 Top 20，不再新增 0
+    assert result["created"] == 20
+    assert result["skipped"] == 30
+    rows = list_candidates(session, workspace.id)
+    assert rows[0].heat == 1049
 
 
 def test_approve_candidate(session, workspace):
