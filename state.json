@@ -13,9 +13,9 @@
     "head": "af12bed8859fc0c446a7e72750130c30aa00207c",
     "fingerprint": "sha256:0504a7eefe719c4d6f097c3dec69b4328070b86675142b43bc47d102985b826b",
     "owner": "bc-6fa6859e-58f2-4e92-a885-6fbb3d2c92a9",
-    "lease_until": "2027-01-02 13:07:13 Asia/Shanghai",
+    "lease_until": "2027-01-02 13:07:15 Asia/Shanghai",
     "attempt": 0,
-    "updated_at": "2027-01-02 09:07:13 Asia/Shanghai",
+    "updated_at": "2027-01-02 09:07:15 Asia/Shanghai",
     "agents": {
       "developer": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9",
       "independent-reviewer": "bc-de2c261c-cf9e-5b4c-b330-535fe242c08c",
