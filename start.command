@@ -41,10 +41,17 @@ for i in $(seq 1 30); do
 done
 
 echo "== 清理旧进程 =="
+# 按进程名杀：卡在迁移中的旧后端还没监听端口，按端口杀不掉，
+# 它会占着数据库锁让新后端一直等。
+pkill -f "uvicorn app.main:app" 2>/dev/null
+pkill -f "vite" 2>/dev/null
 for port in 8000 5173; do
   pids=$(lsof -ti tcp:$port 2>/dev/null)
-  [ -n "$pids" ] && kill $pids 2>/dev/null && sleep 1
+  [ -n "$pids" ] && kill $pids 2>/dev/null
 done
+sleep 2
+pkill -9 -f "uvicorn app.main:app" 2>/dev/null
+sleep 1
 
 echo "== 启动后端（自动迁移）=="
 cd apps/api || fail "找不到 apps/api"
@@ -55,18 +62,20 @@ fi
 nohup .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 > ../../logs/api.log 2>&1 &
 cd ../..
 
-echo "等待后端就绪..."
+echo "等待后端就绪（首次迁移可能要一两分钟）..."
 ok=0
-for i in $(seq 1 30); do
+for i in $(seq 1 90); do
   if curl -s -o /dev/null http://127.0.0.1:8000/api/v1/health; then
     ok=1; break
   fi
+  printf "."
   sleep 2
 done
+echo ""
 if [ "$ok" != 1 ]; then
   echo "后端日志最后 30 行："
   tail -30 logs/api.log
-  fail "后端 60 秒内未就绪"
+  fail "后端 180 秒内未就绪"
 fi
 echo "后端已就绪 http://127.0.0.1:8000"
 
