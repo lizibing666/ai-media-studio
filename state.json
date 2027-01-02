@@ -15,7 +15,7 @@
     "owner": "bc-65ffc2c3-8d75-43d7-bd96-ec318a8c1bcc",
     "lease_until": "2027-01-01 13:06:36 Asia/Shanghai",
     "attempt": 0,
-    "updated_at": "2027-01-01 09:06:36 Asia/Shanghai",
+    "updated_at": "2027-01-02 09:02:19 Asia/Shanghai",
     "agents": {
       "developer": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9",
       "independent-reviewer": "bc-de2c261c-cf9e-5b4c-b330-535fe242c08c",
@@ -36,9 +36,7 @@
       "collected_at": "2027-01-01 09:06:34 Asia/Shanghai"
     },
     "recoverable": true,
-    "note": "PR #17 闸门 dry-run 通过；所有者授权禁止合并 PR #17 与 PR #12，本轮未合并",
-    "spawned_role": "coordinator",
-    "spawned_agent_id": "bc-65ffc2c3-8d75-43d7-bd96-ec318a8c1bcc"
+    "note": "租约过期，可续跑；后续 dispatch 可接管"
   },
   "day": "2026-12-30",
   "tasks_started_today": 1,
