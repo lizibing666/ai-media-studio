@@ -26,8 +26,30 @@ _NEW_MIME = (
 )
 
 
+_NORMALIZE_MIME = """
+UPDATE assets SET mime_type = CASE lower(trim(split_part(mime_type, ';', 1)))
+    WHEN 'image/jpg' THEN 'image/jpeg'
+    WHEN 'image/pjpeg' THEN 'image/jpeg'
+    WHEN 'audio/mp3' THEN 'audio/mpeg'
+    WHEN 'audio/x-mpeg' THEN 'audio/mpeg'
+    WHEN 'audio/x-wav' THEN 'audio/wav'
+    WHEN 'audio/wave' THEN 'audio/wav'
+    WHEN 'audio/vnd.wave' THEN 'audio/wav'
+    WHEN 'video/x-mp4' THEN 'video/mp4'
+    ELSE lower(trim(split_part(mime_type, ';', 1)))
+END
+WHERE mime_type IS NOT NULL
+"""
+
 def upgrade() -> None:
-    op.drop_constraint("ck_assets_mime_type", "assets", type_="check")
+    op.execute("ALTER TABLE assets DROP CONSTRAINT IF EXISTS ck_assets_mime_type")
+    op.execute(_NORMALIZE_MIME)
+    # Dirty rows from local experiments must not block the constraint:
+    # unknown mime types become NULL, rows themselves are kept.
+    op.execute(
+        "UPDATE assets SET mime_type = NULL WHERE mime_type IS NOT NULL "
+        "AND mime_type NOT IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif', 'audio/mpeg', 'audio/wav')"
+    )
     op.create_check_constraint("ck_assets_mime_type", "assets", _NEW_MIME)
     op.create_table(
         "voice_generation_tasks",
@@ -131,6 +153,13 @@ def downgrade() -> None:
     op.drop_index("uq_voice_generation_tasks_idempotency", table_name="voice_generation_tasks")
     op.drop_index("uq_voice_generation_tasks_active_shot", table_name="voice_generation_tasks")
     op.drop_table("voice_generation_tasks")
-    op.execute("UPDATE assets SET mime_type = NULL WHERE mime_type IN ('audio/mpeg', 'audio/wav')")
-    op.drop_constraint("ck_assets_mime_type", "assets", type_="check")
+    op.execute("ALTER TABLE assets DROP CONSTRAINT IF EXISTS ck_assets_mime_type")
+    op.execute(_NORMALIZE_MIME)
+    # Dirty rows from local experiments must not block the constraint:
+    # unknown mime types become NULL, rows themselves are kept.
+    op.execute(
+        "UPDATE assets SET mime_type = NULL WHERE mime_type IS NOT NULL "
+        "AND mime_type NOT IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif')"
+    )
+
     op.create_check_constraint("ck_assets_mime_type", "assets", _OLD_MIME)

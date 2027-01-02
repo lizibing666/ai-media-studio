@@ -29,6 +29,21 @@ _NEW_TYPES = (
 )
 
 
+_NORMALIZE_MIME = """
+UPDATE assets SET mime_type = CASE lower(trim(split_part(mime_type, ';', 1)))
+    WHEN 'image/jpg' THEN 'image/jpeg'
+    WHEN 'image/pjpeg' THEN 'image/jpeg'
+    WHEN 'audio/mp3' THEN 'audio/mpeg'
+    WHEN 'audio/x-mpeg' THEN 'audio/mpeg'
+    WHEN 'audio/x-wav' THEN 'audio/wav'
+    WHEN 'audio/wave' THEN 'audio/wav'
+    WHEN 'audio/vnd.wave' THEN 'audio/wav'
+    WHEN 'video/x-mp4' THEN 'video/mp4'
+    ELSE lower(trim(split_part(mime_type, ';', 1)))
+END
+WHERE mime_type IS NOT NULL
+"""
+
 def upgrade() -> None:
     op.add_column(
         "assets",
@@ -48,6 +63,13 @@ def upgrade() -> None:
         "ck_assets_shot_key",
         "assets",
         "shot_key IS NULL OR shot_key ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$'",
+    )
+    op.execute(_NORMALIZE_MIME)
+    # Dirty rows from local experiments must not block the constraint:
+    # unknown mime types become NULL, rows themselves are kept.
+    op.execute(
+        "UPDATE assets SET mime_type = NULL WHERE mime_type IS NOT NULL "
+        "AND mime_type NOT IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif')"
     )
     op.create_check_constraint(
         "ck_assets_mime_type",
