@@ -15,7 +15,7 @@
     "owner": "bc-6fa6859e-58f2-4e92-a885-6fbb3d2c92a9",
     "lease_until": "2027-01-02 13:06:55 Asia/Shanghai",
     "attempt": 0,
-    "updated_at": "2027-01-02 09:06:55 Asia/Shanghai",
+    "updated_at": "2027-01-02 09:07:10 Asia/Shanghai",
     "agents": {
       "developer": "bc-0dc08f86-2612-568e-aacf-bf063458e6a9",
       "independent-reviewer": "bc-de2c261c-cf9e-5b4c-b330-535fe242c08c",
@@ -23,7 +23,7 @@
     },
     "last_result": {
       "role": "coordinator",
-      "agent_id": "bc-65ffc2c3-8d75-43d7-bd96-ec318a8c1bcc",
+      "agent_id": "bc-6fa6859e-58f2-4e92-a885-6fbb3d2c92a9",
       "task": "RND-LOOP-SMOKE",
       "head": "af12bed8859fc0c446a7e72750130c30aa00207c",
       "branch": "cursor/rnd-loop-smoke-87b9",
@@ -33,7 +33,7 @@
       "error": null,
       "fingerprint": "sha256:0504a7eefe719c4d6f097c3dec69b4328070b86675142b43bc47d102985b826b",
       "review_file": "/agent/repos/ai-media-studio/tmp/recovered-review.json",
-      "collected_at": "2027-01-01 09:06:34 Asia/Shanghai"
+      "collected_at": "2027-01-02 09:07:10 Asia/Shanghai"
     },
     "recoverable": true,
     "note": "租约过期，可续跑；后续 dispatch 可接管",
