@@ -70,7 +70,28 @@ async function load() {
     trends.value = await listTrends()
     metrics.value = await listMetrics()
     packages.value = await listPackages()
-    pending.value = await getPending()
+    try {
+      pending.value = await getPending()
+    } catch (e) {
+      // 后端还是旧版（未重启）时 /ops/pending 不存在：用旧接口拼待办，
+      // 待审热点照样能审批，并明确提示重启后端。
+      const status = (e as { status?: number })?.status
+      if (status !== 404) throw e
+      pending.value = {
+        topics: trends.value.map((t) => ({
+          kind: "trend" as const, id: t.id, title: t.title,
+          detail: t.matched_keywords || t.source, score: t.score,
+        })),
+        publish: packages.value
+          .filter((p) => !p.published_at)
+          .map((p) => ({
+            kind: "package" as const, id: p.id, job_id: p.video_production_job_id,
+            title: p.title, platform: p.platform, has_package: true,
+            byte_size: p.byte_size,
+          })),
+      }
+      error.value = "后端还是旧版：请右键打开 start.command 重启一次，待我处理区才能完整显示（当前已用旧接口显示待审热点）。"
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : "加载失败，后端是否已启动？"
   } finally { loading.value = false }
