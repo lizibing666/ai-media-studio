@@ -185,7 +185,7 @@ describe("stale responses", () => {
       }
       return json({ items: [], total: 0, page: 1, page_size: 20 })
     }))
-    const { wrapper } = await open("/")
+    const { wrapper } = await open("/dashboard")
     await settle()
     expect(queues.length).toBeGreaterThan(0)
     const firstWave = queues.length
@@ -260,7 +260,7 @@ describe("stale responses", () => {
       }
       return json({ items: [], total: 0, page: 1, page_size: 20 })
     }))
-    const { wrapper } = await open("/")
+    const { wrapper } = await open("/dashboard")
     await settle()
     const firstWave = queues.length
     await wrapper.get("header select").setValue("project-2")
@@ -411,7 +411,7 @@ describe("stale responses", () => {
       }
       return json({ items: [], total: 0, page: 1, page_size: 20 })
     }))
-    const { wrapper } = await open("/")
+    const { wrapper } = await open("/dashboard")
     await settle()
     expect(wrapper.text()).toContain("正在读取服务器数据。")
     const firstWave = queues.length
@@ -478,7 +478,7 @@ describe("stale responses", () => {
       if (url.includes("/content-ideas")) return json({ items: [idea("idea-1", "project-1", "选题甲")], total: 1, page: 1, page_size: 20 })
       return json({ items: [], total: 0, page: 1, page_size: 20 })
     }))
-    const { wrapper, router } = await open("/")
+    const { wrapper, router } = await open("/dashboard")
     await settle()
     await router.push("/settings")
     await settle()

@@ -4,7 +4,8 @@ import { RouterLink, useRoute } from "vue-router"
 const route = useRoute()
 
 const production = [
-  { to: "/", label: "工作台", exact: true },
+  { to: "/ops", label: "运营驾驶舱", exact: true },
+  { to: "/dashboard", label: "工作台" },
   { to: "/ideas", label: "选题中心" },
   { to: "/workflows", label: "工作流中心" },
   { to: "/artifacts", label: "内容成果" },
@@ -13,7 +14,6 @@ const production = [
 ]
 
 const operations = [
-  { to: "/ops", label: "运营驾驶舱" },
   { to: "/reviews", label: "审核中心" },
   { to: "/assets", label: "素材管理" },
   { to: "/settings", label: "系统设置" },

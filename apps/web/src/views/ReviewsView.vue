@@ -419,7 +419,7 @@ watch(
       <div class="notice alert" role="alert">
         <p>{{ locateError }}</p>
         <div class="dialog-actions">
-          <RouterLink class="text-button" to="/">返回工作台</RouterLink>
+          <RouterLink class="text-button" to="/dashboard">返回工作台</RouterLink>
           <RouterLink class="text-button" to="/reviews">返回审核中心</RouterLink>
         </div>
       </div>
