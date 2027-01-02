@@ -22,10 +22,26 @@ from sqlalchemy.orm import Session
 from app.models.ops import TrendCandidate
 
 DEFAULT_KEYWORDS = [
-    "AI工具", "ChatGPT", "DeepSeek", "即梦", "可灵", "剪映", "抖音运营",
-    "小红书运营", "涨粉", "爆款", "提示词", "智能体", "工作流", "自动化",
-    "AI", "自媒体", "短视频",
+    # AI / 工具
+    "AI工具", "ChatGPT", "DeepSeek", "即梦", "可灵", "剪映", "提示词",
+    "智能体", "Agent", "大模型", "OpenAI", "GPT", "Claude", "Gemini",
+    "豆包", "通义", "文心", "Kimi", "Manus", "数字人", "生图", "绘画",
+    "配音", "语音", "克隆", "翻译", "编程", "代码", "程序员", "机器人",
+    "芯片", "科技", "互联网", "软件", "工具", "效率", "办公", "自动化",
+    "工作流", "AI", "智能", "生成",
+    # 自媒体 / 运营
+    "抖音运营", "小红书运营", "自媒体", "短视频", "涨粉", "爆款", "流量",
+    "算法", "推荐", "博主", "网红", "直播", "带货", "变现", "副业",
+    "赚钱", "创业", "选题", "脚本", "文案", "标题", "封面", "字幕",
+    "剪辑", "账号", "粉丝", "创作", "视频", "图文", "笔记", "种草",
+    "测评", "教程", "干货", "避坑", "新手", "免费", "热点", "热搜",
+    "趋势", "平台", "抖音", "小红书", "快手", "B站", "公众号", "视频号",
+    "手机", "数码", "电脑", "app",
 ]
+
+# 未命中关键词时也保留热度最高的若干条进候选（低分标注），
+# 避免整榜全被过滤、用户无选题可审。
+KEEP_TOP_UNMATCHED = 20
 
 
 @dataclass
@@ -134,9 +150,11 @@ def match_keywords(title: str, keywords: list[str]) -> list[str]:
 
 
 def score_item(item: TrendItem, matched: list[str]) -> float:
+    heat_score = math.log10(max(item.heat, 1))
     if not matched:
-        return 0.0
-    return round(len(matched) * 10 + math.log10(max(item.heat, 1)), 2)
+        # 未命中只给热度小分，明显低于命中项，排序靠后但可见。
+        return round(heat_score / 10, 2)
+    return round(len(matched) * 10 + heat_score, 2)
 
 
 def ingest_trends(
@@ -145,14 +163,21 @@ def ingest_trends(
     items: list[TrendItem],
     keywords: list[str] | None = None,
     *,
-    only_matched: bool = True,
+    only_matched: bool = False,
+    keep_top_unmatched: int = KEEP_TOP_UNMATCHED,
 ) -> dict:
     keywords = keywords or DEFAULT_KEYWORDS
     now = datetime.now(timezone.utc)
     created = updated = skipped = 0
+    # 未命中的按热度保留 Top N 进候选（低分），其余才算过滤。
+    unmatched_sorted = sorted(
+        (i for i in items if not match_keywords(i.title, keywords)),
+        key=lambda i: i.heat, reverse=True,
+    )
+    keep_unmatched = {id(i) for i in unmatched_sorted[:keep_top_unmatched]}
     for item in items:
         matched = match_keywords(item.title, keywords)
-        if only_matched and not matched:
+        if not matched and (only_matched or id(item) not in keep_unmatched):
             skipped += 1
             continue
         existing = session.scalar(
@@ -189,7 +214,8 @@ def list_candidates(session: Session, workspace_id: UUID, status: str = "pending
         select(TrendCandidate)
         .where(TrendCandidate.workspace_id == workspace_id,
                TrendCandidate.status == status)
-        .order_by(TrendCandidate.score.desc(), TrendCandidate.created_at.desc())
+        .order_by(TrendCandidate.score.desc(), TrendCandidate.heat.desc(),
+                  TrendCandidate.created_at.desc())
         .limit(limit)
     ))
 
