@@ -1,7 +1,16 @@
 #!/bin/bash
 # AI Media Studio 一键启动：双击我就行，其余不用管。
 # 出错时会停在窗口里显示原因，不会静默失败。
-cd "$(dirname "$0")" || exit 1
+# 先把自己复制到临时文件再运行，这样 git 更新覆盖本文件时
+# 不会把正在执行的脚本弄坏。
+if [ -z "$AMS_START_TMP" ]; then
+  AMS_START_DIR="$(cd "$(dirname "$0")" && pwd)" || exit 1
+  export AMS_START_DIR
+  _ams_tmp="$(mktemp "${TMPDIR:-/tmp}/ams-start.XXXXXX")" || exit 1
+  cp "$0" "$_ams_tmp" || exit 1
+  AMS_START_TMP="$_ams_tmp" exec bash "$_ams_tmp" "$@"
+fi
+cd "$AMS_START_DIR" || exit 1
 mkdir -p logs
 
 fail() {
@@ -13,7 +22,74 @@ fail() {
 }
 
 echo "== 拉取最新代码 =="
-git pull --ff-only || echo "拉取失败，继续用本地代码启动"
+# 自愈拉取：本地被同步进来的未跟踪文件、或本地改动与远端冲突时，
+# 先把改动备份到 logs/backup-<时间>/，再更新到 origin/main。
+# .env、logs、storage 等被 gitignore 的用户数据不会被动；
+# 与远端不冲突的未跟踪文件也保留原地。
+if git rev-parse --git-dir >/dev/null 2>&1 && \
+   git remote get-url origin >/dev/null 2>&1; then
+  if git fetch --quiet origin main 2>>logs/git-fetch.log; then
+    if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+      _ts="$(date +%Y%m%d-%H%M%S)"
+      _backup="logs/backup-$_ts"
+      _remote_files="$(mktemp "${TMPDIR:-/tmp}/ams-remote.XXXXXX")"
+      _conflicts="$(mktemp "${TMPDIR:-/tmp}/ams-conflicts.XXXXXX")"
+      git ls-tree -r --name-only origin/main > "$_remote_files"
+      git ls-files --others --exclude-standard | while IFS= read -r _f; do
+        if grep -Fxq "$_f" "$_remote_files"; then
+          echo "$_f" >> "$_conflicts"
+        fi
+      done
+      _need_backup=0
+      git diff --quiet HEAD -- || _need_backup=1
+      [ -s "$_conflicts" ] && _need_backup=1
+      if [ "$_need_backup" = 1 ]; then
+        mkdir -p "$_backup"
+        git status --porcelain > "$_backup/git-status.txt" 2>/dev/null || true
+        git diff HEAD > "$_backup/tracked-changes.patch" 2>/dev/null || true
+        git diff --name-only HEAD | while IFS= read -r _f; do
+          if [ -f "$_f" ]; then
+            mkdir -p "$_backup/$(dirname "$_f")"
+            cp -p "$_f" "$_backup/$_f"
+          fi
+        done
+        while IFS= read -r _f; do
+          if [ -f "$_f" ]; then
+            mkdir -p "$_backup/$(dirname "$_f")"
+            cp -p "$_f" "$_backup/$_f"
+          fi
+        done < "$_conflicts"
+        echo "本地改动已备份到 $_backup"
+      fi
+      # 冲突的未跟踪文件已备份，移走后才能合并；
+      # 已跟踪文件的本地改动已备份，丢弃后才能快进。
+      while IFS= read -r _f; do
+        rm -f "$_f"
+      done < "$_conflicts"
+      git reset --hard HEAD >/dev/null 2>&1 || true
+      if git merge --ff-only origin/main >>logs/git-pull.log 2>&1; then
+        echo "代码已更新到最新"
+      else
+        # 本地提交与远端分叉：旧提交存到备份分支，再对齐远端。
+        git branch "backup/start-$_ts" HEAD 2>/dev/null || true
+        echo "本地与远端分叉，旧提交已存到分支 backup/start-$_ts"
+        git reset --hard origin/main >>logs/git-pull.log 2>&1 || \
+          echo "拉取失败，继续用本地代码启动"
+      fi
+      rm -f "$_remote_files" "$_conflicts"
+    else
+      echo "代码已是最新"
+    fi
+  else
+    echo "拉取失败（可能没网），继续用本地代码启动"
+  fi
+fi
+# 启动脚本本身被更新了就用新版重新跑一次（只重跑一次防循环）。
+if [ -z "$AMS_START_UPDATED" ] && [ -f start.command ] && \
+   ! cmp -s start.command "$AMS_START_TMP"; then
+  echo "启动脚本已更新，用新版重新启动..."
+  AMS_START_UPDATED=1 AMS_START_TMP="" exec bash ./start.command "$@"
+fi
 
 if [ ! -f .env ]; then
   echo "== 首次启动，生成本地配置 =="
