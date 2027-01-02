@@ -18,6 +18,7 @@ import {
   type ProductionVoiceover,
 } from "../api/productions"
 import { listIdeas, type ContentIdea } from "../api/resources"
+import { createPackage, packageDownloadUrl } from "../api/ops"
 import ConfirmDialog from "../components/ui/ConfirmDialog.vue"
 import DataTable from "../components/ui/DataTable.vue"
 import EmptyState from "../components/ui/EmptyState.vue"
@@ -202,6 +203,16 @@ async function composeJob() {
   })
 }
 
+async function makePublishPackage() {
+  if (!selected.value || selected.value.status !== "done" || busy.value) return
+  const jobId = selected.value.id
+  await runAction(async () => {
+    const pkg = await createPackage(jobId, { platform: "both" })
+    notice.value = "发布包已生成，正在下载。含成片、封面、文案、话题与 AI 声明清单。"
+    window.open(packageDownloadUrl(pkg.id), "_blank")
+  })
+}
+
 async function generateVoiceovers() {
   if (!selected.value || selected.value.status === "cancelled" || busy.value) return
   const jobId = selected.value.id
@@ -369,6 +380,13 @@ watch(ideaId, (current, previous) => {
                 @click="composeJob"
               >
                 {{ selected.status === "done" ? "重新合成成片" : "合成成片" }}
+              </button>
+              <button
+                type="button"
+                :disabled="busy || selected.status !== 'done'"
+                @click="makePublishPackage"
+              >
+                生成发布包并下载
               </button>
               <button type="button" class="danger" :disabled="busy" @click="cancelOpen = true">取消任务</button>
             </div>

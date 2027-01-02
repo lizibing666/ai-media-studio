@@ -13,6 +13,7 @@ const production = [
 ]
 
 const operations = [
+  { to: "/ops", label: "运营驾驶舱" },
   { to: "/reviews", label: "审核中心" },
   { to: "/assets", label: "素材管理" },
   { to: "/settings", label: "系统设置" },

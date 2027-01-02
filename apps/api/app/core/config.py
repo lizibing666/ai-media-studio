@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     tts_emotion: str = "happy"
     tts_emotion_scale: int | None = 4
     asset_upload_max_bytes: int = 8 * 1024 * 1024
+    trend_dailyhot_base_url: str = ""
 
     model_config = SettingsConfigDict(env_file=ROOT_ENV, extra="ignore")
 

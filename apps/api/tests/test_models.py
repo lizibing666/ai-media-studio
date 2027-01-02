@@ -31,6 +31,9 @@ EXPECTED_TABLES = {
     "image_generation_tasks",
     "video_production_jobs",
     "voice_generation_tasks",
+    "trend_candidates",
+    "platform_metrics",
+    "publish_packages",
 }
 
 DEFERRED_TABLES = {

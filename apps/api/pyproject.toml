@@ -4,20 +4,20 @@ version = "0.1.0"
 description = "AI Media Studio local API"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "alembic>=1.14",
-    "fastapi>=0.115",
-    "pydantic>=2",
-    "psycopg[binary]>=3.2",
-    "pydantic-settings>=2",
-    "python-multipart>=0.0.12",
-    "sqlalchemy>=2",
-    "uvicorn[standard]>=0.32",
+    "alembic==1.20.1",
+    "fastapi==0.170.8",
+    "pydantic==2.14.4",
+    "psycopg[binary]==3.3.11",
+    "pydantic-settings==2.16.4",
+    "python-multipart==0.0.37",
+    "sqlalchemy==2.0.59",
+    "uvicorn[standard]==0.58.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "httpx>=0.27",
-    "pytest>=8",
+    "httpx==0.29.0",
+    "pytest==9.2.0",
 ]
 
 [build-system]
