@@ -3,13 +3,34 @@
 # 出错时会停在窗口里显示原因，不会静默失败。
 # 先把自己复制到临时文件再运行，这样 git 更新覆盖本文件时
 # 不会把正在执行的脚本弄坏。
+# 项目根目录定位：脚本可能被从 logs/backup-*/ 里的备份副本启动，
+# 那时脚本所在目录不是项目根，必须向上找到真正的根目录，
+# 否则会在备份目录里找配置、跑 git，必然失败。
+_ams_find_root() {
+  _d="$1"
+  case "$_d" in
+    */logs/backup-*) _d="${_d%/logs/backup-*}" ;;
+  esac
+  while [ -n "$_d" ] && [ "$_d" != "/" ]; do
+    if [ -d "$_d/apps/api" ] && [ -f "$_d/docker-compose.yml" ]; then
+      printf '%s\n' "$_d"
+      return 0
+    fi
+    _d="$(dirname "$_d")"
+  done
+  printf '%s\n' "$1"
+}
 if [ -z "$AMS_START_TMP" ]; then
-  AMS_START_DIR="$(cd "$(dirname "$0")" && pwd)" || exit 1
+  _ams_script_dir="$(cd "$(dirname "$0")" && pwd)" || exit 1
+  AMS_START_DIR="$(_ams_find_root "$_ams_script_dir")"
   export AMS_START_DIR
   _ams_tmp="$(mktemp "${TMPDIR:-/tmp}/ams-start.XXXXXX")" || exit 1
   cp "$0" "$_ams_tmp" || exit 1
   AMS_START_TMP="$_ams_tmp" exec bash "$_ams_tmp" "$@"
 fi
+# 继承来的 AMS_START_DIR 也可能指向备份目录，同样校正到项目根。
+AMS_START_DIR="$(_ams_find_root "${AMS_START_DIR:-$PWD}")"
+export AMS_START_DIR
 cd "$AMS_START_DIR" || exit 1
 mkdir -p logs
 
@@ -85,15 +106,60 @@ if git rev-parse --git-dir >/dev/null 2>&1 && \
   fi
 fi
 # 启动脚本本身被更新了就用新版重新跑一次（只重跑一次防循环）。
-if [ -z "$AMS_START_UPDATED" ] && [ -f start.command ] && \
-   ! cmp -s start.command "$AMS_START_TMP"; then
+if [ -z "$AMS_START_UPDATED" ] && [ -f "$AMS_START_DIR/start.command" ] && \
+   ! cmp -s "$AMS_START_DIR/start.command" "$AMS_START_TMP"; then
   echo "启动脚本已更新，用新版重新启动..."
-  AMS_START_UPDATED=1 AMS_START_TMP="" exec bash ./start.command "$@"
+  cd "$AMS_START_DIR" || exit 1
+  AMS_START_UPDATED=1 AMS_START_TMP="" AMS_START_DIR="$AMS_START_DIR" \
+    exec bash "$AMS_START_DIR/start.command" "$@"
 fi
 
+cd "$AMS_START_DIR" || exit 1
 if [ ! -f .env ]; then
   echo "== 首次启动，生成本地配置 =="
-  cp .env.example .env || fail "生成本地配置失败"
+  if [ -f .env.example ]; then
+    cp .env.example .env || fail "生成本地配置失败"
+  else
+    # 配置模板缺失也不卡死：写一份默认配置（占位密钥），
+    # 本地能先跑起来，真实密钥之后再填。
+    echo "配置模板缺失，生成默认配置..."
+    cat > .env <<'AMS_ENV_EOF' || fail "生成本地配置失败"
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=change-me
+POSTGRES_DB=ai_media_studio
+DATABASE_URL=postgresql+psycopg://postgres:change-me@127.0.0.1:5432/ai_media_studio
+N8N_HOST=127.0.0.1
+N8N_PORT=5678
+N8N_PROTOCOL=http
+N8N_ENCRYPTION_KEY=change-me-use-a-long-random-string
+GENERIC_TIMEZONE=Asia/Shanghai
+WEBHOOK_URL=http://127.0.0.1:5678/
+WORKFLOW_LEASE_MODE_ENABLED=false
+WORKFLOW_REAPER_ENABLED=false
+WORKFLOW_LEASE_TTL_SECONDS=120
+WORKFLOW_HEARTBEAT_INTERVAL_SECONDS=30
+WORKFLOW_REAPER_INTERVAL_SECONDS=15
+WORKFLOW_LEASE_MARGIN_SECONDS=10
+WORKFLOW_EXECUTION_LIMIT_SECONDS=3600
+API_PORT=8000
+WEB_PORT=5173
+VITE_API_BASE_URL=http://127.0.0.1:8000
+AI_PROVIDER=placeholder
+AI_API_BASE_URL=https://example.invalid/v1
+AI_API_KEY=replace-with-local-secret
+AI_MODEL=replace-with-model-name
+AI_DEEPSEEK_THINKING=disabled
+IMAGE_PROVIDER=placeholder
+IMAGE_API_BASE_URL=https://example.invalid/v1
+IMAGE_API_KEY=replace-with-local-secret
+IMAGE_MODEL=replace-with-model-name
+TTS_PROVIDER=placeholder
+TTS_API_BASE_URL=https://example.invalid
+TTS_API_KEY=replace-with-local-secret
+TTS_MODEL=replace-with-model-name
+TTS_SPEAKER=replace-with-speaker-id
+AMS_ENV_EOF
+  fi
 fi
 
 echo "== 启动数据库 =="
