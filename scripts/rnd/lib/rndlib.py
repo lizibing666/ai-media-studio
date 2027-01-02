@@ -214,6 +214,10 @@ def scan_line(line: str) -> list[str]:
     for match in _PAIRS.finditer(body):
         inner = match.group("value")[1:-1]
         if _SECRET_KEY.match(match.group("name")) and not is_placeholder(inner):
+            # AliasChoices("TTS_API_KEY", "TTS_VOLCENGINE_API_KEY") names env keys, not secret values.
+            # Only skip uppercase env-var aliases. Values such as "mysecret" still match _SECRET_KEY.
+            if _UNQUOTED_ENV_KEY.match(inner) and "_" in inner and _SECRET_KEY.match(inner):
+                continue
             findings.append(f"secret assignment {match.group('name')}")
     return findings
 
